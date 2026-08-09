@@ -240,6 +240,8 @@ export interface FootprintNode {
   risk?: number;
   count?: number;
   url?: string | null;
+  title?: string | null;
+  detail?: string | null;
 }
 
 export interface FootprintEdge {

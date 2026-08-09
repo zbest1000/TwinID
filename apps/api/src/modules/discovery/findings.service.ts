@@ -151,6 +151,7 @@ export async function footprint(userId: string) {
       sourceName: f.sourceName,
       sourceType: f.sourceType,
       sourceUrl: f.sourceUrl,
+      title: f.title,
       snippet: f.snippet,
       riskScore: f.riskScore,
       ownershipStatus: f.ownershipStatus,

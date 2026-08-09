@@ -24,8 +24,10 @@ export interface GraphNode {
   attrKind?: string; // attribute nodes: credential | address | dob | ssn | payment | relative | …
   severity?: 'high' | 'medium'; // attribute nodes
   risk?: number; // source nodes
-  count?: number; // source nodes
+  count?: number; // source nodes; on signal nodes = # sources exposing this signal
   url?: string | null; // source nodes
+  title?: string | null; // source nodes: what we found (the finding title)
+  detail?: string | null; // source nodes: the finding snippet (data classes, prevalence, provenance)
 }
 
 export interface GraphEdge {
@@ -52,6 +54,7 @@ export interface FootprintFinding {
   sourceName: string | null;
   sourceType: string | null;
   sourceUrl: string;
+  title?: string | null;
   snippet: string | null;
   riskScore: number;
   ownershipStatus: string;
@@ -137,11 +140,18 @@ export function assembleFootprintGraph(
         risk: f.riskScore,
         count: 1,
         url: f.sourceUrl,
+        title: f.title ?? null,
+        detail: f.snippet ?? null,
       });
       byType[stype] = (byType[stype] ?? 0) + 1;
     } else {
-      existing.risk = Math.max(existing.risk ?? 0, f.riskScore);
       existing.count = (existing.count ?? 0) + 1;
+      // When a source has several findings, surface the worst one's detail.
+      if (f.riskScore >= (existing.risk ?? 0)) {
+        existing.risk = f.riskScore;
+        existing.title = f.title ?? existing.title ?? null;
+        existing.detail = f.snippet ?? existing.detail ?? null;
+      }
     }
 
     // Signals that matched at this source.

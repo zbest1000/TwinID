@@ -26,6 +26,20 @@ const riskColor = (r = 0) => (r >= 70 ? '#ef4444' : r >= 40 ? '#f59e0b' : '#22c5
 const riskLabel = (r = 0) => (r >= 70 ? 'High' : r >= 40 ? 'Moderate' : 'Low');
 const attrColor = (sev?: string) => (sev === 'high' ? '#dc2626' : '#f59e0b');
 
+// Per-attribute guidance shown when an exposed-data node is selected.
+const ATTR_HELP: Record<string, string> = {
+  credential: 'A password of yours was exposed in a breach. Change it anywhere you reused it and turn on MFA.',
+  malware:
+    'Your credentials were captured by info-stealer malware. Assume every password saved on the affected device is compromised — rotate them all and turn on MFA.',
+  ssn: 'Your Social Security number appears in exposed data. Consider a credit freeze and watch for identity theft.',
+  payment: 'Payment or bank details were exposed. Monitor statements and consider replacing the card.',
+  address: 'Your physical address is exposed. Removing broker listings is the fastest way to reduce this.',
+  dob: 'Your date of birth is exposed — a common identity-verification field. Be alert to it in scam attempts.',
+  location: 'Location or IP data tied to you is exposed.',
+  security_qa: 'Security questions or answers were exposed. Change them anywhere you reused them.',
+  relative: 'A relative was inferred from a public listing — data brokers link family to build a profile of you.',
+};
+
 const VIEW = 1000;
 const CX = 500;
 const CY = 500;
@@ -320,19 +334,28 @@ export default function FootprintPage() {
               <CardContent className="space-y-2 px-4 py-4 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate font-semibold">{selected.label}</div>
-                    <div className="text-muted-foreground text-xs capitalize">{selected.sourceType}</div>
+                    <div className="truncate font-semibold">{selected.title || selected.label}</div>
+                    <div className="text-muted-foreground text-xs capitalize">
+                      {(selected.sourceType ?? 'source').replace(/_/g, ' ')}
+                    </div>
                   </div>
                   <button onClick={() => setSelected(null)} className="text-muted-foreground text-xs hover:underline">close</button>
                 </div>
-                <div className="flex items-center gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <span className="inline-flex items-center gap-1.5 text-xs">
                     <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: riskColor(selected.risk) }} />
                     {riskLabel(selected.risk)} risk
                   </span>
                   <span className="text-muted-foreground text-xs">{selected.count} exposure{selected.count === 1 ? '' : 's'}</span>
+                  {selected.detail && /stealer.?log|malware/i.test(selected.detail) && (
+                    <span className="text-danger rounded bg-danger/10 px-1.5 py-0.5 text-[11px] font-semibold">Malware</span>
+                  )}
+                  {selected.detail && /sensitive/i.test(selected.detail) && (
+                    <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ color: '#b45309', background: 'rgba(245,158,11,.12)' }}>Sensitive</span>
+                  )}
                 </div>
-                <div className="flex flex-wrap gap-3 pt-2">
+                {selected.detail && <p className="text-muted-foreground text-xs leading-relaxed">{selected.detail}</p>}
+                <div className="flex flex-wrap gap-3 pt-1">
                   {selected.url && (
                     <a href={safeHref(selected.url)} target="_blank" rel="noreferrer noopener" className="text-primary text-xs underline">Open source →</a>
                   )}
@@ -354,15 +377,9 @@ export default function FootprintPage() {
                   </div>
                   <button onClick={() => setSelected(null)} className="text-muted-foreground text-xs hover:underline">close</button>
                 </div>
-                {selected.type === 'attribute' && selected.attrKind === 'credential' && (
-                  <p className="text-danger text-xs">
-                    A password of yours was exposed in a breach. Change it anywhere you reused it and enable MFA.
-                  </p>
-                )}
-                {selected.type === 'attribute' && selected.attrKind === 'malware' && (
-                  <p className="text-danger text-xs">
-                    Your credentials were captured by info-stealer malware. Assume every password saved on the
-                    affected device is compromised — rotate them all and turn on MFA.
+                {selected.type === 'attribute' && selected.attrKind && ATTR_HELP[selected.attrKind] && (
+                  <p className={`text-xs leading-relaxed ${selected.severity === 'high' ? 'text-danger' : 'text-muted-foreground'}`}>
+                    {ATTR_HELP[selected.attrKind]}
                   </p>
                 )}
                 <div className="text-muted-foreground pt-1 text-[11px] font-medium uppercase tracking-wide">
