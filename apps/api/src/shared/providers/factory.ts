@@ -1,5 +1,6 @@
 import { config } from '../../config.js';
 import type {
+  AccountDiscoveryProvider,
   BreachProvider,
   EmailProvider,
   InfrastructureProvider,
@@ -8,6 +9,7 @@ import type {
 } from './interfaces.js';
 import { NoopInfrastructureProvider, ShodanProvider } from './shodan.js';
 import {
+  MockAccountDiscoveryProvider,
   MockBreachProvider,
   MockEmailProvider,
   MockScreenshotProvider,
@@ -15,6 +17,7 @@ import {
 } from './mock.js';
 import { HibpBreachProvider } from './hibp.js';
 import { LeakCheckBreachProvider } from './leakcheck.js';
+import { HoleheAccountProvider } from './holehe.js';
 import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } from './search.js';
 
 /**
@@ -30,6 +33,7 @@ let screenshotProvider: ScreenshotProvider | undefined;
 let breachProvider: BreachProvider | undefined;
 let emailProvider: EmailProvider | undefined;
 let infrastructureProvider: InfrastructureProvider | undefined;
+let accountDiscoveryProvider: AccountDiscoveryProvider | undefined;
 
 /**
  * A provider named in config but with no real adapter yet must NOT silently fall
@@ -127,6 +131,19 @@ export function getEmailProvider(): EmailProvider {
     );
   }
   return emailProvider;
+}
+
+export function getAccountDiscoveryProvider(): AccountDiscoveryProvider {
+  if (!accountDiscoveryProvider) {
+    if (config.providers.account === 'holehe') {
+      // DEV-REAL: requires the holehe CLI on PATH (or HOLEHE_PATH). Never the default,
+      // so CI/prod images without holehe fall through to the deterministic mock.
+      accountDiscoveryProvider = new HoleheAccountProvider(config.providers.holehePath);
+    } else {
+      accountDiscoveryProvider = new MockAccountDiscoveryProvider();
+    }
+  }
+  return accountDiscoveryProvider;
 }
 
 export function getInfrastructureProvider(): InfrastructureProvider {

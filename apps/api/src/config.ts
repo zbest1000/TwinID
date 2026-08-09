@@ -116,6 +116,11 @@ export const config = {
       (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
     email: process.env.EMAIL_PROVIDER ?? 'mock',
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
+    // Account-registration discovery (email → registered services). 'holehe' shells out
+    // to the open-source CLI and is DEV-REAL only (needs Python + holehe installed);
+    // anything else (default) → deterministic mock, so CI/prod never depend on Python.
+    account: process.env.ACCOUNT_PROVIDER ?? 'mock',
+    holehePath: process.env.HOLEHE_PATH || 'holehe',
   },
 
   // Discovery cost controls. A full scan queries every broker in the registry (35+);

@@ -81,3 +81,23 @@ export interface InfrastructureProvider {
   /** Find exposed services/devices referencing a domain or organization. */
   searchExposure(query: string, opts?: { limit?: number }): Promise<ExposedService[]>;
 }
+
+/**
+ * Account-registration discovery (e.g. Holehe). Given the user's OWN email, reports the
+ * online services where that address appears registered — the account-footprint half of
+ * a privacy audit. GUARDRAILS: own-verified-email only (enforced by the caller), and the
+ * provider only ever learns whether a registration EXISTS — never any password, session,
+ * or private account content.
+ */
+export interface AccountHit {
+  site: string; // registrable host, e.g. "twitter.com"
+  category: string | null; // best-effort grouping: social | shopping | dev | finance | …
+  url: string | null; // a public reference URL for the service (its homepage)
+}
+
+export interface AccountDiscoveryProvider {
+  /** True when a real backend (e.g. the holehe CLI) is wired; false for the mock. */
+  readonly live: boolean;
+  /** List services where the user's own email appears registered. */
+  discoverAccounts(email: string): Promise<AccountHit[]>;
+}

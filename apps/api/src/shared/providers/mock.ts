@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
+  AccountDiscoveryProvider,
+  AccountHit,
   BreachProvider,
   BreachRecord,
   EmailMessage,
@@ -63,6 +65,21 @@ export class MockBreachProvider implements BreachProvider {
         email,
         domain: 'mockservice.example', // the real breached site
       },
+    ];
+  }
+}
+
+export class MockAccountDiscoveryProvider implements AccountDiscoveryProvider {
+  readonly live = false;
+  async discoverAccounts(email: string): Promise<AccountHit[]> {
+    // Deterministic offline stand-in: derive a small, stable set from the address so
+    // tests and CI exercise the endpoint without spawning the real holehe CLI.
+    const local = email.split('@')[0] ?? '';
+    if (local.length % 2 !== 0) return [];
+    return [
+      { site: 'twitter.com', category: 'social', url: 'https://twitter.com' },
+      { site: 'eventbrite.com', category: 'events', url: 'https://eventbrite.com' },
+      { site: 'lastpass.com', category: 'security', url: 'https://lastpass.com' },
     ];
   }
 }

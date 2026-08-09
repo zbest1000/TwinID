@@ -12,6 +12,8 @@ process.env.SEARCH_PROVIDER = 'mock';
 process.env.BREACH_PROVIDER = 'mock';
 process.env.SCREENSHOT_PROVIDER = 'mock';
 process.env.EMAIL_PROVIDER = 'mock';
+process.env.ACCOUNT_PROVIDER = 'mock'; // never spawn the holehe CLI from smoke/seed
 delete process.env.SERPAPI_KEY;
 delete process.env.BRAVE_API_KEY;
 delete process.env.HIBP_API_KEY;
+delete process.env.HOLEHE_PATH;

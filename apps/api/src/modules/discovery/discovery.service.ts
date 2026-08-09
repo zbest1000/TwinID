@@ -11,7 +11,12 @@ import { assertOwnIdentity } from '../../shared/guardrails.js';
 import { notFound, badRequest } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
-import { getBreachProvider, getSearchProvider } from '../../shared/providers/factory.js';
+import {
+  getAccountDiscoveryProvider,
+  getBreachProvider,
+  getSearchProvider,
+} from '../../shared/providers/factory.js';
+import type { AccountHit } from '../../shared/providers/interfaces.js';
 import { dispatcher, QUEUE } from '../../shared/jobs/dispatcher.js';
 import { config } from '../../config.js';
 import type { ReqCtx } from '../auth/auth.service.js';
@@ -482,6 +487,76 @@ export async function runPhoneScan(
     phoneMasked: `(***) ***-${ten.slice(-4)}`,
     scannedSources: brokers.length,
     sources,
+  };
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export interface EmailAccountLookupResult {
+  emailMasked: string;
+  live: boolean; // true when a real OSINT backend (holehe) ran, false for the mock
+  provider: string;
+  accounts: AccountHit[];
+}
+
+/**
+ * "Which online services is my email registered on?" — the account-footprint companion
+ * to the phone lookup. Delegates to the AccountDiscoveryProvider (holehe when configured,
+ * else the deterministic mock). GUARDRAILS (§3): own-identity only, and the email must
+ * already belong to this identity — you can only scan your OWN addresses. The provider
+ * only ever learns whether a registration exists, never any credential or account content.
+ */
+export async function runEmailAccountLookup(
+  userId: string,
+  rawEmail: string,
+  ctx: ReqCtx,
+): Promise<EmailAccountLookupResult> {
+  const identity = await identityRepo.getByUserId(userId);
+  if (!identity) throw notFound('Create your identity profile before checking an email.');
+  assertOwnIdentity(userId, identity.userId);
+
+  const email = rawEmail.trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) throw badRequest('Enter a valid email address.');
+
+  const emails = await identityRepo.listEmails(identity.id);
+  if (!emails.some((e) => e.email.trim().toLowerCase() === email)) {
+    throw badRequest('You can only check an email address that is on your own profile.');
+  }
+
+  const consents = await consentRepo.listForUser(userId);
+  const granted = new Set(consents.filter((c) => c.granted).map((c) => c.category));
+  if (!granted.has('breach')) {
+    throw badRequest('Grant consent for breach & exposure checks before scanning an email.');
+  }
+
+  const job = await repo.createJob(identity.id, 'email_account_lookup', 'user');
+  await writeAudit({
+    userId,
+    identityId: identity.id,
+    actor: 'user',
+    action: 'discovery.email_account_lookup',
+    targetType: 'discovery_job',
+    targetId: job.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+
+  const provider = getAccountDiscoveryProvider();
+  let accounts: AccountHit[];
+  try {
+    accounts = await provider.discoverAccounts(email);
+  } catch (err) {
+    await repo.completeJob(job.id, 'failed', (err as Error).message);
+    throw err;
+  }
+  await repo.completeJob(job.id, 'completed');
+
+  const [local, domain] = email.split('@');
+  return {
+    emailMasked: `${(local ?? '').slice(0, 2)}***@${domain ?? ''}`,
+    live: provider.live,
+    provider: provider.live ? 'holehe' : 'mock',
+    accounts,
   };
 }
 

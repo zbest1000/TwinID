@@ -13,6 +13,7 @@ import { notFound } from '../../shared/http/errors.js';
 
 const ownershipSchema = z.object({ ownership: z.enum(['mine', 'not_mine', 'unsure']) });
 const phoneLookupSchema = z.object({ phone: z.string().min(7).max(20) });
+const emailAccountsSchema = z.object({ email: z.string().email().max(254) });
 const statusSchema = z.object({
   status: z.enum([
     'new',
@@ -52,6 +53,18 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
       const user = requireVerified(req);
       const { phone } = parse(phoneLookupSchema, req.body);
       const result = await discoveryService.runPhoneScan(user.id, phone, requestContext(req));
+      return ok(result, req.id);
+    },
+  );
+
+  // "Which online services is my email registered on?" — OSINT account footprint.
+  app.post(
+    '/discover/email-accounts',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req) => {
+      const user = requireVerified(req);
+      const { email } = parse(emailAccountsSchema, req.body);
+      const result = await discoveryService.runEmailAccountLookup(user.id, email, requestContext(req));
       return ok(result, req.id);
     },
   );
