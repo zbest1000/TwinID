@@ -1,0 +1,48 @@
+# Shared .dockerignore for both images (build context = repo root).
+# Keep this aggressive: the Dockerfiles COPY only what they need, but a small
+# context makes every build faster and prevents accidental secret leakage.
+
+# VCS / CI / editor / agent tooling
+.git
+.github
+.claude
+.vscode
+.idea
+
+# Dependencies — installed inside the image from the lockfile
+node_modules
+**/node_modules
+
+# Build outputs — produced inside the image
+**/dist
+**/.next
+**/build
+**/coverage
+**/*.tsbuildinfo
+.turbo
+**/.turbo
+
+# Local-only artifacts
+.qa-screens
+**/*.log
+.DS_Store
+pnpm-debug.log*
+
+# Secrets — env files must NEVER be baked into an image.
+# Production config comes from the environment / a secret store (DEPLOY.md).
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# Local infra + analysis/docs — not needed to build either image
+infra
+analysis
+*.md
+**/*.md
+
+# Docker files themselves
+Dockerfile
+**/Dockerfile
+.dockerignore

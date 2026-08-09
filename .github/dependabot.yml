@@ -1,0 +1,37 @@
+# Dependabot — the standing half of audit F19 (the CI half is the `security`
+# job in .github/workflows/ci.yml). Keeps npm deps, GitHub Actions, and base
+# images patched without waiting for a human to remember `pnpm audit`.
+
+version: 2
+updates:
+  # pnpm workspace (single root lockfile covers apps/* and packages/*)
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      # One PR for routine bumps; majors (Next 14→15 etc.) stay separate so
+      # breaking upgrades get individual review.
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
+  # Pinned actions in .github/workflows
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+
+  # Base images in the two Dockerfiles
+  - package-ecosystem: docker
+    directories:
+      - "/apps/api"
+      - "/apps/web"
+    schedule:
+      interval: weekly
+      day: monday
