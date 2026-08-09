@@ -3,7 +3,13 @@ import { db, schema } from '../index.js';
 /**
  * Seeds the source registry with a curated US data-broker opt-out directory (35,
  * modeled on public directories like DeleteMe's) plus the non-broker source-type
- * rows. This set expands coverage and is meant to grow toward full directory scale.
+ * rows. These 35 carry hand-verified, self-serve opt-out URLs for the best-known
+ * people-search brokers.
+ *
+ * For REAL breadth, run `import-registry-brokers.ts`, which loads the official
+ * California DELETE Act registry (500+ registered brokers with state-recorded
+ * websites, privacy-contact emails, and CCPA deletion URLs). It enriches these
+ * curated rows in place rather than duplicating them.
  *
  * URLs and opt-out paths change frequently; verify each before relying on it.
  * This list is a starting point, not legal or operational advice.

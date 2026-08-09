@@ -37,6 +37,11 @@ export const sourceRegistry = pgTable('source_registry', {
   apiAvailable: boolean('api_available').default(false).notNull(),
   removalSupported: boolean('removal_supported').default(false).notNull(),
   optOutUrl: text('opt_out_url'),
+  // Provenance for brokers sourced from an official state registry (e.g. the
+  // California DELETE Act registry): the broker's registered privacy-contact email
+  // and the jurisdiction whose registry lists it. Null for curated/non-registry rows.
+  contactEmail: text('contact_email'),
+  jurisdiction: text('jurisdiction'), // e.g. 'CA' | 'TX' — state registry of record
   recheckIntervalDays: integer('recheck_interval_days').default(30).notNull(),
   riskCategory: text('risk_category'),
   healthStatus: text('health_status').default('healthy').notNull(), // healthy|degraded|down

@@ -29,6 +29,13 @@
       "when": 1786254009876,
       "tag": "0003_daily_lockheed",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1786266685617,
+      "tag": "0004_handy_loa",
+      "breakpoints": true
     }
   ]
 }
