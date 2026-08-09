@@ -62,6 +62,7 @@ export interface FootprintFinding {
 // "Exposed data: …" label list. Order matters only for readability.
 const ATTR_RULES: Array<{ test: RegExp; label: string; kind: string; severity: 'high' | 'medium' }> = [
   { test: /passwords?/i, label: 'Password leaked', kind: 'credential', severity: 'high' },
+  { test: /stealer.?log|\bmalware\b/i, label: 'Credentials stolen by malware', kind: 'malware', severity: 'high' },
   { test: /(social security|ssn)/i, label: 'SSN exposed', kind: 'ssn', severity: 'high' },
   { test: /(credit ?cards?|payment|bank)/i, label: 'Payment info', kind: 'payment', severity: 'high' },
   { test: /security (questions?|answers?)/i, label: 'Security Q&A', kind: 'security_qa', severity: 'medium' },

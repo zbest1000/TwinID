@@ -13,6 +13,7 @@ import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import {
   getAccountDiscoveryProvider,
+  getBreachCatalogProvider,
   getBreachProvider,
   getSearchProvider,
 } from '../../shared/providers/factory.js';
@@ -270,12 +271,30 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
         const dq = await repo.createQuery(jobId, `breach:${email}`, 'breach');
         let persisted = 0;
         for (const rec of records) {
+          // Enrich the bare breach record with HIBP's KEYLESS public catalogue: authoritative
+          // per-breach data classes + malware/stealer-log/sensitive flags + prevalence. Purely
+          // additive and best-effort — a catalogue miss or hiccup must never drop the finding.
+          const meta = await getBreachCatalogProvider()
+            .getBreach(rec.breachName)
+            .catch(() => null);
+          const dataClasses = meta && meta.dataClasses.length > 0 ? meta.dataClasses : rec.dataClasses;
+          const domain = rec.domain ?? meta?.domain ?? null;
+          const displayName = meta?.title ?? rec.breachName;
+
+          const tags: string[] = [];
+          if (meta?.isStealerLog) tags.push('stealer-log malware');
+          else if (meta?.isMalware) tags.push('malware');
+          if (meta?.isSensitive) tags.push('sensitive');
+          const provenance = tags.length > 0 ? ` Sourced from ${tags.join(', ')}.` : '';
+          const prevalence =
+            meta && meta.pwnCount > 0 ? ` ${meta.pwnCount.toLocaleString()} accounts affected.` : '';
+
           // Link to the REAL breached site, not HIBP (HIBP is the backend provider).
           // Keep the breach name in the PATH (not a #fragment, which dedup strips) so
           // multiple domain-less breaches for one email stay distinct (audit F12).
           const breachSlug = encodeURIComponent(rec.breachName);
-          const breachUrl = rec.domain
-            ? `https://${rec.domain}`
+          const breachUrl = domain
+            ? `https://${domain}`
             : `https://haveibeenpwned.com/account/${encodeURIComponent(email)}/${breachSlug}`;
           const ok = await persistFinding({
             identity: identity.id,
@@ -283,11 +302,11 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
             sourceId,
             sourceType: 'breach',
             url: breachUrl,
-            title: `${rec.breachName} breach${rec.domain ? ` (${rec.domain})` : ''}`,
-            snippet: `Exposed data: ${rec.dataClasses.join(', ')}.`,
+            title: `${displayName} breach${domain ? ` (${domain})` : ''}`,
+            snippet: `Exposed data: ${dataClasses.join(', ')}.${provenance}${prevalence}`,
             signals: [{ type: 'email_exact', value: email }],
             hasPhone,
-            breachDataClasses: rec.dataClasses,
+            breachDataClasses: dataClasses,
             // HIBP is authoritative for the email→breach link; don't require the email
             // string to appear in our own generated snippet. Dedup on breach identity.
             skipContentMatch: true,

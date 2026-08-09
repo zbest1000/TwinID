@@ -359,6 +359,12 @@ export default function FootprintPage() {
                     A password of yours was exposed in a breach. Change it anywhere you reused it and enable MFA.
                   </p>
                 )}
+                {selected.type === 'attribute' && selected.attrKind === 'malware' && (
+                  <p className="text-danger text-xs">
+                    Your credentials were captured by info-stealer malware. Assume every password saved on the
+                    affected device is compromised — rotate them all and turn on MFA.
+                  </p>
+                )}
                 <div className="text-muted-foreground pt-1 text-[11px] font-medium uppercase tracking-wide">
                   Exposed at {connectedSources.length} source{connectedSources.length === 1 ? '' : 's'}
                 </div>

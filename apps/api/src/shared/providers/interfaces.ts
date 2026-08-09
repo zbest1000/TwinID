@@ -45,6 +45,35 @@ export interface BreachProvider {
   lookupEmail(email: string): Promise<BreachRecord[]>;
 }
 
+/**
+ * Keyless HIBP breach CATALOGUE (brief §4). Turns a bare breach NAME into HIBP's full public
+ * breach model — description, prevalence, per-breach data classes, and the sensitive/malware/
+ * stealer-log flags. The catalogue endpoints (`/breach/{name}`, `/latestBreach`) require NO
+ * API key, so this enrichment works in dev and prod without a paid subscription.
+ * GUARDRAIL (§3): `dataClasses` are category LABELS, never values.
+ */
+export interface BreachCatalogEntry {
+  name: string; // canonical, stable HIBP name (e.g. "Adobe")
+  title: string; // display title (may change over time)
+  domain: string | null; // the real breached site
+  description: string; // plain text (HTML stripped) — safe for a side panel
+  breachDate: string | null; // ISO date the breach occurred
+  pwnCount: number; // accounts exposed
+  dataClasses: string[]; // category labels only — NEVER password material
+  isSensitive: boolean;
+  isMalware: boolean;
+  isStealerLog: boolean;
+  isSpamList: boolean;
+  logoPath: string | null;
+}
+
+export interface BreachCatalogProvider {
+  /** Full breach model by canonical Name (keyless). null if the name is unknown. */
+  getBreach(name: string): Promise<BreachCatalogEntry | null>;
+  /** The most recently ADDED breach (keyless). null if unavailable. */
+  latestBreach(): Promise<BreachCatalogEntry | null>;
+}
+
 export interface EmailMessage {
   to: string;
   subject: string;

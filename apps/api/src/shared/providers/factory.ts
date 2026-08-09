@@ -1,6 +1,7 @@
 import { config } from '../../config.js';
 import type {
   AccountDiscoveryProvider,
+  BreachCatalogProvider,
   BreachProvider,
   EmailProvider,
   InfrastructureProvider,
@@ -16,6 +17,7 @@ import {
   MockSearchProvider,
 } from './mock.js';
 import { HibpBreachProvider } from './hibp.js';
+import { HibpBreachCatalogProvider, NoopBreachCatalogProvider } from './hibp-catalog.js';
 import { LeakCheckBreachProvider } from './leakcheck.js';
 import { HoleheAccountProvider } from './holehe.js';
 import { EmailRepAccountProvider } from './emailrep.js';
@@ -32,6 +34,7 @@ import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } 
 let searchProvider: SearchProvider | undefined;
 let screenshotProvider: ScreenshotProvider | undefined;
 let breachProvider: BreachProvider | undefined;
+let breachCatalogProvider: BreachCatalogProvider | undefined;
 let emailProvider: EmailProvider | undefined;
 let infrastructureProvider: InfrastructureProvider | undefined;
 let accountDiscoveryProvider: AccountDiscoveryProvider | undefined;
@@ -117,6 +120,22 @@ export function getBreachProvider(): BreachProvider {
     }
   }
   return breachProvider;
+}
+
+/**
+ * Keyless HIBP breach catalogue used to ENRICH breach findings with real data classes and
+ * malware/sensitive flags. Active whenever a REAL breach source is configured; with the mock
+ * breach provider (CI / offline dev) we hand back a no-op so scans make no network calls and
+ * stay hermetic. Needs no API key — the `/breach` and `/latestBreach` endpoints are public.
+ */
+export function getBreachCatalogProvider(): BreachCatalogProvider {
+  if (!breachCatalogProvider) {
+    breachCatalogProvider =
+      config.providers.breach === 'mock'
+        ? new NoopBreachCatalogProvider()
+        : new HibpBreachCatalogProvider(process.env.HIBP_USER_AGENT || undefined);
+  }
+  return breachCatalogProvider;
 }
 
 export function getEmailProvider(): EmailProvider {
