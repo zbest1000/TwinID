@@ -124,6 +124,9 @@ jobs:
       - name: Seed broker registry
         run: pnpm --filter @twinid/db exec tsx src/seed/brokers.ts
 
+      - name: DB-backed integration tests (need a migrated Postgres)
+        run: pnpm --filter @twinid/api test:db
+
       - name: M1 end-to-end smoke (register → verify → MFA → identity → consent + audit/funnel)
         run: pnpm --filter @twinid/api smoke
 
