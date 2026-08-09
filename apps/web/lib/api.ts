@@ -199,6 +199,42 @@ export const emailAccountsApi = {
   },
 };
 
+// ── Footprint knowledge graph — "how you're moving across the internet" ─────────
+
+export interface FootprintNode {
+  id: string;
+  type: 'identity' | 'signal' | 'source';
+  label: string;
+  signalType?: string;
+  sourceType?: string;
+  risk?: number;
+  count?: number;
+  url?: string | null;
+}
+
+export interface FootprintEdge {
+  from: string;
+  to: string;
+}
+
+export interface FootprintGraph {
+  nodes: FootprintNode[];
+  edges: FootprintEdge[];
+  stats: {
+    signals: number;
+    sources: number;
+    findings: number;
+    byType: Record<string, number>;
+    topRiskSource: string | null;
+  };
+}
+
+export const footprintApi = {
+  graph(): Promise<FootprintGraph> {
+    return api.get<FootprintGraph>('/footprint/graph');
+  },
+};
+
 // ── Domain types (mirror the API responses) ──────────────────────────────────
 
 export interface CurrentUser {
