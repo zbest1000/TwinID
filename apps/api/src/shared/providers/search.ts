@@ -12,7 +12,10 @@ import type { SearchProvider, SearchResult } from './interfaces.js';
  * result only produces a finding if the identity's signal actually appears in it.
  */
 
-const DEFAULT_TIMEOUT_MS = Number(process.env.PROVIDER_TIMEOUT_MS) || 10_000;
+// Search gets a more generous timeout than other providers: a real scan bursts many
+// queries and the SerpAPI free plan queues them under load, so a throttled-but-alive
+// query needs headroom to complete (10s dropped ~10 web queries per live scan).
+const DEFAULT_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS) || 20_000;
 const UA =
   process.env.SEARCH_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Safari/537.36';

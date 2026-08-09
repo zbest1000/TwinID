@@ -191,6 +191,20 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
   const search = getSearchProvider();
   const breach = getBreachProvider();
 
+  // Per-QUERY isolation: a single slow/timed-out search must not abort the rest of its
+  // category. A real full scan bursts many queries at the search API; under load one can
+  // spike past the timeout — without this, that one failure lost the whole category's
+  // coverage (found live: search_engines/forums/blogs all "failed" on one timeout).
+  const safeSearch = async (query: string, opts: { siteFilter?: string; limit?: number }, label: string) => {
+    try {
+      return await search.search(query, opts);
+    } catch (err) {
+      summary.partial = true;
+      summary.errors.push(`${label}: ${err instanceof Error ? err.message : 'search failed'}`);
+      return [];
+    }
+  };
+
   // Each category is isolated: a failure is recorded and the scan continues.
   const runCategory = async (label: string, fn: () => Promise<void>) => {
     try {
@@ -211,10 +225,11 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
     await runCategory(cat.category, async () => {
       const sourceId = await repo.sourceIdByType(cat.sourceType);
       for (const q of queries) {
-        const results = await search.search(q.text, {
-          siteFilter: cat.siteFilter,
-          limit: RESULTS_PER_QUERY,
-        });
+        const results = await safeSearch(
+          q.text,
+          { siteFilter: cat.siteFilter, limit: RESULTS_PER_QUERY },
+          cat.category,
+        );
         const dq = await repo.createQuery(jobId, q.text, cat.sourceType);
         let persisted = 0;
         for (const r of results) {
@@ -243,7 +258,15 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
     await runCategory('breach', async () => {
       const sourceId = await repo.sourceIdByType('breach');
       for (const email of profile.emails) {
-        const records = await breach.lookupEmail(email);
+        let records;
+        try {
+          records = await breach.lookupEmail(email);
+        } catch (err) {
+          // Per-email isolation: a rate-limit/timeout on one email must not drop the rest.
+          summary.partial = true;
+          summary.errors.push(`breach ${email}: ${err instanceof Error ? err.message : 'failed'}`);
+          continue;
+        }
         const dq = await repo.createQuery(jobId, `breach:${email}`, 'breach');
         let persisted = 0;
         for (const rec of records) {
@@ -293,10 +316,11 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
         } catch {
           /* keep the display name as a fallback */
         }
-        const results = await search.search(`"${fullName}" ${broker.sourceName}`, {
-          siteFilter,
-          limit: 1,
-        });
+        const results = await safeSearch(
+          `"${fullName}" ${broker.sourceName}`,
+          { siteFilter, limit: 1 },
+          `broker:${broker.sourceName}`,
+        );
         const dq = await repo.createQuery(jobId, `broker:${broker.sourceName}`, 'broker');
         let persisted = 0;
         for (const r of results) {
