@@ -31,6 +31,10 @@ export const users = pgTable('users', {
   role: roleEnum('role').default('owner').notNull(),
   accountStatus: accountStatusEnum('account_status').default('active').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  // Right-to-erasure grace period (§12): set when the user requests deletion
+  // (account_status flips to 'deleted'); the purge job hard-deletes once this
+  // moment passes. Cleared if the user cancels within the window.
+  deletionScheduledAt: timestamp('deletion_scheduled_at', { withTimezone: true }),
   ...timestamps,
   ...softDelete,
 });

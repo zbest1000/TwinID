@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { useAuth } from '../../../lib/auth-context';
-import { api, ApiError } from '../../../lib/api';
+import { accountApi, api, ApiError, type DeletionSchedule } from '../../../lib/api';
 import { Button, buttonClasses } from '../../../components/ui/button';
 import { Field } from '../../../components/ui/field';
 import { Alert } from '../../../components/ui/alert';
@@ -42,6 +42,8 @@ export default function SecurityPage() {
         mfaEnabled={user.mfaEnabled}
         passkeyActive={passkeyActive}
       />
+
+      <DangerZoneCard email={user.email} mfaEnabled={user.mfaEnabled} />
     </div>
   );
 }
@@ -313,6 +315,198 @@ function AccountSecurityCard({
             />
           )}
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Mirrors DELETION_GRACE_PERIOD_DAYS on the API; the schedule response is authoritative. */
+const GRACE_DAYS = 7;
+
+function formatPurgeDate(iso: string): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeStyle: 'short' }).format(
+    new Date(iso),
+  );
+}
+
+/**
+ * Danger zone (brief §14): the destructive action gets an explicit confirmation
+ * that names the item, states the consequence, whether it's reversible, and how
+ * long it takes. Deleting revokes every session server-side, so the cancel flow
+ * re-authenticates with the account password (+ TOTP when MFA is on).
+ */
+function DangerZoneCard({ email, mfaEnabled }: { email: string; mfaEnabled: boolean }) {
+  const [phase, setPhase] = useState<'idle' | 'confirm' | 'scheduled' | 'cancelled'>('idle');
+  const [confirmText, setConfirmText] = useState('');
+  const [schedule, setSchedule] = useState<DeletionSchedule | null>(null);
+  const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const confirmed = confirmText.trim().toLowerCase() === email.toLowerCase();
+
+  async function scheduleDeletion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await accountApi.scheduleDeletion();
+      setSchedule(res);
+      setPhase('scheduled');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not schedule the deletion.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelDeletion(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await accountApi.cancelDeletion({
+        email,
+        password,
+        totp: mfaEnabled && totp ? totp : undefined,
+      });
+      setPassword('');
+      setTotp('');
+      setPhase('cancelled');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not cancel the deletion.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="min-w-0 border-destructive/40">
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-destructive">Danger zone</CardTitle>
+          {phase === 'scheduled' && <Badge tone="warning">Deletion scheduled</Badge>}
+        </div>
+        <CardDescription>
+          Permanently delete this account and every trace of your digital-twin data.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && <Alert tone="error">{error}</Alert>}
+
+        {phase === 'idle' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              Erases your identity profile, findings, evidence, and monitoring history.
+              Reversible for {GRACE_DAYS} days, then permanent.
+            </p>
+            <Button variant="destructive" size="sm" onClick={() => setPhase('confirm')}>
+              Delete account
+            </Button>
+          </div>
+        )}
+
+        {phase === 'confirm' && (
+          <form onSubmit={scheduleDeletion} className="space-y-4">
+            <Alert tone="warning" title={`Delete the account ${email}?`}>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-sm">
+                <li>
+                  <span className="font-medium text-foreground">What is deleted:</span> your identity
+                  profile and aliases, all findings and evidence, monitoring history, and consent
+                  records.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Reversible?</span> Yes — for{' '}
+                  {GRACE_DAYS} days you can cancel with your password. After that the purge is
+                  permanent and cannot be undone.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">How long it takes:</span> you are
+                  signed out everywhere immediately (a few seconds); the permanent purge runs
+                  automatically once the {GRACE_DAYS}-day grace period ends.
+                </li>
+              </ul>
+            </Alert>
+            <Field
+              id="delete-confirm"
+              label={`Type your account email (${email}) to confirm`}
+              autoComplete="off"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              required
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" variant="destructive" loading={busy} disabled={!confirmed}>
+                Schedule deletion
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setPhase('idle');
+                  setConfirmText('');
+                  setError(null);
+                }}
+              >
+                Keep my account
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {phase === 'scheduled' && schedule && (
+          <>
+            <Alert tone="warning" title="Your account is scheduled for deletion.">
+              Everything will be permanently erased on{' '}
+              <span className="font-medium text-foreground">{formatPurgeDate(schedule.purgeAt)}</span>.
+              You have been signed out on every device.
+            </Alert>
+            <form onSubmit={cancelDeletion} className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
+              <p className="text-sm font-medium">Changed your mind?</p>
+              <p className="text-xs text-muted-foreground">
+                Confirm your password before {formatPurgeDate(schedule.purgeAt)} to cancel the
+                deletion and reactivate this account.
+              </p>
+              <Field
+                id="cancel-password"
+                label="Password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              {mfaEnabled && (
+                <Field
+                  id="cancel-totp"
+                  label="6-digit authenticator code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={totp}
+                  onChange={(e) => setTotp(e.target.value)}
+                  required
+                />
+              )}
+              <Button type="submit" variant="outline" loading={busy}>
+                Cancel deletion
+              </Button>
+            </form>
+          </>
+        )}
+
+        {phase === 'cancelled' && (
+          <Alert tone="success" title="Deletion cancelled — your account is active again.">
+            For security you were signed out everywhere, so you&rsquo;ll need to sign back in.
+            <span className="mt-2 block">
+              <a href="/login" className={buttonClasses('outline', 'sm')}>
+                Go to sign in
+              </a>
+            </span>
+          </Alert>
+        )}
       </CardContent>
     </Card>
   );

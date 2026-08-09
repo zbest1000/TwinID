@@ -221,3 +221,23 @@ export interface ExposureScore {
     avgRisk: number;
   };
 }
+
+// ── Account deletion (right-to-erasure with a grace period) ──────────────────
+
+export interface DeletionSchedule {
+  purgeAt: string; // ISO timestamp of the irreversible purge
+  graceDays: number;
+  alreadyScheduled: boolean;
+}
+
+export interface DeletionCancelResult {
+  accountStatus: string;
+}
+
+export const accountApi = {
+  /** Schedules deletion. The response is the last thing this session sees — every session is revoked server-side. */
+  scheduleDeletion: () => api.post<DeletionSchedule>('/account/delete'),
+  /** Cancels a scheduled deletion. Credential-authenticated: no session survives scheduling. */
+  cancelDeletion: (input: { email: string; password: string; totp?: string }) =>
+    api.post<DeletionCancelResult>('/account/delete/cancel', input),
+};
