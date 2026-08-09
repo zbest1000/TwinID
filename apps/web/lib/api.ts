@@ -45,15 +45,20 @@ function sessionId(): string {
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const hasBody = body !== undefined;
   try {
     res = await fetch(`${BASE_URL}${path}`, {
       method,
       credentials: 'include',
       headers: {
-        'content-type': 'application/json',
+        // Only advertise a JSON body when we actually send one. A bodyless POST (e.g. cancel
+        // lookup, resend email, delete) with content-type: application/json makes Fastify
+        // reject it as FST_ERR_CTP_EMPTY_JSON_BODY ("Body cannot be empty when content-type
+        // is set to 'application/json'").
+        ...(hasBody ? { 'content-type': 'application/json' } : {}),
         'x-session-id': sessionId(),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: hasBody ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError('network_error', 'We could not reach TwinID. Check your connection.');
