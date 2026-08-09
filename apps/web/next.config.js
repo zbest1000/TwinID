@@ -10,6 +10,14 @@
  */
 
 const apiOrigin = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const isDev = process.env.NODE_ENV !== 'production';
+
+// Next.js DEV mode evaluates HMR/runtime code via eval(), which needs 'unsafe-eval'.
+// Production (`next build` + `next start`) does NOT, so we keep prod strict — this is
+// why the CSP must be dev-aware (caught by browser QA: dev hydration was blocked).
+const scriptSrc = isDev
+  ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+  : "script-src 'self' 'unsafe-inline'";
 
 const csp = [
   "default-src 'self'",
@@ -17,7 +25,7 @@ const csp = [
   "form-action 'self'",
   "object-src 'none'",
   "frame-ancestors 'none'",
-  "script-src 'self' 'unsafe-inline'",
+  scriptSrc,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
