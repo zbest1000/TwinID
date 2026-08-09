@@ -14,6 +14,7 @@ import {
   MockSearchProvider,
 } from './mock.js';
 import { HibpBreachProvider } from './hibp.js';
+import { LeakCheckBreachProvider } from './leakcheck.js';
 import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } from './search.js';
 
 /**
@@ -96,14 +97,17 @@ export function getBreachProvider(): BreachProvider {
   if (!breachProvider) {
     const key = process.env.HIBP_API_KEY;
     const hasKey = Boolean(key && key !== 'CHANGE_ME');
-    if (config.providers.breach === 'hibp' && hasKey) {
+    if (config.providers.breach === 'leakcheck') {
+      // Keyless, free, REAL breach data (leakcheck.io) — no passwords.
+      breachProvider = new LeakCheckBreachProvider(process.env.HIBP_USER_AGENT || undefined);
+    } else if (config.providers.breach === 'hibp' && hasKey) {
       breachProvider = new HibpBreachProvider(key!, process.env.HIBP_USER_AGENT || undefined);
     } else if (config.providers.breach === 'hibp' && config.isProd) {
       // Named hibp in prod but no key → fail loud rather than silently faking breaches.
       throw new Error('BREACH_PROVIDER=hibp requires a valid HIBP_API_KEY in production.');
     } else {
-      // No key configured → mock (local dev / CI). Real breach data requires a
-      // commercial HIBP key set via HIBP_API_KEY + BREACH_PROVIDER=hibp.
+      // No real breach source configured → mock (local dev / CI). Real breach data:
+      // BREACH_PROVIDER=leakcheck (free, keyless) or =hibp + HIBP_API_KEY (commercial).
       breachProvider = new MockBreachProvider();
     }
   }
