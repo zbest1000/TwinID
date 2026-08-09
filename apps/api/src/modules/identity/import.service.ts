@@ -3,6 +3,7 @@ import { writeAudit } from '../../shared/audit/audit-service.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as repo from './identity.repo.js';
 import { getMyIdentity } from './identity.service.js';
+import { extractEmails } from './email-extract.js';
 import type { ImportIdentityInput } from './identity.schemas.js';
 
 /**
@@ -64,13 +65,12 @@ export async function importSignals(userId: string, input: ImportIdentityInput, 
   return getMyIdentity(userId);
 }
 
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const PHONE_RE = /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
 
 /** Text-only resume/CV parse → suggestions for the user to approve (no auto-save). */
 export function parseText(text: string): { emails: string[]; phones: string[] } {
   assertTextOnlyExtraction('text'); // §3: never image/biometric extraction
-  const emails = Array.from(new Set((text.match(EMAIL_RE) ?? []).map((e) => e.toLowerCase())));
+  const emails = extractEmails(text);
   const phones = Array.from(new Set(text.match(PHONE_RE) ?? [])).map((p) => p.trim());
   return { emails: emails.slice(0, 25), phones: phones.slice(0, 25) };
 }
