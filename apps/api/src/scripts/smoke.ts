@@ -7,7 +7,7 @@
  * Run: pnpm --filter @twinid/api smoke
  */
 import 'dotenv/config';
-import { eq } from 'drizzle-orm';
+import { eq, gt, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { buildServer } from '../main.js';
 import { getEmailProvider } from '../shared/providers/factory.js';
@@ -25,6 +25,14 @@ async function main() {
   const app = await buildServer();
   const email = `smoke_${Date.now()}@example.com`;
   const password = 'correct horse battery staple';
+
+  // Snapshot the audit chain's high-water mark so we verify only the rows THIS
+  // run appends — bounded and self-contained instead of re-verifying the entire
+  // global history on a shared DB every run (audit F48).
+  const seqSnapshot = await db
+    .select({ maxSeq: sql<number>`coalesce(max(${schema.auditLogs.seq}), 0)` })
+    .from(schema.auditLogs);
+  const runStartSeq = Number(seqSnapshot[0]?.maxSeq ?? 0);
 
   // 1. Register
   let res = await app.inject({
@@ -324,8 +332,13 @@ async function main() {
   ]) {
     assert(actions.includes(required), `audit log missing "${required}". Got: ${actions.join(', ')}`);
   }
-  // The hash chain is global; pull the whole chain to verify it.
-  const allAudit = await db.select().from(schema.auditLogs).orderBy(schema.auditLogs.seq);
+  // Verify the hash chain over just this run's rows (seq > snapshot). The chain
+  // is contiguous, so this window is internally consistent and self-verifying.
+  const allAudit = await db
+    .select()
+    .from(schema.auditLogs)
+    .where(gt(schema.auditLogs.seq, runStartSeq))
+    .orderBy(schema.auditLogs.seq);
   const chain = allAudit.map((r) => ({
     prevHash: r.prevHash,
     rowHash: r.rowHash,

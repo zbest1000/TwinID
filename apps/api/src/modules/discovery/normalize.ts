@@ -41,6 +41,21 @@ export function fullName(first?: string | null, last?: string | null): string | 
   return f && l ? `${f} ${l}` : null;
 }
 
+/**
+ * Provider-supplied URLs are hostile input (they come from scraped pages). Only
+ * http/https findings are ever stored so a `javascript:`/`data:` URL can never reach
+ * an anchor href or an email template (audit F43/F44/F59). Returns the parsed URL or
+ * null if it isn't a safe web URL.
+ */
+export function safeHttpUrl(url: string): URL | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Stable hash input for finding de-dup: scheme+host+path, no query/fragment, no trailing slash. */
 export function normalizeUrl(url: string): string {
   try {

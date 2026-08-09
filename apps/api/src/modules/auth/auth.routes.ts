@@ -24,6 +24,11 @@ import {
   verifyEmailSchema,
 } from './auth.schemas.js';
 
+// Tight per-route limit for credential-testing endpoints: caps password spraying,
+// online TOTP guessing, and reset-email bombing that the global 100/min misses
+// (audit F17). Keyed by client IP (now spoof-resistant via config.trustProxy, F16).
+const authThrottle = { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } };
+
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   app.post('/auth/register', async (req, reply) => {
     const input = parse(registerSchema, req.body);
@@ -33,7 +38,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return ok(user, req.id);
   });
 
-  app.post('/auth/login', async (req, reply) => {
+  app.post('/auth/login', authThrottle, async (req, reply) => {
     const input = parse(loginSchema, req.body);
     const { user, session } = await authService.login(input, requestContext(req));
     setSessionCookie(reply, session.rawToken, session.expiresAt);
@@ -66,7 +71,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return ok(user, req.id);
   });
 
-  app.post('/auth/password/reset/request', async (req) => {
+  app.post('/auth/password/reset/request', authThrottle, async (req) => {
     const { email } = parse(requestPasswordResetSchema, req.body);
     await authService.requestPasswordReset(email, requestContext(req));
     // Always 200 — never disclose whether the email exists.
@@ -86,7 +91,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return ok(result, req.id);
   });
 
-  app.post('/auth/mfa/verify', async (req) => {
+  app.post('/auth/mfa/verify', authThrottle, async (req) => {
     const user = requireUser(req);
     const { token } = parse(mfaVerifySchema, req.body);
     await authService.confirmMfa(user.id, token, requestContext(req));
@@ -117,7 +122,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return ok(options, req.id);
   });
 
-  app.post('/auth/passkey/authenticate', async (req, reply) => {
+  app.post('/auth/passkey/authenticate', authThrottle, async (req, reply) => {
     const { response } = parse(passkeyAuthVerifySchema, req.body);
     const { session } = await passkey.verifyAuthentication(
       response as AuthenticationResponseJSON,

@@ -29,20 +29,53 @@ let breachProvider: BreachProvider | undefined;
 let emailProvider: EmailProvider | undefined;
 let infrastructureProvider: InfrastructureProvider | undefined;
 
+/**
+ * A provider named in config but with no real adapter yet must NOT silently fall
+ * back to mock in production — that would ship fabricated "findings" and route
+ * removal/auth emails into an in-memory array with no error (audit F09). Fail loud
+ * at first use in prod; in dev, mock is the intended offline behavior.
+ */
+function resolveOrFail<T>(
+  kind: string,
+  configured: string,
+  implemented: Record<string, () => T>,
+  mock: () => T,
+): T {
+  const factoryFn = implemented[configured];
+  if (factoryFn) return factoryFn();
+  if (configured !== 'mock' && config.isProd) {
+    throw new Error(
+      `${kind} provider "${configured}" has no implementation. ` +
+        `Set a valid ${kind.toUpperCase()}_PROVIDER or wire the adapter before production use.`,
+    );
+  }
+  return mock();
+}
+
 export function getSearchProvider(): SearchProvider {
   if (!searchProvider) {
-    switch (config.providers.search) {
-      // case 'serpapi': searchProvider = new SerpApiSearchProvider(); break;
-      default:
-        searchProvider = new MockSearchProvider();
-    }
+    searchProvider = resolveOrFail<SearchProvider>(
+      'search',
+      config.providers.search,
+      {
+        // 'serpapi': () => new SerpApiSearchProvider(),
+      },
+      () => new MockSearchProvider(),
+    );
   }
   return searchProvider;
 }
 
 export function getScreenshotProvider(): ScreenshotProvider {
   if (!screenshotProvider) {
-    screenshotProvider = new MockScreenshotProvider();
+    screenshotProvider = resolveOrFail<ScreenshotProvider>(
+      'screenshot',
+      config.providers.screenshot,
+      {
+        // 'browserless': () => new BrowserlessScreenshotProvider(),
+      },
+      () => new MockScreenshotProvider(),
+    );
   }
   return screenshotProvider;
 }
@@ -50,8 +83,12 @@ export function getScreenshotProvider(): ScreenshotProvider {
 export function getBreachProvider(): BreachProvider {
   if (!breachProvider) {
     const key = process.env.HIBP_API_KEY;
-    if (config.providers.breach === 'hibp' && key && key !== 'CHANGE_ME') {
-      breachProvider = new HibpBreachProvider(key, process.env.HIBP_USER_AGENT || undefined);
+    const hasKey = Boolean(key && key !== 'CHANGE_ME');
+    if (config.providers.breach === 'hibp' && hasKey) {
+      breachProvider = new HibpBreachProvider(key!, process.env.HIBP_USER_AGENT || undefined);
+    } else if (config.providers.breach === 'hibp' && config.isProd) {
+      // Named hibp in prod but no key → fail loud rather than silently faking breaches.
+      throw new Error('BREACH_PROVIDER=hibp requires a valid HIBP_API_KEY in production.');
     } else {
       // No key configured → mock (local dev / CI). Real breach data requires a
       // commercial HIBP key set via HIBP_API_KEY + BREACH_PROVIDER=hibp.
@@ -63,7 +100,15 @@ export function getBreachProvider(): BreachProvider {
 
 export function getEmailProvider(): EmailProvider {
   if (!emailProvider) {
-    emailProvider = new MockEmailProvider();
+    emailProvider = resolveOrFail<EmailProvider>(
+      'email',
+      config.providers.email,
+      {
+        // 'postmark': () => new PostmarkEmailProvider(),
+        // 'ses': () => new SesEmailProvider(),
+      },
+      () => new MockEmailProvider(),
+    );
   }
   return emailProvider;
 }

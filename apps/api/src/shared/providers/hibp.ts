@@ -22,9 +22,14 @@ export class HibpBreachProvider implements BreachProvider {
     private readonly userAgent = 'TwinID/1.0 (privacy-footprint-monitoring)',
   ) {}
 
+  // Cap every outbound call so a hung provider socket can't hold a scan open
+  // indefinitely (audit F05). The worker layer adds retry/backoff on top.
+  private readonly timeoutMs = Number(process.env.PROVIDER_TIMEOUT_MS) || 10_000;
+
   async lookupEmail(email: string): Promise<BreachRecord[]> {
     const url = `${this.base}/breachedaccount/${encodeURIComponent(email)}?truncateResponse=false`;
     const res = await fetch(url, {
+      signal: AbortSignal.timeout(this.timeoutMs),
       headers: {
         'hibp-api-key': this.apiKey,
         'user-agent': this.userAgent,

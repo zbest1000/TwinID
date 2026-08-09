@@ -1,11 +1,22 @@
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 
 /**
  * Tamper-evident audit chain (§6, §12).
- * Each row's hash = sha256(prevHash + canonical(payload)). The audit table is
- * append-only: never UPDATE or DELETE rows. To verify integrity, recompute the
- * chain from the first row and compare row hashes.
+ *
+ * Each row's hash = HMAC-SHA256(key, prevHash + canonical(payload)). The key is
+ * held by the application process (AUDIT_HMAC_KEY) and NOT by the database role,
+ * so an actor who can only write the DB cannot recompute valid hashes to forge or
+ * rewrite history (audit F18) — an unkeyed SHA-256 could be trivially recomputed.
+ * The audit table is append-only: never UPDATE or DELETE rows.
+ *
+ * NOTE (residual): tail-truncation (deleting the most-recent rows) still verifies
+ * over the surviving prefix. Detecting it needs an external high-water-mark anchor
+ * (highest seq + rowHash written to an append-only store); tracked for the ops layer.
  */
+
+// Read once at import. A dev default keeps local/CI deterministic; production
+// requires a real value (enforced by config.ts fail-fast).
+const AUDIT_HMAC_KEY = process.env.AUDIT_HMAC_KEY ?? 'dev-only-audit-hmac-key';
 
 export interface AuditPayload {
   userId?: string | null;
@@ -37,7 +48,7 @@ function canonical(p: AuditPayload): string {
 }
 
 export function computeRowHash(prevHash: string | null, payload: AuditPayload): string {
-  return createHash('sha256')
+  return createHmac('sha256', AUDIT_HMAC_KEY)
     .update((prevHash ?? '') + canonical(payload))
     .digest('hex');
 }

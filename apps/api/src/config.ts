@@ -11,7 +11,7 @@ function str(name: string, fallback?: string): string {
 
 // Fail fast in production if a critical secret is left at its dev default.
 if (process.env.NODE_ENV === 'production') {
-  for (const required of ['INBOUND_WEBHOOK_SECRET', 'SESSION_SECRET']) {
+  for (const required of ['INBOUND_WEBHOOK_SECRET', 'SESSION_SECRET', 'AUDIT_HMAC_KEY']) {
     if (!process.env[required]) throw new Error(`${required} must be set in production.`);
   }
 }
@@ -24,15 +24,45 @@ function num(name: string, fallback: number): number {
   return n;
 }
 
+/**
+ * Trust-proxy setting for Fastify. A bare `true` trusts any client-supplied
+ * X-Forwarded-For, which lets a caller spoof req.ip and bypass IP-keyed rate
+ * limits (audit F16). Trust only a fixed number of proxy hops in front of us:
+ * default 1 in production (the load balancer), false in dev (no proxy, so the
+ * socket address is authoritative). Override with TRUST_PROXY (a hop count).
+ */
+function trustProxyValue(): number | boolean {
+  const raw = process.env.TRUST_PROXY;
+  if (raw !== undefined && raw !== '') {
+    const n = Number(raw);
+    if (Number.isNaN(n)) throw new Error('TRUST_PROXY must be a number of proxy hops.');
+    return n;
+  }
+  return process.env.NODE_ENV === 'production' ? 1 : false;
+}
+
+// Secure cookies: production defaults to secure; any internet-facing non-prod
+// env (e.g. staging over TLS) sets COOKIE_SECURE=true explicitly (audit F57/F60).
+// Local HTTP dev/smoke keeps secure off so the session cookie round-trips.
+function cookieSecure(): boolean {
+  const raw = process.env.COOKIE_SECURE;
+  if (raw !== undefined && raw !== '') return raw === 'true' || raw === '1';
+  return process.env.NODE_ENV === 'production';
+}
+
 export const config = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   isProd: process.env.NODE_ENV === 'production',
   port: num('PORT', 4000),
+  trustProxy: trustProxyValue(),
 
-  // Cookies are Secure in production only so local http dev still works.
+  // Signs the session cookie; prod fail-fast above guarantees a real value there.
+  sessionSecret: str('SESSION_SECRET', 'dev-only-secret'),
+
+  // Cookies are Secure by default on any non-local deployment (audit F57/F60).
   cookie: {
     name: 'twinid_session',
-    secure: process.env.NODE_ENV === 'production',
+    secure: cookieSecure(),
     sampleMaxAgeSeconds: num('SESSION_TTL_SECONDS', 60 * 60 * 24 * 14), // 14 days
   },
 

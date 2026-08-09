@@ -5,6 +5,9 @@ import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import cookie from '@fastify/cookie';
 import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { sql } from 'drizzle-orm';
+import { db } from '@twinid/db';
 import { fail } from '@twinid/shared';
 import { config } from './config.js';
 import { GuardrailViolation } from './shared/guardrails.js';
@@ -30,16 +33,30 @@ import { registerRemovalRoutes } from './modules/removal/removal.routes.js';
  */
 export async function buildServer() {
   const app = Fastify({
-    logger: { level: config.isProd ? 'info' : 'debug' },
+    logger: {
+      level: config.isProd ? 'info' : 'debug',
+      // Never let secrets reach the logs (audit F50).
+      redact: {
+        paths: [
+          'req.headers.cookie',
+          'req.headers.authorization',
+          'req.headers["hibp-api-key"]',
+          'res.headers["set-cookie"]',
+        ],
+        remove: true,
+      },
+    },
     genReqId: () => randomUUID(),
-    trustProxy: true, // accurate req.ip behind a load balancer (for audit logs)
+    // Trust only the configured number of proxy hops so req.ip (and thus every
+    // IP-keyed rate limit) can't be spoofed via X-Forwarded-For (audit F16).
+    trustProxy: config.trustProxy,
   });
 
   await app.register(helmet);
   // The web client sends cookies cross-origin (port 3000 → 4000); allow credentials
   // for the configured web origin only.
   await app.register(cors, { origin: config.webBaseUrl, credentials: true });
-  await app.register(cookie, { secret: process.env.SESSION_SECRET ?? 'dev-only-secret' });
+  await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
   await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
 
@@ -63,6 +80,9 @@ export async function buildServer() {
     // Fastify's own validation / rate-limit errors carry a statusCode.
     const statusCode = (err as { statusCode?: number }).statusCode;
     if (statusCode && statusCode < 500) {
+      // Log client errors at warn so 4xx (auth failures, validation, rate limits)
+      // are diagnosable and correlate by request id (audit F50).
+      req.log.warn({ err, statusCode, reqId: req.id }, 'request rejected');
       reply
         .code(statusCode)
         .send(fail({ code: 'request_error', message: err.message }, req.id));
@@ -72,7 +92,20 @@ export async function buildServer() {
     reply.code(500).send(fail({ code: 'internal_error', message: 'Internal error' }, req.id));
   });
 
+  // Liveness: process is up. Cheap, never touches the DB (audit F49).
   app.get('/health', async () => ({ status: 'ok' }));
+
+  // Readiness: can we actually serve traffic? Probe the database.
+  app.get('/ready', async (_req, reply) => {
+    try {
+      await db.execute(sql`SELECT 1`);
+      return { status: 'ready' };
+    } catch (err) {
+      app.log.error(err, 'readiness probe failed');
+      reply.code(503);
+      return { status: 'unavailable' };
+    }
+  });
 
   await registerAuthRoutes(app);
   await registerIdentityRoutes(app);
@@ -93,11 +126,37 @@ export async function buildServer() {
 
 async function main() {
   const app = await buildServer();
+
+  // Graceful shutdown: stop accepting new connections and drain in-flight
+  // requests before the process exits, so a rolling deploy / SIGTERM doesn't
+  // sever active requests (audit F49).
+  let shuttingDown = false;
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      app.log.info({ signal }, 'shutting down');
+      app
+        .close()
+        .then(() => process.exit(0))
+        .catch((err) => {
+          app.log.error(err, 'error during shutdown');
+          process.exit(1);
+        });
+    });
+  }
+
   await app.listen({ port: config.port, host: '0.0.0.0' });
 }
 
-// Only run when executed directly.
-if (process.argv[1] && process.argv[1].endsWith('main.ts')) {
+// Run only when this file is the process entrypoint. Compare resolved URLs so it
+// works for both `tsx src/main.ts` (dev) and `node dist/main.js` (prod) — the old
+// `endsWith('main.ts')` guard silently no-op'd the compiled server (audit F20).
+const isEntrypoint =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isEntrypoint) {
   main().catch((err) => {
     console.error(err);
     process.exit(1);

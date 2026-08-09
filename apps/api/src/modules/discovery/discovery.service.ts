@@ -17,7 +17,7 @@ import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
 import { buildProfile, generateQueries, type QuerySpec } from './queries.js';
-import { normalizeUrl } from './normalize.js';
+import { normalizeUrl, safeHttpUrl } from './normalize.js';
 import { deriveRisk } from './risk.js';
 import * as repo from './discovery.repo.js';
 
@@ -232,6 +232,10 @@ async function persistFinding(args: {
   suppressed: Set<string>;
   summary: ScanSummary;
 }): Promise<boolean> {
+  // Drop hostile/non-web URLs at ingest so a javascript:/data: URL from a scraped
+  // page can never reach a rendered href or an email template (audit F44).
+  if (!safeHttpUrl(args.url)) return false;
+
   // §7.4 suppression: hide findings carrying a signal the user repeatedly rejected.
   if (args.signals.some((s) => args.suppressed.has(`${SIGNAL_TO_ENTITY[s.type]}:${s.value}`))) {
     args.summary.suppressed++;
