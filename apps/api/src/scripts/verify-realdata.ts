@@ -17,11 +17,11 @@ async function main() {
   console.log(`  search : config=${config.providers.search.padEnd(10)} → ${search.constructor.name}`);
   console.log(`  breach : config=${config.providers.breach.padEnd(10)} → ${breach.constructor.name}`);
 
-  const [{ count: brokerCount }] = await db
-    .select({ count: schema.sourceRegistry.id })
+  const brokerRows = await db
+    .select({ id: schema.sourceRegistry.id })
     .from(schema.sourceRegistry)
-    .where(eq(schema.sourceRegistry.sourceType, 'broker'))
-    .then((rows) => [{ count: rows.length }]);
+    .where(eq(schema.sourceRegistry.sourceType, 'broker'));
+  const brokerCount = brokerRows.length;
 
   const registered = await db
     .select({
