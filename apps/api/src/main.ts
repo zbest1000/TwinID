@@ -86,15 +86,16 @@ export async function buildServer() {
         .send(fail({ code: err.code, message: err.message, details: err.details }, req.id));
       return;
     }
-    // Fastify's own validation / rate-limit errors carry a statusCode.
-    const statusCode = (err as { statusCode?: number }).statusCode;
-    if (statusCode && statusCode < 500) {
+    // Fastify's own validation / rate-limit errors carry a statusCode. Fastify 5 types
+    // the error-handler error as `unknown`, so read fields off a narrow cast.
+    const e = err as { statusCode?: number; message?: string };
+    if (e.statusCode && e.statusCode < 500) {
       // Log client errors at warn so 4xx (auth failures, validation, rate limits)
       // are diagnosable and correlate by request id (audit F50).
-      req.log.warn({ err, statusCode, reqId: req.id }, 'request rejected');
+      req.log.warn({ err, statusCode: e.statusCode, reqId: req.id }, 'request rejected');
       reply
-        .code(statusCode)
-        .send(fail({ code: 'request_error', message: err.message }, req.id));
+        .code(e.statusCode)
+        .send(fail({ code: 'request_error', message: e.message ?? 'Request error' }, req.id));
       return;
     }
     req.log.error(err);
