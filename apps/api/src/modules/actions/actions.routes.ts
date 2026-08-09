@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ok } from '@twinid/shared';
 import { parse } from '../../shared/http/validation.js';
+import { badRequest } from '../../shared/http/errors.js';
 import { requestContext } from '../../shared/http/request-context.js';
 import { requireVerified } from '../../shared/authz/plugin.js';
 import * as actionsService from './actions.service.js';
@@ -57,6 +58,33 @@ export async function registerActionRoutes(app: FastifyInstance): Promise<void> 
     const input = parse(evidenceSchema, req.body);
     return ok(await actionsService.addAfterEvidence(user.id, id, input, requestContext(req)), req.id);
   });
+
+  // Upload a real binary evidence file (image/PDF) → object storage (§2.1 #11).
+  app.post(
+    '/actions/:id/evidence/upload',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const user = requireVerified(req);
+      const { id } = req.params as { id: string };
+      const data = await req.file();
+      if (!data) throw badRequest('No file uploaded.');
+      const buffer = await data.toBuffer();
+      const description =
+        typeof data.fields?.description === 'object' && data.fields.description && 'value' in data.fields.description
+          ? String((data.fields.description as { value: unknown }).value ?? '')
+          : '';
+      return ok(
+        await actionsService.uploadAfterEvidence(
+          user.id,
+          id,
+          { buffer, filename: data.filename, contentType: data.mimetype },
+          description,
+          requestContext(req),
+        ),
+        req.id,
+      );
+    },
+  );
 
   // ── Verification ───────────────────────────────────────────────────────────
   app.post('/verification/start', async (req) => {

@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import type { z, ZodTypeAny } from 'zod';
 import { ok } from '@twinid/shared';
 import { parse } from '../../shared/http/validation.js';
+import { badRequest } from '../../shared/http/errors.js';
 import { requestContext } from '../../shared/http/request-context.js';
 import { requireVerified } from '../../shared/authz/plugin.js';
 import * as identityService from './identity.service.js';
 import * as importService from './import.service.js';
+import * as resumeService from './resume.service.js';
 import {
   aliasSchema,
   createIdentitySchema,
@@ -38,6 +40,38 @@ export async function registerIdentityRoutes(app: FastifyInstance): Promise<void
     const result = await identityService.createIdentity(user.id, input, requestContext(req));
     reply.code(201);
     return ok(result, req.id);
+  });
+
+  // Résumé upload (multipart, PDF/DOCX) → text-only extraction → suggestions the user
+  // approves (brief §2.1 #3). Rate-limited; the file is stored, never auto-applied.
+  app.post(
+    '/identities/resume',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const user = requireVerified(req);
+      const data = await req.file();
+      if (!data) throw badRequest('No file uploaded.');
+      const buffer = await data.toBuffer();
+      const result = await resumeService.processResumeUpload(
+        user.id,
+        { buffer, filename: data.filename, contentType: data.mimetype },
+        requestContext(req),
+      );
+      return ok(result, req.id);
+    },
+  );
+
+  app.get('/identities/documents', async (req) => {
+    const user = requireVerified(req);
+    return ok(await resumeService.listResumes(user.id), req.id);
+  });
+
+  app.post('/identities/document/delete', async (req) => {
+    const user = requireVerified(req);
+    const id = (req.query as { id?: string }).id;
+    if (!id) throw badRequest('Missing document id.');
+    await resumeService.deleteResume(user.id, id, requestContext(req));
+    return ok({ deleted: true }, req.id);
   });
 
   app.patch('/identities/:id', async (req) => {

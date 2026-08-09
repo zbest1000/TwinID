@@ -31,13 +31,15 @@ services:
 
   minio:
     image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    # Console on host 9002 to avoid clashing with other local services on 9001;
+    # the S3 API stays on 9000 (what the app's storage client connects to).
+    command: server /data --console-address ":9002"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
       - "9000:9000"
-      - "9001:9001"
+      - "9002:9002"
     volumes:
       - miniodata:/data
 

@@ -4,6 +4,7 @@ import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { sql } from 'drizzle-orm';
@@ -61,6 +62,8 @@ export async function buildServer() {
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
   await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
+  // Résumé/evidence file uploads (multipart); 8 MB cap matches the service checks.
+  await app.register(multipart, { limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
   // Register background-job processors so inline mode (dev/CI/tests) can run scans
   // and monitoring in-process; the separate worker registers them too for redis mode.

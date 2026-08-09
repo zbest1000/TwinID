@@ -251,3 +251,62 @@ export async function setOnboardingStatus(userId: string, status: string): Promi
     .set({ onboardingStatus: status, updatedAt: new Date() })
     .where(eq(schema.userProfiles.userId, userId));
 }
+
+// ── Identity documents (resume/CV) — parsed_text is [ENC] ──────────────────────
+
+export interface DocumentView {
+  id: string;
+  documentType: string;
+  fileUrl: string | null;
+  extractionStatus: string;
+  createdAt: Date;
+}
+
+export async function addDocument(
+  identityId: string,
+  input: { documentType: string; fileUrl: string | null; parsedText: string | null; extractionStatus: string },
+) {
+  const rows = await db
+    .insert(schema.identityDocuments)
+    .values({
+      identityId,
+      documentType: input.documentType,
+      fileUrl: input.fileUrl,
+      // Parsed résumé text can contain personal data → encrypt at rest (§6 [ENC]).
+      parsedText: input.parsedText ? encryptField(input.parsedText) : null,
+      extractionStatus: input.extractionStatus,
+    })
+    .returning();
+  return rows[0]!;
+}
+
+export async function listDocuments(identityId: string): Promise<DocumentView[]> {
+  const rows = await db
+    .select()
+    .from(schema.identityDocuments)
+    .where(eq(schema.identityDocuments.identityId, identityId));
+  return rows.map((r) => ({
+    id: r.id,
+    documentType: r.documentType,
+    fileUrl: r.fileUrl,
+    extractionStatus: r.extractionStatus,
+    createdAt: r.createdAt,
+  }));
+}
+
+export async function getDocument(identityId: string, id: string) {
+  const rows = await db
+    .select()
+    .from(schema.identityDocuments)
+    .where(and(eq(schema.identityDocuments.id, id), eq(schema.identityDocuments.identityId, identityId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function deleteDocument(identityId: string, id: string): Promise<boolean> {
+  const rows = await db
+    .delete(schema.identityDocuments)
+    .where(and(eq(schema.identityDocuments.id, id), eq(schema.identityDocuments.identityId, identityId)))
+    .returning({ id: schema.identityDocuments.id });
+  return rows.length > 0;
+}

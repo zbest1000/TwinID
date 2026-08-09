@@ -18,6 +18,7 @@ import {
   CardTitle,
 } from '../../../components/ui/card';
 import { LoadingRows } from '../../../components/ui/skeleton';
+import { ResumeUpload } from '../../../components/resume-upload';
 
 export default function IdentityPage() {
   const { user } = useAuth();
@@ -64,6 +65,7 @@ export default function IdentityPage() {
       </div>
 
       <DataPortability onImported={setSnap} />
+      <ResumeUpload />
 
       {snap?.identity ? (
         <IdentityEditor snap={snap} onChange={setSnap} />

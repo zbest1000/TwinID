@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { FunnelEvent } from '@twinid/shared';
-import { notFound, forbidden } from '../../shared/http/errors.js';
+import { notFound, forbidden, badRequest } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { getScreenshotProvider } from '../../shared/providers/factory.js';
+import { getStorageService } from '../../shared/storage/storage.service.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as discoveryRepo from '../discovery/discovery.repo.js';
@@ -195,6 +196,46 @@ export async function addAfterEvidence(
     storageUrl: input.url ?? 'user-note',
     hash: sha(`${input.url ?? ''}:${input.description}`),
     description: input.description,
+  });
+  await writeAudit({
+    userId,
+    identityId: identity.id,
+    actor: 'user',
+    action: 'action.add_evidence',
+    targetType: 'evidence',
+    targetId: ev.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  return detail(userId, actionId);
+}
+
+/**
+ * Upload a real binary after-evidence file (brief §2.1 #11 — evidence is now stored
+ * bytes, not just a URL/note). Stored in object storage; the hash is over the actual
+ * bytes so the evidence stays tamper-verifiable.
+ */
+export async function uploadAfterEvidence(
+  userId: string,
+  actionId: string,
+  file: { buffer: Buffer; filename: string; contentType: string },
+  description: string,
+  ctx: ReqCtx,
+) {
+  const { identity, action } = await ownedAction(userId, actionId);
+  if (file.buffer.length === 0) throw badRequest('Empty file.');
+  const stored = await getStorageService().put(
+    `evidence/${action.findingId}`,
+    file.buffer,
+    file.contentType,
+  );
+  const ev = await repo.insertEvidence({
+    findingId: action.findingId,
+    actionId,
+    evidenceType: 'screenshot_after',
+    storageUrl: stored.key,
+    hash: stored.hash, // sha256 of the actual bytes
+    description: description || file.filename,
   });
   await writeAudit({
     userId,

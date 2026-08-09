@@ -383,7 +383,7 @@ async function main() {
     payload: { email: email2, password, countryCode: 'US' },
   });
   assert(iso.statusCode === 201, `second register failed: ${iso.statusCode}`);
-  const cookie2 = iso.cookies.find((c) => c.name === COOKIE)?.value;
+  const cookie2 = iso.cookies.find((c) => c.name === COOKIE)?.value ?? '';
   const cookies2 = { [COOKIE]: cookie2 };
 
   // User 2 must not read User 1's finding or act on User 1's action.

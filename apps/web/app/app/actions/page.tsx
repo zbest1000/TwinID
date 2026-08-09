@@ -18,6 +18,7 @@ import { Field } from '../../../components/ui/field';
 import { Input } from '../../../components/ui/input';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { EmptyState } from '../../../components/ui/empty-state';
+import { EvidenceUpload } from '../../../components/evidence-upload';
 import { LoadingRows } from '../../../components/ui/skeleton';
 import { cn, safeHref } from '../../../lib/utils';
 
@@ -572,6 +573,11 @@ function ActionCard({
           >
             Add evidence
           </Button>
+        </div>
+
+        {/* Upload a real evidence file (image/PDF) → object storage, hashed. */}
+        <div className="border-t border-border pt-3">
+          <EvidenceUpload actionId={action.id} onUploaded={() => run('evidence', async () => {})} />
         </div>
       </CardContent>
     </Card>

@@ -74,3 +74,44 @@ export function parseText(text: string): { emails: string[]; phones: string[] } 
   const phones = Array.from(new Set(text.match(PHONE_RE) ?? [])).map((p) => p.trim());
   return { emails: emails.slice(0, 25), phones: phones.slice(0, 25) };
 }
+
+// Matches both "University of Texas" (prefix) and "Stanford University" (suffix).
+const SCHOOL_RE =
+  /\b(?:(?:University|College|Institute|School|Academy)\s+of\s+[A-Z][\w.&'-]+(?:\s+[A-Z][\w.&'-]+){0,3}|[A-Z][\w.&'-]+(?:\s+[A-Z][\w.&'-]+){0,4}\s+(?:University|College|Institute|School|Academy))\b/g;
+const EMPLOYER_RE =
+  /\b[A-Z][\w.&'-]+(?:\s+[A-Z][\w.&'-]+){0,3}\s+(?:Inc|LLC|Corp|Corporation|Ltd|Co|Company|Technologies|Systems|Labs|Group|Solutions)\b\.?/g;
+const YEAR_RE = /\b(?:19|20)\d{2}\b/g;
+
+export interface ResumeSuggestions {
+  names: string[];
+  emails: string[];
+  phones: string[];
+  employers: string[];
+  schools: string[];
+  years: string[];
+}
+
+/**
+ * Richer TEXT-ONLY resume parse (brief §2.1 #3): also surfaces likely name / employer
+ * / school / year signals for the user to approve. Heuristic (no NLP dependency) and
+ * deliberately conservative — everything is a SUGGESTION the user confirms, never an
+ * auto-save, and image content is ignored (§3 guardrail).
+ */
+export function parseResumeText(text: string): ResumeSuggestions {
+  assertTextOnlyExtraction('text');
+  const base = parseText(text);
+  const schools = Array.from(new Set((text.match(SCHOOL_RE) ?? []).map((s) => s.trim()))).slice(0, 10);
+  const employers = Array.from(new Set((text.match(EMPLOYER_RE) ?? []).map((s) => s.replace(/\.$/, '').trim()))).slice(0, 10);
+  const years = Array.from(new Set(text.match(YEAR_RE) ?? [])).slice(0, 20);
+  // Name heuristic: the first non-empty line that is 2-3 capitalized words (resume
+  // headers almost always lead with the person's name), excluding lines with digits/@.
+  const names: string[] = [];
+  for (const line of text.split(/\r?\n/).map((l) => l.trim()).slice(0, 8)) {
+    if (!line || /[@\d]/.test(line)) continue;
+    if (/^([A-Z][a-z'’-]+)(\s+[A-Z][a-z'’.-]+){1,2}$/.test(line)) {
+      names.push(line);
+      break;
+    }
+  }
+  return { names, emails: base.emails, phones: base.phones, employers, schools, years };
+}

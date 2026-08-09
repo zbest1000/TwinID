@@ -109,6 +109,16 @@ export const config = {
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
   },
 
+  // Object storage (§4). When S3_ENDPOINT is set, use S3/MinIO; otherwise the mock
+  // in-memory store (dev/CI/tests). Same interface either way.
+  storage: {
+    endpoint: process.env.S3_ENDPOINT || undefined,
+    region: process.env.S3_REGION ?? 'us-east-1',
+    bucket: process.env.S3_BUCKET ?? 'twinid-evidence',
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? 'minioadmin',
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? 'minioadmin',
+  },
+
   // Background jobs (§11). 'inline' runs work in-process (dev/CI/tests — no Redis);
   // 'redis' enqueues to BullMQ and a separate `worker` process consumes + schedules.
   jobs: {

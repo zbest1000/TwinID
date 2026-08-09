@@ -77,11 +77,76 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return envelope.data as T;
 }
 
+/** Multipart upload — same envelope + error handling, but the browser sets the
+ *  multipart content-type (with boundary), so we must NOT set it ourselves. */
+async function upload<T>(path: string, form: FormData): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'x-session-id': sessionId() },
+      body: form,
+    });
+  } catch {
+    throw new ApiError('network_error', 'We could not reach TwinID. Check your connection.');
+  }
+  let envelope: Envelope<T> | null = null;
+  try {
+    envelope = (await res.json()) as Envelope<T>;
+  } catch {
+    /* non-JSON */
+  }
+  if (!res.ok || !envelope || envelope.error) {
+    const err = envelope?.error;
+    throw new ApiError(
+      err?.code ?? 'request_failed',
+      err?.message ?? 'Upload failed. Please try again.',
+      err?.details,
+    );
+  }
+  return envelope.data as T;
+}
+
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
+  upload: <T>(path: string, form: FormData) => upload<T>(path, form),
+};
+
+// ── File upload helpers (résumé §2.1 #3, evidence §2.1 #11) ───────────────────
+
+export interface ResumeSuggestions {
+  names: string[];
+  emails: string[];
+  phones: string[];
+  employers: string[];
+  schools: string[];
+  years: string[];
+}
+
+export const uploadsApi = {
+  uploadResume(file: File): Promise<{ documentId: string; suggestions: ResumeSuggestions }> {
+    const form = new FormData();
+    form.append('file', file);
+    return api.upload('/identities/resume', form);
+  },
+  listDocuments(): Promise<
+    Array<{ id: string; documentType: string; fileUrl: string | null; extractionStatus: string; createdAt: string }>
+  > {
+    return api.get('/identities/documents');
+  },
+  deleteDocument(id: string): Promise<{ deleted: boolean }> {
+    return api.post(`/identities/document/delete?id=${encodeURIComponent(id)}`);
+  },
+  uploadEvidence(actionId: string, file: File, description: string): Promise<unknown> {
+    const form = new FormData();
+    form.append('file', file);
+    if (description) form.append('description', description);
+    return api.upload(`/actions/${actionId}/evidence/upload`, form);
+  },
 };
 
 // ── Domain types (mirror the API responses) ──────────────────────────────────
