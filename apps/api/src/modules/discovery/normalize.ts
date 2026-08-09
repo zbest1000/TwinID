@@ -1,7 +1,36 @@
+import type { MatchedSignal } from '@twinid/shared';
+
 /**
  * Normalization stage of the matching pipeline (§7.1 step 1). Pure functions so they
  * can be regression-tested against the benchmark set independently of I/O.
  */
+
+/**
+ * Match-verification stage (§7.1 step 6) — the step the matching engine was missing
+ * (audit F01). Given the signals a query REPRESENTS and the actual result content
+ * (title + snippet, later fetched body), return only the signals whose value truly
+ * appears in the content. Confidence is then scored on VERIFIED signals, so a fuzzy
+ * search hit that doesn't contain the searched email no longer inherits an email
+ * match it never had.
+ */
+export function verifyResultSignals(signals: MatchedSignal[], text: string): MatchedSignal[] {
+  const hay = text.toLowerCase();
+  return signals.filter((sig) => {
+    const v = sig.value.trim().toLowerCase();
+    if (!v) return false;
+    if (sig.type === 'username_unique') {
+      const stripped = v.replace(/[._-]/g, '');
+      return hay.includes(v) || (stripped.length >= 3 && hay.includes(stripped));
+    }
+    if (sig.type === 'name_full') {
+      if (hay.includes(v)) return true;
+      // Tolerate reordering ("Rivera, Dana") — require every name token present.
+      const toks = v.split(/\s+/).filter(Boolean);
+      return toks.length >= 2 && toks.every((t) => hay.includes(t));
+    }
+    return hay.includes(v);
+  });
+}
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -56,12 +85,17 @@ export function safeHttpUrl(url: string): URL | null {
   }
 }
 
-/** Stable hash input for finding de-dup: scheme+host+path, no query/fragment, no trailing slash. */
+/**
+ * Stable hash input for finding de-dup: scheme + lowercased host + path + query,
+ * no trailing slash. The query string is KEPT (audit F11) — dropping it collapsed
+ * every `?t=123` forum thread into one finding; path/query case is preserved because
+ * many sites are case-sensitive there.
+ */
 export function normalizeUrl(url: string): string {
   try {
     const u = new URL(url);
     const path = u.pathname.replace(/\/+$/, '');
-    return `${u.protocol}//${u.host.toLowerCase()}${path}`.toLowerCase();
+    return `${u.protocol}//${u.host.toLowerCase()}${path}${u.search}`;
   } catch {
     return url.trim().toLowerCase();
   }

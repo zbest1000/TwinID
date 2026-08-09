@@ -4,6 +4,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
@@ -89,7 +90,12 @@ export const findings = pgTable('findings', {
   discoveredAt: timestamp('discovered_at', { withTimezone: true }).defaultNow().notNull(),
   lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
   ...timestamps,
-});
+}, (t) => ({
+  // Race-safe dedup backstop for concurrent scans (audit F14): application-level
+  // findingExists can't prevent two overlapping scans inserting the same finding.
+  identityContentHashUnique: uniqueIndex('idx_findings_identity_content_hash')
+    .on(t.identityId, t.contentHash),
+}));
 
 // The signals that produced a match. Drives explanations and Not-Mine suppression.
 export const findingEntities = pgTable('finding_entities', {

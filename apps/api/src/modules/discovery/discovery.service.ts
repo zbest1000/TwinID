@@ -17,7 +17,7 @@ import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
 import { buildProfile, generateQueries, type QuerySpec } from './queries.js';
-import { normalizeUrl, safeHttpUrl } from './normalize.js';
+import { normalizeUrl, safeHttpUrl, verifyResultSignals } from './normalize.js';
 import { deriveRisk } from './risk.js';
 import * as repo from './discovery.repo.js';
 
@@ -149,9 +149,12 @@ export async function runDiscovery(
         let persisted = 0;
         for (const rec of records) {
           // Link to the REAL breached site, not HIBP (HIBP is the backend provider).
+          // Keep the breach name in the PATH (not a #fragment, which dedup strips) so
+          // multiple domain-less breaches for one email stay distinct (audit F12).
+          const breachSlug = encodeURIComponent(rec.breachName);
           const breachUrl = rec.domain
             ? `https://${rec.domain}`
-            : `https://haveibeenpwned.com/account/${encodeURIComponent(email)}#${rec.breachName}`;
+            : `https://haveibeenpwned.com/account/${encodeURIComponent(email)}/${breachSlug}`;
           const ok = await persistFinding({
             identity: identity.id,
             queryId: dq.id,
@@ -163,6 +166,10 @@ export async function runDiscovery(
             signals: [{ type: 'email_exact', value: email }],
             hasPhone,
             breachDataClasses: rec.dataClasses,
+            // HIBP is authoritative for the email→breach link; don't require the email
+            // string to appear in our own generated snippet. Dedup on breach identity.
+            skipContentMatch: true,
+            hashSeed: `breach:${email}:${rec.breachName}`,
             suppressed,
             summary,
           });
@@ -229,6 +236,10 @@ async function persistFinding(args: {
   signals: MatchedSignal[];
   hasPhone: boolean;
   breachDataClasses?: string[];
+  /** Skip content match-verification: the signal is provider-authoritative (breach). */
+  skipContentMatch?: boolean;
+  /** Explicit dedup key; overrides the URL-derived hash (breaches use breach name). */
+  hashSeed?: string;
   suppressed: Set<string>;
   summary: ScanSummary;
 }): Promise<boolean> {
@@ -236,45 +247,61 @@ async function persistFinding(args: {
   // page can never reach a rendered href or an email template (audit F44).
   if (!safeHttpUrl(args.url)) return false;
 
+  // §7.1 step 6 — match verification (audit F01): keep only the signals whose value
+  // actually appears in the result content. Breach records are provider-authoritative
+  // (HIBP confirmed the email), so they skip this. A web/broker result that mentions
+  // none of the identity's signals is not a match and is dropped.
+  const signals = args.skipContentMatch
+    ? args.signals
+    : verifyResultSignals(args.signals, `${args.title ?? ''} ${args.snippet ?? ''}`);
+  if (signals.length === 0) return false;
+
   // §7.4 suppression: hide findings carrying a signal the user repeatedly rejected.
-  if (args.signals.some((s) => args.suppressed.has(`${SIGNAL_TO_ENTITY[s.type]}:${s.value}`))) {
+  if (signals.some((s) => args.suppressed.has(`${SIGNAL_TO_ENTITY[s.type]}:${s.value}`))) {
     args.summary.suppressed++;
     return false;
   }
 
-  const contentHash = createHash('sha256').update(normalizeUrl(args.url)).digest('hex');
+  const contentHash = createHash('sha256')
+    .update(args.hashSeed ?? normalizeUrl(args.url))
+    .digest('hex');
   if (await repo.findingExists(args.identity, contentHash)) {
     args.summary.deduped++;
     return false;
   }
 
-  const confidence = scoreConfidence(args.signals);
+  const confidence = scoreConfidence(signals);
   const risk = deriveRisk({
     sourceType: args.sourceType,
-    signals: args.signals,
+    signals,
     breachDataClasses: args.breachDataClasses,
     hasPhone: args.hasPhone && args.sourceType === 'broker',
-    hasAddressLikely: args.sourceType === 'broker',
+    text: `${args.title ?? ''} ${args.snippet ?? ''}`,
   });
 
-  await repo.insertFinding({
+  const inserted = await repo.insertFinding({
     identityId: args.identity,
     sourceId: args.sourceId,
     queryId: args.queryId,
     sourceUrl: args.url,
     title: args.title,
-    snippet: args.snippet ? `${args.snippet} (${explainMatch(args.signals)})` : explainMatch(args.signals),
+    snippet: args.snippet ? `${args.snippet} (${explainMatch(signals)})` : explainMatch(signals),
     contentType: args.sourceType,
     confidenceScore: confidence.score,
     riskScore: risk.overall,
     contentHash,
-    entities: args.signals.map((s) => ({
+    entities: signals.map((s) => ({
       entityType: SIGNAL_TO_ENTITY[s.type],
       entityValue: s.value,
       confidence: confidence.score,
     })),
     risk,
   });
+  // Lost a race to a concurrent scan (unique content_hash) — count as dedup, not new.
+  if (!inserted) {
+    args.summary.deduped++;
+    return false;
+  }
 
   args.summary.found++;
   const band = bandFor(confidence.score);

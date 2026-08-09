@@ -20,6 +20,16 @@ export interface ConfidenceWeights {
   location_city: number;
   school: number;
   corroboration_bonus: number;
+  /**
+   * Decisive-signal floors (§7.3). A *verified* exact-email match — one whose value
+   * the match-verification stage confirmed actually appears in the result content —
+   * is near-unique to a person, so it floors confidence to at least the High band.
+   * Kept as an explicit, config-tunable, benchmark-validated field rather than a
+   * hardcoded magic number so "adjustable weights via config" (feature #7) holds and
+   * calibration is testable (audit F10). Set to 0 to disable a floor.
+   */
+  email_match_floor: number;
+  username_corroborated_floor: number;
 }
 
 // Defaults from §7.2. Override via config/remote config, never hardcode at call sites.
@@ -31,6 +41,8 @@ export const DEFAULT_CONFIDENCE_WEIGHTS: ConfidenceWeights = {
   location_city: 10,
   school: 5,
   corroboration_bonus: 10,
+  email_match_floor: 80,
+  username_corroborated_floor: 80,
 };
 
 export type ConfidenceBand = 'very_high' | 'high' | 'medium' | 'low';
@@ -74,16 +86,23 @@ export function scoreConfidence(
     score += weights[s.type] ?? 0;
   }
 
+  // Corroboration bonus (§7.2). A second independent signal adds the base bonus;
+  // three or more distinct signals is disproportionately more decisive (independent
+  // evidence compounds), so it adds a second tier — tuned against the §9 benchmark
+  // so a distinctive name+employer+city combination reaches at least Medium.
   const distinctTypes = new Set(signals.map((s) => s.type));
   if (distinctTypes.size >= 2) score += weights.corroboration_bonus;
+  if (distinctTypes.size >= 3) score += weights.corroboration_bonus * 2;
 
-  // Strong-signal floor: an exact email match is the most decisive signal in the
-  // model, so it guarantees at least the High band (§7.2/§7.3). A unique username
-  // with at least one corroborating signal does the same.
+  // Decisive-signal floors (§7.3), now config-driven (audit F10). Valid only because
+  // the discovery match-verification stage (§7.1 step 6) has already confirmed these
+  // signal VALUES appear in the result content — an assumed email must never floor.
   const hasEmail = signals.some((s) => s.type === 'email_exact');
   const hasUsername = signals.some((s) => s.type === 'username_unique');
-  if (hasEmail) score = Math.max(score, 80);
-  else if (hasUsername && distinctTypes.size >= 2) score = Math.max(score, 80);
+  if (hasEmail) score = Math.max(score, weights.email_match_floor);
+  else if (hasUsername && distinctTypes.size >= 2) {
+    score = Math.max(score, weights.username_corroborated_floor);
+  }
 
   const hasStrong = signals.some((s) => STRONG.includes(s.type));
   const mediumCount = signals.filter((s) => MEDIUM.includes(s.type)).length;

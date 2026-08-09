@@ -11,7 +11,8 @@ export interface RiskInput {
   signals: MatchedSignal[];
   breachDataClasses?: string[];
   hasPhone?: boolean;
-  hasAddressLikely?: boolean;
+  /** Result content (title + snippet) for §8 indicator detection. */
+  text?: string;
 }
 
 export interface RiskResult extends RiskSubScores {
@@ -21,6 +22,13 @@ export interface RiskResult extends RiskSubScores {
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 
+// §8 indicator detectors — drive sub-scores from what the content actually shows
+// rather than source-type constants alone (audit F39).
+const PHONE_RE = /\b\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/;
+const ADDRESS_RE = /\b\d{1,6}\s+[\w.'-]+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane|ct|court|way|pl|place)\b/i;
+const DOB_RE = /\b(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])[/-](?:19|20)\d\d\b/;
+const PROFANITY_RE = /\b(damn|hell|idiot|hate|stupid|screw|wtf|sucks)\b/i;
+
 export function deriveRisk(input: RiskInput): RiskResult {
   let privacy = 0;
   let security = 0;
@@ -29,6 +37,7 @@ export function deriveRisk(input: RiskInput): RiskResult {
   const family = 0;
   const executive = 0; // minimal in MVP (§8)
   const reasons: string[] = [];
+  const text = input.text ?? '';
 
   switch (input.sourceType) {
     case 'broker':
@@ -53,19 +62,34 @@ export function deriveRisk(input: RiskInput): RiskResult {
       reputation += 15;
   }
 
-  if (input.hasPhone || input.signals.some((s) => s.type === 'email_exact')) {
+  // Detected indicators (§8). Brokers keep an address prior — they are address
+  // aggregators by nature even when a snippet doesn't render the street.
+  const phoneDetected = input.hasPhone || PHONE_RE.test(text);
+  const addressDetected = input.sourceType === 'broker' || ADDRESS_RE.test(text);
+  const hasEmail = input.signals.some((s) => s.type === 'email_exact');
+
+  if (phoneDetected || hasEmail) {
     privacy += 15;
     security += 10;
     reasons.push('it includes a direct contact identifier');
   }
-  if (input.hasAddressLikely) {
+  if (addressDetected) {
     privacy += 15;
     reasons.push('it likely shows a home location');
+  }
+  if (DOB_RE.test(text)) {
+    privacy += 15;
+    security += 10;
+    reasons.push('it exposes a date of birth');
   }
   if (input.signals.some((s) => s.type === 'employer')) {
     employment += 30;
     security += 10;
     reasons.push('it links you to your employer (useful for social engineering)');
+  }
+  if (PROFANITY_RE.test(text)) {
+    reputation += 20;
+    reasons.push('it contains language that could affect your professional reputation');
   }
   for (const cls of input.breachDataClasses ?? []) {
     if (/password|security question|secret/i.test(cls)) security += 15;

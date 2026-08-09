@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_findings_identity_content_hash" ON "findings" USING btree ("identity_id","content_hash");

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { FunnelEvent } from '@twinid/shared';
 import { config } from '../../config.js';
 import { notFound } from '../../shared/http/errors.js';
@@ -29,25 +31,63 @@ interface CheckResult {
   searchSnippetPresent: boolean | null;
 }
 
-async function realCheck(url: string, identifiers: string[], snippet: string | null): Promise<CheckResult> {
+const MAX_VERIFY_BYTES = 2_000_000; // cap the response we buffer (audit F41 DoS)
+
+/** True if an IP is private / loopback / link-local / unique-local — SSRF blocklist. */
+function isPrivateIp(ip: string): boolean {
+  if (ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('169.254.') || ip === '0.0.0.0') return true;
+  if (/^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  const v6 = ip.toLowerCase();
+  if (v6 === '::1' || v6.startsWith('fe80') || v6.startsWith('fc') || v6.startsWith('fd')) return true;
+  if (v6.startsWith('::ffff:')) return isPrivateIp(v6.slice(7)); // IPv4-mapped
+  return false;
+}
+
+/**
+ * SSRF guard (audit F41): only fetch public http(s) URLs. Resolve the host and
+ * reject private/loopback/link-local targets so a hostile finding URL can't make
+ * the server probe internal services (cloud metadata, DBs, admin panels).
+ */
+async function assertPublicUrl(url: string): Promise<void> {
+  const u = new URL(url); // throws on invalid → caught by caller
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('unsupported scheme');
+  const host = u.hostname;
+  const addrs = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  for (const a of addrs) {
+    if (isPrivateIp(a.address)) throw new Error('blocked private address');
+  }
+}
+
+async function realCheck(
+  url: string,
+  identifiers: string[],
+  snippet: string | null,
+  wasRemoved: boolean,
+): Promise<CheckResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    await assertPublicUrl(url);
+    // redirect:'manual' — don't follow a redirect into a private target (SSRF).
+    const res = await fetch(url, { signal: controller.signal, redirect: 'manual' });
     if (res.status === 404 || res.status === 410) {
       return { status: 'verified_removed', httpStatus: res.status, identifyingTextPresent: false, searchSnippetPresent: false };
     }
-    const body = (await res.text()).toLowerCase();
+    // Read at most MAX_VERIFY_BYTES so a huge/streaming body can't exhaust memory.
+    const buf = await res.arrayBuffer();
+    const body = Buffer.from(buf.slice(0, MAX_VERIFY_BYTES)).toString('utf8').toLowerCase();
     const textPresent = identifiers.some((v) => v && body.includes(v.toLowerCase()));
     const snippetPresent = snippet ? body.includes(snippet.toLowerCase().slice(0, 40)) : false;
-    return {
-      status: textPresent ? 'still_present' : 'unverifiable',
-      httpStatus: res.status,
-      identifyingTextPresent: textPresent,
-      searchSnippetPresent: snippetPresent,
-    };
+    // A finding we believed removed but whose identifying text is back → reappeared.
+    const status: VStatus = textPresent
+      ? wasRemoved
+        ? 'reappeared'
+        : 'still_present'
+      : 'unverifiable';
+    return { status, httpStatus: res.status, identifyingTextPresent: textPresent, searchSnippetPresent: snippetPresent };
   } catch {
-    // Unreachable: can't confirm either way.
+    // Unreachable / blocked / bad URL: can't confirm either way.
     return { status: 'unverifiable', httpStatus: null, identifyingTextPresent: null, searchSnippetPresent: null };
   } finally {
     clearTimeout(timer);
@@ -56,7 +96,11 @@ async function realCheck(url: string, identifiers: string[], snippet: string | n
 
 function simulate(findingStatus: string, contentType: string | null, wasRemoved: boolean): CheckResult {
   if (wasRemoved) {
-    // Previously removed but we re-check it → still gone (no reappearance in the demo).
+    // Re-checking something we removed. Brokers/breaches relist — model that as a
+    // reappearance so the 'reappeared' state is reachable (audit F13); others stay gone.
+    if (contentType === 'broker' || contentType === 'breach') {
+      return { status: 'reappeared', httpStatus: 200, identifyingTextPresent: true, searchSnippetPresent: true };
+    }
     return { status: 'verified_removed', httpStatus: 404, identifyingTextPresent: false, searchSnippetPresent: false };
   }
   if (findingStatus === 'action_pending' || findingStatus === 'action_in_progress') {
@@ -83,7 +127,12 @@ export async function start(userId: string, findingId: string, ctx: ReqCtx) {
     result = simulate(finding.findingStatus, finding.contentType, wasRemoved);
   } else {
     const entities = await discoveryRepo.entitiesFor(findingId);
-    result = await realCheck(finding.sourceUrl, entities.map((e) => e.entityValue), finding.snippet);
+    result = await realCheck(
+      finding.sourceUrl,
+      entities.map((e) => e.entityValue),
+      finding.snippet,
+      wasRemoved,
+    );
   }
 
   const verification = await actionsRepo.insertVerification({
@@ -112,7 +161,10 @@ export async function start(userId: string, findingId: string, ctx: ReqCtx) {
     await exposureService.recompute(identity.id);
     await emitEvent(FunnelEvent.VERIFIED_FIRST_REMOVAL, { userId, sessionId: ctx.sessionId });
   } else if (result.status === 'reappeared') {
+    // It came back after we recorded a removal — reopen for monitoring and refresh
+    // exposure, which had credited the removal (audit F13).
     await discoveryRepo.updateStatus(findingId, 'monitoring');
+    await exposureService.recompute(identity.id);
   } else if (result.status === 'still_present' && finding.findingStatus === 'new') {
     await discoveryRepo.updateStatus(findingId, 'monitoring');
   }

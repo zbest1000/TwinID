@@ -100,6 +100,7 @@ export interface NewFinding {
   risk: RiskResult;
 }
 
+/** Returns the inserted finding, or null if a concurrent scan already had it. */
 export async function insertFinding(f: NewFinding) {
   return db.transaction(async (tx) => {
     const inserted = await tx
@@ -116,8 +117,14 @@ export async function insertFinding(f: NewFinding) {
         riskScore: f.riskScore,
         contentHash: f.contentHash,
       })
+      // Race-safe against the (identity_id, content_hash) unique index (audit F14):
+      // a concurrent scan that inserted first wins; we skip and report no new row.
+      .onConflictDoNothing({
+        target: [schema.findings.identityId, schema.findings.contentHash],
+      })
       .returning();
-    const finding = inserted[0]!;
+    const finding = inserted[0];
+    if (!finding) return null;
     if (f.entities.length > 0) {
       await tx
         .insert(schema.findingEntities)
@@ -146,6 +153,8 @@ export interface FindingFilter {
   minRisk?: number;
   maxRisk?: number;
   sourceType?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export async function listFindings(identityId: string, filter: FindingFilter = {}) {
@@ -158,6 +167,13 @@ export async function listFindings(identityId: string, filter: FindingFilter = {
     conds.push(lte(schema.findings.confidenceScore, filter.maxConfidence));
   if (filter.minRisk !== undefined) conds.push(gte(schema.findings.riskScore, filter.minRisk));
   if (filter.maxRisk !== undefined) conds.push(lte(schema.findings.riskScore, filter.maxRisk));
+  // Push sourceType into the SQL WHERE — findings.contentType mirrors the source's
+  // type. Filtering in JS after LIMIT dropped matching rows ranked below the cap
+  // and there was no pagination at all (audit F37).
+  if (filter.sourceType) conds.push(eq(schema.findings.contentType, filter.sourceType));
+
+  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
+  const offset = Math.max(filter.offset ?? 0, 0);
 
   const rows = await db
     .select({
@@ -171,11 +187,10 @@ export async function listFindings(identityId: string, filter: FindingFilter = {
     .leftJoin(schema.riskScores, eq(schema.riskScores.findingId, schema.findings.id))
     .where(and(...conds))
     .orderBy(desc(schema.findings.riskScore), desc(schema.findings.confidenceScore))
-    .limit(200);
+    .limit(limit)
+    .offset(offset);
 
-  const filtered = filter.sourceType
-    ? rows.filter((r) => r.sourceType === filter.sourceType)
-    : rows;
+  const filtered = rows;
 
   // Attach matched-signal entities for explanations.
   const ids = filtered.map((r) => r.finding.id);
@@ -269,12 +284,33 @@ export async function activeSuppressions(identityId: string) {
 
 const SUPPRESSION_THRESHOLD = 3;
 
-/** Record Not-Mine feedback for a signal; activate suppression at the threshold. */
+/**
+ * Record Not-Mine feedback for a signal and (de)activate suppression (§7.4). The
+ * count is the number of DISTINCT findings the user marked not_mine that carry this
+ * exact signal — recomputed from the findings, not an incrementing counter that one
+ * finding toggled 3× could arm (and could never disarm). Flipping a finding back to
+ * mine lowers the count and can deactivate the rule (audit F36).
+ */
 export async function recordNotMine(
   identityId: string,
   signalType: string,
   signalValue: string,
 ): Promise<void> {
+  const counted = await db
+    .select({ cnt: sql<number>`count(distinct ${schema.findings.id})::int` })
+    .from(schema.findings)
+    .innerJoin(schema.findingEntities, eq(schema.findingEntities.findingId, schema.findings.id))
+    .where(
+      and(
+        eq(schema.findings.identityId, identityId),
+        eq(schema.findings.ownershipStatus, 'not_mine'),
+        eq(schema.findingEntities.entityType, signalType),
+        eq(schema.findingEntities.entityValue, signalValue),
+      ),
+    );
+  const count = Number(counted[0]?.cnt ?? 0);
+  const active = count >= SUPPRESSION_THRESHOLD;
+
   const existing = await db
     .select()
     .from(schema.suppressionRules)
@@ -287,18 +323,17 @@ export async function recordNotMine(
     )
     .limit(1);
   if (existing[0]) {
-    const count = existing[0].notMineCount + 1;
     await db
       .update(schema.suppressionRules)
-      .set({ notMineCount: count, active: count >= SUPPRESSION_THRESHOLD, updatedAt: new Date() })
+      .set({ notMineCount: count, active, updatedAt: new Date() })
       .where(eq(schema.suppressionRules.id, existing[0].id));
   } else {
     await db.insert(schema.suppressionRules).values({
       identityId,
       signalType,
       signalValue,
-      notMineCount: 1,
-      active: 1 >= SUPPRESSION_THRESHOLD,
+      notMineCount: count,
+      active,
     });
   }
 }
@@ -326,12 +361,15 @@ export async function latestExposure(identityId: string) {
 }
 
 export async function exposureHistory(identityId: string) {
-  return db
+  // Newest 60, oldest-first for charting. Ordering ascending + limit returned the
+  // OLDEST 60 rows, freezing the trend once history passed 60 entries (audit F15).
+  const rows = await db
     .select()
     .from(schema.exposureScores)
     .where(eq(schema.exposureScores.identityId, identityId))
-    .orderBy(schema.exposureScores.computedAt)
+    .orderBy(desc(schema.exposureScores.computedAt))
     .limit(60);
+  return rows.reverse();
 }
 
 /** Aggregates for the exposure computation + dashboard summary. */
