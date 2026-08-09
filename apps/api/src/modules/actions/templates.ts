@@ -15,6 +15,28 @@ export interface ActionContext {
   sourceType: string | null;
   sourceUrl: string;
   optOutUrl: string | null;
+  // The specific matched identifier (e.g. the phone or email that was found), so the
+  // removal request names the exact record instead of leaning on a flaky URL.
+  matchedDetail?: { label: string; value: string } | null;
+}
+
+/**
+ * A finding URL is only worth citing in a removal letter when it points at a SPECIFIC
+ * listing. Search-results and paginated URLs (…?page=24, /search?q=…) are volatile and
+ * misleading to the broker — the URL the user complained about was exactly this kind.
+ */
+function looksLikeListingUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (/\/(search|find|results?)(\/|$)/i.test(u.pathname)) return false;
+    for (const p of ['page', 'q', 'query', 'search', 'term', 'start', 'offset']) {
+      if (u.searchParams.has(p)) return false;
+    }
+    return u.pathname.replace(/\/+$/, '').length > 1; // not a bare domain
+  } catch {
+    return false;
+  }
 }
 
 export interface GeneratedStep {
@@ -87,7 +109,10 @@ export function generateAction(type: ActionType, ctx: ActionContext): GeneratedA
         ``,
         `Details:`,
         `• Name: ${who}`,
-        `• Listing / URL: ${ctx.sourceUrl}`,
+        ...(ctx.matchedDetail ? [`• ${ctx.matchedDetail.label}: ${ctx.matchedDetail.value}`] : []),
+        looksLikeListingUrl(ctx.sourceUrl)
+          ? `• Listing: ${ctx.sourceUrl}`
+          : `• Where it appears: ${where} — please locate and remove the record matching the details above.`,
         ``,
         `Please confirm receipt of this request and the steps you will take. If you require`,
         `identity verification, let me know what you need.`,

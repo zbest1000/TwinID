@@ -13,6 +13,14 @@ import * as repo from './actions.repo.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/** Render a stored E.164 phone as a readable form for the removal letter. */
+function formatPhone(value: string): string {
+  const d = value.replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('1')) return `(${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  return value;
+}
+
 async function ownIdentity(userId: string) {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('No identity profile yet.');
@@ -41,12 +49,30 @@ export async function createAction(
   const source = await discoveryRepo.sourceById(finding.sourceId);
   const fullName = [identity.legalFirstName, identity.legalLastName].filter(Boolean).join(' ') || null;
 
+  // Name the record by its strongest matched signal so the request is actionable even
+  // when the finding URL is a volatile search page.
+  const entities = await discoveryRepo.entitiesFor(findingId);
+  const DETAIL_LABEL: Record<string, string> = {
+    email: 'Email address',
+    phone: 'Phone number',
+    username: 'Username',
+  };
+  let matchedDetail: { label: string; value: string } | null = null;
+  for (const t of ['email', 'phone', 'username']) {
+    const e = entities.find((x) => x.entityType === t);
+    if (e) {
+      matchedDetail = { label: DETAIL_LABEL[t]!, value: t === 'phone' ? formatPhone(e.entityValue) : e.entityValue };
+      break;
+    }
+  }
+
   const gen = generateAction(actionType, {
     fullName,
     sourceName: source?.sourceName ?? null,
     sourceType: finding.contentType,
     sourceUrl: finding.sourceUrl,
     optOutUrl: source?.optOutUrl ?? null,
+    matchedDetail,
   });
 
   const action = await repo.createAction(findingId, actionType);
