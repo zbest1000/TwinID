@@ -122,6 +122,12 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     return ok(await findingsService.setStatus(user.id, id, status, requestContext(req)), req.id);
   });
 
+  // The whole-footprint knowledge graph: YOU → signals → sources that expose them.
+  app.get('/footprint/graph', async (req) => {
+    const user = requireVerified(req);
+    return ok(await findingsService.footprint(user.id), req.id);
+  });
+
   app.get('/exposure/score', async (req) => {
     const user = requireVerified(req);
     const identity = await identityRepo.getByUserId(user.id);

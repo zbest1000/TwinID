@@ -6,6 +6,7 @@ import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
 import * as repo from './discovery.repo.js';
+import { assembleFootprintGraph } from './footprint.js';
 
 const ENTITY_LABEL: Record<string, string> = {
   email: 'email',
@@ -135,6 +136,26 @@ export async function graph(userId: string, id: string) {
     groups: groups.filter((g) => g.findings.length > 0),
     connectedCount: new Set(related.map((r) => r.findingId)).size,
   };
+}
+
+/**
+ * The whole-footprint graph: YOU → your signals → every source that exposes them.
+ * A read-only aggregation over the identity's own findings (own-identity via ownIdentity).
+ */
+export async function footprint(userId: string) {
+  const identity = await ownIdentity(userId);
+  const findings = await repo.listFindings(identity.id, { limit: 200 });
+  return assembleFootprintGraph(
+    findings.map((f) => ({
+      id: f.id,
+      sourceName: f.sourceName,
+      sourceType: f.sourceType,
+      sourceUrl: f.sourceUrl,
+      riskScore: f.riskScore,
+      ownershipStatus: f.ownershipStatus,
+      entities: f.entities.map((e) => ({ entityType: e.entityType, entityValue: e.entityValue })),
+    })),
+  );
 }
 
 export async function setStatus(userId: string, id: string, status: string, ctx: ReqCtx) {
