@@ -178,6 +178,27 @@ export const phoneApi = {
   },
 };
 
+// ── Email-account lookup — "which sites is my email registered on?" ────────────
+
+export interface AccountHit {
+  site: string;
+  category: string | null;
+  url: string | null;
+}
+
+export interface EmailAccountLookupResult {
+  emailMasked: string;
+  live: boolean; // true when a real OSINT backend ran; false for the offline mock
+  provider: string;
+  accounts: AccountHit[];
+}
+
+export const emailAccountsApi = {
+  lookup(email: string): Promise<EmailAccountLookupResult> {
+    return api.post<EmailAccountLookupResult>('/discover/email-accounts', { email });
+  },
+};
+
 // ── Domain types (mirror the API responses) ──────────────────────────────────
 
 export interface CurrentUser {
