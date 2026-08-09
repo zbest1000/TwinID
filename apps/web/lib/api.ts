@@ -1,0 +1,223 @@
+/**
+ * Typed API client. The TwinID backend is camelCase end-to-end (only the response
+ * envelope uses snake_case meta keys), so no body case-conversion is needed. We
+ * always send cookies (session) and always surface the backend's structured error
+ * message (error.message), never a raw fetch/HTTP string.
+ */
+
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+export interface ApiErrorShape {
+  code: string;
+  message: string;
+  details?: Array<{ field: string; message: string }> | unknown;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly details?: ApiErrorShape['details'],
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+interface Envelope<T> {
+  data: T | null;
+  error: ApiErrorShape | null;
+  request_id: string;
+  timestamp: string;
+}
+
+/** Stable anonymous session id for funnel attribution before login. */
+function sessionId(): string {
+  if (typeof window === 'undefined') return 'ssr';
+  const KEY = 'twinid_sid';
+  let id = window.localStorage.getItem(KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    window.localStorage.setItem(KEY, id);
+  }
+  return id;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      method,
+      credentials: 'include',
+      headers: {
+        'content-type': 'application/json',
+        'x-session-id': sessionId(),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('network_error', 'We could not reach TwinID. Check your connection.');
+  }
+
+  let envelope: Envelope<T> | null = null;
+  try {
+    envelope = (await res.json()) as Envelope<T>;
+  } catch {
+    // Non-JSON response (e.g. proxy error page).
+  }
+
+  if (!res.ok || !envelope || envelope.error) {
+    const err = envelope?.error;
+    throw new ApiError(
+      err?.code ?? 'request_failed',
+      err?.message ?? 'Something went wrong. Please try again.',
+      err?.details,
+    );
+  }
+  return envelope.data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+};
+
+// ── Domain types (mirror the API responses) ──────────────────────────────────
+
+export interface CurrentUser {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  mfaEnabled: boolean;
+  role: string;
+}
+
+export interface IdentitySnapshot {
+  identity: {
+    id: string;
+    legalFirstName: string | null;
+    legalMiddleName: string | null;
+    legalLastName: string | null;
+    preferredName: string | null;
+    dateOfBirth: string | null;
+  } | null;
+  aliases: Array<{ id: string; aliasType: string; value: string }>;
+  emails: Array<{ id: string; email: string; isPrimary: boolean }>;
+  phones: Array<{ id: string; phoneNumber: string; countryCode: string }>;
+  locations: Array<{ id: string; city: string | null; state: string | null; current: boolean }>;
+  employers: Array<{ id: string; employerName: string; title: string | null }>;
+  schools: Array<{ id: string; schoolName: string; degree: string | null }>;
+  signalCount: number;
+}
+
+export interface ConsentState {
+  category: 'search_engines' | 'forums' | 'blogs' | 'breach' | 'data_brokers';
+  granted: boolean;
+}
+
+export type ConfidenceBand = 'very_high' | 'high' | 'medium' | 'low';
+export type RiskBand = 'high' | 'moderate' | 'low';
+export type OwnershipStatus = 'unreviewed' | 'mine' | 'not_mine' | 'unsure';
+
+export interface Finding {
+  id: string;
+  sourceUrl: string;
+  title: string | null;
+  snippet: string | null;
+  sourceType: string | null;
+  sourceName: string | null;
+  confidenceScore: number;
+  confidenceBand: ConfidenceBand;
+  riskScore: number;
+  riskBand: RiskBand;
+  riskExplanation: string | null;
+  matchExplanation: string;
+  ownershipStatus: OwnershipStatus;
+  findingStatus: string;
+  discoveredAt: string;
+}
+
+export interface ScanSummary {
+  jobId: string;
+  found: number;
+  suppressed: number;
+  deduped: number;
+  byBand: Record<string, number>;
+  exposureScore: number;
+}
+
+export interface ActionStep {
+  id: string;
+  stepOrder: number;
+  title: string;
+  instructions: string | null;
+  status: string;
+}
+
+export interface ActionEvidence {
+  id: string;
+  type: string;
+  hash: string;
+  capturedAt: string;
+  description?: string | null;
+}
+
+export interface ActionDetail {
+  id: string;
+  actionType: 'keep' | 'monitor' | 'make_private' | 'request_removal';
+  actionStatus: string;
+  userApproved: boolean;
+  finding: { id: string; title: string | null; sourceUrl: string; findingStatus: string; riskScore: number };
+  steps: ActionStep[];
+  evidence: ActionEvidence[];
+  emailTemplate: string | null;
+  verification: { status: string; checkedAt: string } | null;
+}
+
+export interface RemovalAuthorization {
+  authorized: boolean;
+  authorizedName: string | null;
+  ccClient: boolean;
+  authorizedAt: string | null;
+}
+
+export interface RemovalMessage {
+  id: string;
+  direction: 'outbound' | 'inbound' | string;
+  from: string | null;
+  to: string | null;
+  cc: string | null;
+  subject: string | null;
+  body: string | null;
+  receivedAt: string;
+}
+
+export interface RemovalThread {
+  actionId: string;
+  status: string;
+  messages: RemovalMessage[];
+}
+
+export interface VerificationResult {
+  status: 'verified_removed' | 'unverifiable' | 'reappeared' | 'still_present';
+  httpStatus: number | null;
+  identifyingTextPresent: boolean | null;
+  checkedAt: string;
+}
+
+export interface ExposureScore {
+  score: number | null;
+  privacyComponent: number | null;
+  securityComponent: number | null;
+  reputationComponent: number | null;
+  computedAt: string | null;
+  totals: {
+    total: number;
+    highRiskConfirmed: number;
+    unresolved: number;
+    removed: number;
+    avgRisk: number;
+  };
+}

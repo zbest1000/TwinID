@@ -1,0 +1,23 @@
+{
+  "name": "@twinid/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "generate": "pnpm build && drizzle-kit generate",
+    "migrate": "tsx src/migrate.ts",
+    "studio": "pnpm build && drizzle-kit studio",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.36.0",
+    "postgres": "^3.4.4"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.28.1",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0"
+  }
+}

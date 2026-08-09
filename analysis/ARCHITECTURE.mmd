@@ -1,0 +1,74 @@
+graph TD
+  subgraph WEB["Web (Next.js App Router)"]
+    web_ui["app/** pages + components"]
+    web_api["lib/api.ts client"]
+    web_ui --> web_api
+  end
+
+  subgraph API["API modules (Fastify)"]
+    auth["Auth & Account"]
+    identity["Identity"]
+    consent["Consent"]
+    discovery["Discovery & Matching"]
+    exposure["Exposure Scoring"]
+    actions["Actions & Verification"]
+    monitoring["Monitoring & Alerts"]
+    reporting["Reporting"]
+    billing["Billing"]
+    ops["Admin & Labeling"]
+  end
+
+  subgraph INFRA["Shared Infra (API)"]
+    sinfra["http / authz / guardrails / audit / events / crypto"]
+    providers["providers (search/screenshot/breach/email)"]
+    sauth["session / tokens / totp"]
+  end
+
+  subgraph DATA["Shared libs + data"]
+    sharedlib["@twinid/shared"]
+    dbpkg["@twinid/db schema + pool"]
+    jobs["@twinid/jobs (scaffold, unused)"]
+  end
+
+  web_api -->|HTTP| auth
+  web_api -->|HTTP| identity
+  web_api -->|HTTP| discovery
+  web_api -->|HTTP| actions
+  web_api -->|HTTP| billing
+  web_api -->|HTTP| reporting
+  web_api -->|HTTP| ops
+
+  auth --> sauth
+  auth --> providers
+  auth --> identity
+  discovery --> identity
+  discovery --> consent
+  discovery --> exposure
+  discovery --> providers
+  discovery --> sharedlib
+  exposure --> discovery
+  actions --> identity
+  actions --> discovery
+  actions --> exposure
+  actions --> providers
+  monitoring --> discovery
+  reporting --> identity
+  reporting --> providers
+  billing --> sinfra
+  ops --> discovery
+
+  auth --> sinfra
+  discovery --> sinfra
+  actions --> sinfra
+  reporting --> sinfra
+  monitoring --> sinfra
+  billing --> sharedlib
+
+  sinfra --> sharedlib
+  sinfra --> dbpkg
+  identity --> dbpkg
+  discovery --> dbpkg
+  exposure --> dbpkg
+  actions --> dbpkg
+  billing --> dbpkg
+  ops --> dbpkg

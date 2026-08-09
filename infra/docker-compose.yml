@@ -1,0 +1,46 @@
+# Local development dependencies for TwinID MVP.
+# Managed equivalents are used in deployed environments (see TwinID_BUILD_BRIEF.md §4).
+services:
+  postgres:
+    # pgvector is required (migrate.ts creates the `vector` extension; used in V1).
+    # The stock postgres image lacks it, so use the pgvector-bundled build.
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: twinid
+      POSTGRES_PASSWORD: twinid
+      POSTGRES_DB: twinid
+    # Host port 5433 to avoid clashing with a native Postgres on 5432 (common).
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+volumes:
+  pgdata:
+  miniodata:

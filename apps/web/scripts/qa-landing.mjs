@@ -1,0 +1,16 @@
+import { chromium } from 'playwright-core';
+const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const BASE = 'http://localhost:3000';
+const OUT = 'apps/web/.qa-screens/suite';
+const b = await chromium.launch({ executablePath: CHROME, headless: true });
+const d = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+await d.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+await d.waitForTimeout(3000);
+await d.screenshot({ path: `${OUT}/landing-hero-desktop.png` });
+await d.screenshot({ path: `${OUT}/landing-full-desktop.png`, fullPage: true });
+console.log('[qa] landing hero+full', d.viewportSize());
+await d.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
+await d.waitForTimeout(1500);
+await d.screenshot({ path: `${OUT}/auth-login.png` });
+console.log('[qa] login shot');
+await b.close();

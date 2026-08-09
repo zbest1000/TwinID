@@ -1,0 +1,133 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design system — clean-light "Vercel/Geist" + data-dense/pro. Near-white canvas,
+ * true-neutral (cool) grays, near-black high-contrast ink, 1px hairline borders
+ * instead of drop shadows, teal accent used sparingly (<5%), tight 8pt rhythm,
+ * 8px radius. All tokens are HSL CSS variables (single source of truth); status
+ * pairs are verified ≥ WCAG AA by apps/web/scripts/contrast.mjs.
+ */
+:root {
+  /* Geist Sans (self-hosted via next/font, see app/layout.tsx) with a system fallback. */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+
+  /* Cool near-white canvas + near-black ink (high contrast) */
+  --background: 240 6% 98%;
+  --foreground: 240 7% 9%;
+
+  --card: 0 0% 100%;
+  --card-foreground: 240 7% 9%;
+
+  --muted: 240 5% 96%;
+  --muted-foreground: 240 4% 40%;
+
+  --border: 240 6% 90%;
+  --input: 240 6% 87%;
+  --ring: 174 76% 32%;
+
+  /* Teal accent — reserved for CTAs, active nav, focus, key status */
+  --primary: 174 82% 26%;
+  --primary-foreground: 0 0% 100%;
+  --primary-soft: 174 52% 96%;
+
+  /* Near-black secondary (Vercel-style solid dark buttons) */
+  --secondary: 240 7% 11%;
+  --secondary-foreground: 0 0% 100%;
+
+  /* Status — tuned for AA on white + on /10–/15 tints (verified in contrast.mjs) */
+  --destructive: 358 70% 46%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 58% 28%;
+  --success-foreground: 0 0% 100%;
+  --warning: 36 92% 46%;
+  --warning-foreground: 33 90% 31%;
+
+  --radius: 0.5rem;
+
+  /* Minimal elevation — borders do the separating; shadows only for overlays */
+  --shadow-sm: 0 1px 2px 0 hsl(240 7% 9% / 0.05);
+  --shadow-md: 0 1px 2px 0 hsl(240 7% 9% / 0.06), 0 1px 1px -1px hsl(240 7% 9% / 0.04);
+  --shadow-lg: 0 10px 30px -10px hsl(240 7% 9% / 0.18), 0 4px 10px -6px hsl(240 7% 9% / 0.08);
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+html {
+  scroll-behavior: smooth;
+  /* Larger, comfortable base (18px). High-contrast near-black ink keeps it crisp;
+     every rem-based size scales up with it. */
+  font-size: 18px;
+}
+
+body {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss01';
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Sharp, tight headings (geometric/technical feel) */
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+}
+
+/* Accessible teal focus ring (WCAG 2.1 AA) */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Thin neutral scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  html {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer utilities {
+  /* Subtle teal wash behind hero/illustrative areas only (landing/auth). */
+  .bg-aura {
+    background:
+      radial-gradient(50% 45% at 85% -5%, hsl(174 60% 42% / 0.07), transparent 70%),
+      radial-gradient(45% 40% at -5% 10%, hsl(240 40% 50% / 0.05), transparent 70%);
+  }
+  /* Crisp brand-neutral chevron for <Select> (pairs with appearance-none). */
+  .select-chevron {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 0.95rem 0.95rem;
+  }
+  /* Flat hover affordance for interactive rows/cards (no layout-shifting lift). */
+  .row-hover {
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+}
