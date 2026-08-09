@@ -226,10 +226,12 @@ export const emailAccountsApi = {
 
 export interface FootprintNode {
   id: string;
-  type: 'identity' | 'signal' | 'source';
+  type: 'identity' | 'signal' | 'source' | 'attribute';
   label: string;
   signalType?: string;
   sourceType?: string;
+  attrKind?: string;
+  severity?: 'high' | 'medium';
   risk?: number;
   count?: number;
   url?: string | null;
@@ -247,6 +249,8 @@ export interface FootprintGraph {
     signals: number;
     sources: number;
     findings: number;
+    attributes: number;
+    credentialLeaks: number;
     byType: Record<string, number>;
     topRiskSource: string | null;
   };

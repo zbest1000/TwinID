@@ -1,30 +1,36 @@
 /**
- * Footprint knowledge graph — "how you're moving across the internet."
+ * Footprint knowledge graph — "how you're moving across the internet, and what it reveals."
  *
- * Turns the flat findings list into a three-tier node graph:
- *   YOU (identity)  →  your SIGNALS (email / phone / name / username / …)  →  the
- *   SOURCES where each signal surfaces (brokers, breaches, accounts, web pages).
+ * Tiers:
+ *   YOU (identity)  →  your SIGNALS (email / phone / name / username / …)  →  the SOURCES
+ *   that expose them (brokers, breaches, accounts, web)  ← plus ATTRIBUTE nodes for the
+ *   sensitive data those sources actually reveal about you (a leaked password, a physical
+ *   address, a relative's name, a date of birth …).
  *
- * The assembler is a PURE function over already-fetched findings (each carries its
- * source + the matched-signal entities), so it's fully unit-testable and holds no DB
- * or transport concerns. Signal values are lightly masked — this is the user's OWN
- * data shown back to them, but masking keeps screenshots and shared views safe.
+ * Attributes are the point of the graph: they turn "you appear on Spokeo" into "Spokeo
+ * exposes your address and a relative." Breach exposure comes from the provider's
+ * category labels (never the secret values — a leaked password is shown as the FACT of a
+ * leak, never the password). People-search relatives are best-effort from listing text.
+ *
+ * Pure + fully unit-testable; no DB or transport concerns.
  */
 
 export interface GraphNode {
   id: string;
-  type: 'identity' | 'signal' | 'source';
+  type: 'identity' | 'signal' | 'source' | 'attribute';
   label: string;
-  signalType?: string; // signal nodes: email | phone | name | username | employer | school | location
-  sourceType?: string; // source nodes: broker | breach | search_engine | forum | blog | …
-  risk?: number; // source nodes: highest finding risk at this source (0-100)
-  count?: number; // source nodes: number of findings at this source
-  url?: string | null; // source nodes: a reference/opt-out URL
+  signalType?: string; // signal nodes
+  sourceType?: string; // source nodes
+  attrKind?: string; // attribute nodes: credential | address | dob | ssn | payment | relative | …
+  severity?: 'high' | 'medium'; // attribute nodes
+  risk?: number; // source nodes
+  count?: number; // source nodes
+  url?: string | null; // source nodes
 }
 
 export interface GraphEdge {
-  from: string; // node id
-  to: string; // node id
+  from: string;
+  to: string;
 }
 
 export interface FootprintGraph {
@@ -34,6 +40,8 @@ export interface FootprintGraph {
     signals: number;
     sources: number;
     findings: number;
+    attributes: number;
+    credentialLeaks: number; // sources that leaked a password/credential
     byType: Record<string, number>;
     topRiskSource: string | null;
   };
@@ -44,10 +52,28 @@ export interface FootprintFinding {
   sourceName: string | null;
   sourceType: string | null;
   sourceUrl: string;
+  snippet: string | null;
   riskScore: number;
   ownershipStatus: string;
   entities: Array<{ entityType: string; entityValue: string }>;
 }
+
+// Exposed-data categories worth surfacing as their own node, matched against a breach's
+// "Exposed data: …" label list. Order matters only for readability.
+const ATTR_RULES: Array<{ test: RegExp; label: string; kind: string; severity: 'high' | 'medium' }> = [
+  { test: /passwords?/i, label: 'Password leaked', kind: 'credential', severity: 'high' },
+  { test: /(social security|ssn)/i, label: 'SSN exposed', kind: 'ssn', severity: 'high' },
+  { test: /(credit ?cards?|payment|bank)/i, label: 'Payment info', kind: 'payment', severity: 'high' },
+  { test: /security (questions?|answers?)/i, label: 'Security Q&A', kind: 'security_qa', severity: 'medium' },
+  { test: /physical address|addresses/i, label: 'Physical address', kind: 'address', severity: 'medium' },
+  { test: /(dates? of birth|date of birth|\bdob\b|birth ?dates?)/i, label: 'Date of birth', kind: 'dob', severity: 'medium' },
+  { test: /(ip addresses?|geo.?location|precise location)/i, label: 'Location / IP', kind: 'location', severity: 'medium' },
+];
+
+// Best-effort relative extraction from people-search listing text: find the "related to"
+// clause, then pull every "Firstname Lastname" out of it.
+const RELATIVE_CLAUSE = /(?:related to|relatives?|associated (?:persons?|with))[:\s]+([^.;|]+)/gi;
+const PERSON_NAME = /[A-Z][a-z]+\s+[A-Z][a-z]+/g;
 
 function hostOf(url: string): string | null {
   try {
@@ -57,7 +83,6 @@ function hostOf(url: string): string | null {
   }
 }
 
-/** Light masking so a shared graph never spells out a full email/phone. */
 function maskSignal(type: string, value: string): string {
   const v = value.trim();
   if (type === 'email') {
@@ -91,6 +116,7 @@ export function assembleFootprintGraph(
   nodes.set(YOU, { id: YOU, type: 'identity', label: identityLabel });
 
   const byType: Record<string, number> = {};
+  const credentialSources = new Set<string>();
   const mine = findings.filter((f) => f.ownershipStatus !== 'not_mine');
 
   for (const f of mine) {
@@ -114,12 +140,9 @@ export function assembleFootprintGraph(
       existing.count = (existing.count ?? 0) + 1;
     }
 
+    // Signals that matched at this source.
     const sigs = f.entities.filter((e) => e.entityValue?.trim());
-    if (sigs.length === 0) {
-      // No matched signal (rare) — still show the exposure, tied straight to YOU.
-      addEdge(YOU, srcKey);
-      continue;
-    }
+    if (sigs.length === 0) addEdge(YOU, srcKey);
     for (const e of sigs) {
       const sigKey = `sig:${e.entityType}:${e.entityValue.trim().toLowerCase()}`;
       if (!nodes.has(sigKey)) {
@@ -132,6 +155,38 @@ export function assembleFootprintGraph(
         addEdge(YOU, sigKey);
       }
       addEdge(sigKey, srcKey);
+    }
+
+    // Attributes this source reveals about you.
+    const attrs: Array<{ label: string; kind: string; severity: 'high' | 'medium' }> = [];
+    if (f.snippet) {
+      if (stype === 'breach') {
+        for (const rule of ATTR_RULES) if (rule.test.test(f.snippet)) attrs.push(rule);
+      }
+      if (stype === 'broker' || stype === 'search_engine' || stype === 'forum' || stype === 'blog') {
+        const seen = new Set<string>();
+        RELATIVE_CLAUSE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = RELATIVE_CLAUSE.exec(f.snippet)) && seen.size < 4) {
+          for (const name of m[1]!.match(PERSON_NAME) ?? []) {
+            if (seen.size >= 4) break;
+            const key = name.toLowerCase();
+            if (!seen.has(key)) {
+              seen.add(key);
+              attrs.push({ label: `Relative: ${name}`, kind: 'relative', severity: 'medium' });
+            }
+          }
+        }
+      }
+    }
+    for (const a of attrs) {
+      const attrKey = `attr:${a.kind}:${a.label.toLowerCase()}`;
+      if (!nodes.has(attrKey)) {
+        nodes.set(attrKey, { id: attrKey, type: 'attribute', label: a.label, attrKind: a.kind, severity: a.severity });
+        addEdge(YOU, attrKey);
+      }
+      addEdge(attrKey, srcKey);
+      if (a.kind === 'credential') credentialSources.add(srcKey);
     }
   }
 
@@ -146,6 +201,8 @@ export function assembleFootprintGraph(
       signals: [...nodes.values()].filter((n) => n.type === 'signal').length,
       sources: sourceNodes.length,
       findings: mine.length,
+      attributes: [...nodes.values()].filter((n) => n.type === 'attribute').length,
+      credentialLeaks: credentialSources.size,
       byType,
       topRiskSource,
     },

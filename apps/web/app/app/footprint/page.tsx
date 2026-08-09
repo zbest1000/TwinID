@@ -24,18 +24,19 @@ const SIGNAL_COLORS: Record<string, string> = {
 const signalColor = (t?: string) => (t && SIGNAL_COLORS[t]) || '#94a3b8';
 const riskColor = (r = 0) => (r >= 70 ? '#ef4444' : r >= 40 ? '#f59e0b' : '#22c55e');
 const riskLabel = (r = 0) => (r >= 70 ? 'High' : r >= 40 ? 'Moderate' : 'Low');
+const attrColor = (sev?: string) => (sev === 'high' ? '#dc2626' : '#f59e0b');
 
 const VIEW = 1000;
 const CX = 500;
 const CY = 500;
-const R_SIGNAL = 200;
-const R_SOURCE = 420;
+const R_INNER = 210;
+const R_SOURCE = 430;
 
 interface Placed {
   x: number;
   y: number;
-  node: FootprintNode;
   r: number;
+  node: FootprintNode;
 }
 
 export default function FootprintPage() {
@@ -62,12 +63,12 @@ export default function FootprintPage() {
     };
   }, []);
 
-  // Radial layout: YOU center → signals inner ring → sources outer ring, sources
-  // ordered by the signal they hang off so they cluster into readable spokes.
-  const { placed, edges, neighbors } = useMemo(() => {
+  const { placed, edges, neighbors, nodeById } = useMemo(() => {
     const placedMap = new Map<string, Placed>();
     const nbr = new Map<string, Set<string>>();
-    if (!graph) return { placed: placedMap, edges: [] as Array<{ a: Placed; b: Placed; color: string; id: string }>, neighbors: nbr };
+    const byId = new Map<string, FootprintNode>();
+    if (!graph) return { placed: placedMap, edges: [] as Array<{ a: Placed; b: Placed; color: string; id: string }>, neighbors: nbr, nodeById: byId };
+    for (const n of graph.nodes) byId.set(n.id, n);
 
     const link = (x: string, y: string) => {
       (nbr.get(x) ?? nbr.set(x, new Set()).get(x)!).add(y);
@@ -75,31 +76,33 @@ export default function FootprintPage() {
     };
     for (const e of graph.edges) link(e.from, e.to);
 
-    const signals = graph.nodes.filter((n) => n.type === 'signal');
+    // Inner ring = your signals, then the attributes exposed about you.
+    const inner = [
+      ...graph.nodes.filter((n) => n.type === 'signal'),
+      ...graph.nodes.filter((n) => n.type === 'attribute'),
+    ];
     const sources = graph.nodes.filter((n) => n.type === 'source');
 
-    placedMap.set('you', { x: CX, y: CY, r: 34, node: graph.nodes.find((n) => n.id === 'you')! });
+    placedMap.set('you', { x: CX, y: CY, r: 34, node: byId.get('you')! });
 
-    // Signals evenly spaced on the inner ring (well-separated labels).
-    const signalAngle = new Map<string, number>();
-    signals.forEach((n, i) => {
-      const a = -Math.PI / 2 + (i / Math.max(signals.length, 1)) * Math.PI * 2;
-      signalAngle.set(n.id, a);
-      placedMap.set(n.id, { x: CX + R_SIGNAL * Math.cos(a), y: CY + R_SIGNAL * Math.sin(a), r: 19, node: n });
+    const innerAngle = new Map<string, number>();
+    inner.forEach((n, i) => {
+      const a = -Math.PI / 2 + (i / Math.max(inner.length, 1)) * Math.PI * 2;
+      innerAngle.set(n.id, a);
+      const r = n.type === 'attribute' ? 15 : 19;
+      placedMap.set(n.id, { x: CX + R_INNER * Math.cos(a), y: CY + R_INNER * Math.sin(a), r, node: n });
     });
-    // Sources evenly spaced on the outer ring, ORDERED by the signal they primarily hang
-    // off (lowest-angle connected signal) so same-signal sources sit together as an arc.
+
     const primaryAngle = (id: string) => {
-      const conns = graph.edges.filter((e) => e.to === id && signalAngle.has(e.from));
-      return conns.length ? Math.min(...conns.map((e) => signalAngle.get(e.from)!)) : Math.PI * 3;
+      const conns = graph.edges.filter((e) => e.to === id && innerAngle.has(e.from));
+      return conns.length ? Math.min(...conns.map((e) => innerAngle.get(e.from)!)) : Math.PI * 3;
     };
     const sorted = [...sources].sort(
       (a, b) => primaryAngle(a.id) - primaryAngle(b.id) || a.label.localeCompare(b.label),
     );
     sorted.forEach((n, j) => {
       const a = -Math.PI / 2 + (j / Math.max(sorted.length, 1)) * Math.PI * 2;
-      const ring = j % 2; // gentle two-ring stagger so dense arcs don't collide
-      const rad = R_SOURCE + ring * 30;
+      const rad = R_SOURCE + (j % 2) * 30;
       const r = 9 + Math.min(Math.sqrt(n.count ?? 1) * 3.2, 14);
       placedMap.set(n.id, { x: CX + rad * Math.cos(a), y: CY + rad * Math.sin(a), r, node: n });
     });
@@ -109,18 +112,18 @@ export default function FootprintPage() {
       const a = placedMap.get(e.from);
       const b = placedMap.get(e.to);
       if (!a || !b) continue;
-      const color = a.node.type === 'identity' ? signalColor(b.node.signalType) : signalColor(a.node.signalType);
+      const inner2 = a.node.type === 'identity' ? b : a;
+      const color =
+        inner2.node.type === 'attribute'
+          ? attrColor(inner2.node.severity)
+          : signalColor(inner2.node.signalType);
       es.push({ a, b, color, id: `${e.from}>${e.to}` });
     }
-    return { placed: placedMap, edges: es, neighbors: nbr };
+    return { placed: placedMap, edges: es, neighbors: nbr, nodeById: byId };
   }, [graph]);
 
   if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center text-muted-foreground text-sm">
-        Mapping your footprint…
-      </div>
-    );
+    return <div className="text-muted-foreground flex h-64 items-center justify-center text-sm">Mapping your footprint…</div>;
   }
   if (error) return <EmptyState title="Couldn't load your footprint" description={error} />;
   if (!graph || graph.stats.findings === 0) {
@@ -138,29 +141,36 @@ export default function FootprintPage() {
   const placedList = [...placed.values()];
   const sourceTypes = Object.entries(graph.stats.byType).sort((a, b) => b[1] - a[1]);
 
+  // Sources connected to the selected signal/attribute (for its detail panel).
+  const connectedSources = selected
+    ? [...(neighbors.get(selected.id) ?? [])]
+        .map((id) => nodeById.get(id))
+        .filter((n): n is FootprintNode => !!n && n.type === 'source')
+        .sort((a, b) => (b.risk ?? 0) - (a.risk ?? 0))
+    : [];
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-semibold">Your footprint</h1>
         <p className="text-muted-foreground mt-1 text-sm">
-          How your identity moves across the internet: <span className="font-medium">you</span> → the
-          signals that identify you → every source exposing them. Hover a node to trace its reach; click a
-          source to act on it.
+          How your identity moves across the internet — and what it reveals. <span className="font-medium">You</span> →
+          the signals that identify you → the sources exposing them, plus the sensitive data those sources reveal
+          (a leaked password, an address, a relative). Click any node for details.
         </p>
       </div>
 
-      {/* Stat strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { k: 'Signals', v: graph.stats.signals },
           { k: 'Sources', v: graph.stats.sources },
-          { k: 'Exposures', v: graph.stats.findings },
-          { k: 'Top risk', v: graph.stats.topRiskSource ?? '—' },
+          { k: 'Data exposed', v: graph.stats.attributes },
+          { k: 'Password leaks', v: graph.stats.credentialLeaks },
         ].map((s) => (
           <Card key={s.k}>
             <CardContent className="px-4 py-3">
               <div className="text-muted-foreground text-[11px] font-medium uppercase tracking-wide">{s.k}</div>
-              <div className="mt-0.5 truncate text-lg font-semibold" title={String(s.v)}>{s.v}</div>
+              <div className="mt-0.5 truncate text-lg font-semibold">{s.v}</div>
             </CardContent>
           </Card>
         ))}
@@ -170,7 +180,7 @@ export default function FootprintPage() {
         <Card>
           <CardContent className="p-2 sm:p-4">
             <div className="text-foreground/90 relative w-full">
-              <svg viewBox={`0 0 ${VIEW} ${VIEW}`} className="h-auto w-full" style={{ maxHeight: '72vh' }}>
+              <svg viewBox={`0 0 ${VIEW} ${VIEW}`} className="h-auto w-full" style={{ maxHeight: '74vh' }}>
                 <defs>
                   <radialGradient id="fp-bg" cx="50%" cy="50%" r="58%">
                     <stop offset="0%" stopColor="#6366f1" stopOpacity="0.14" />
@@ -178,11 +188,10 @@ export default function FootprintPage() {
                     <stop offset="100%" stopColor="#6366f1" stopOpacity="0" />
                   </radialGradient>
                 </defs>
-                {/* depth: soft glow + faint guide rings */}
                 <circle cx={CX} cy={CY} r={R_SOURCE + 60} fill="url(#fp-bg)" />
-                <circle cx={CX} cy={CY} r={R_SIGNAL} fill="none" stroke="currentColor" strokeOpacity={0.05} />
+                <circle cx={CX} cy={CY} r={R_INNER} fill="none" stroke="currentColor" strokeOpacity={0.05} />
                 <circle cx={CX} cy={CY} r={R_SOURCE} fill="none" stroke="currentColor" strokeOpacity={0.05} />
-                {/* edges */}
+
                 <g strokeLinecap="round" fill="none">
                   {edges.map((e) => {
                     const touches = !active || e.a.node.id === active || e.b.node.id === active;
@@ -194,55 +203,70 @@ export default function FootprintPage() {
                         d={`M${e.a.x},${e.a.y} Q${mx},${my} ${e.b.x},${e.b.y}`}
                         stroke={e.color}
                         strokeWidth={touches && active ? 2.4 : 1.1}
-                        strokeOpacity={active ? (touches ? 0.9 : 0.05) : 0.28}
+                        strokeOpacity={active ? (touches ? 0.9 : 0.05) : 0.26}
                         style={{ transition: 'stroke-opacity .15s, stroke-width .15s' }}
                       />
                     );
                   })}
                 </g>
-                {/* nodes */}
+
                 <g>
                   {placedList.map((p) => {
-                    const lit = isLit(p.node.id);
+                    const n = p.node;
+                    const lit = isLit(n.id);
+                    const clickable = n.type !== 'identity';
                     const fill =
-                      p.node.type === 'identity'
+                      n.type === 'identity'
                         ? '#6366f1'
-                        : p.node.type === 'signal'
-                          ? signalColor(p.node.signalType)
-                          : riskColor(p.node.risk);
-                    const isSource = p.node.type === 'source';
+                        : n.type === 'signal'
+                          ? signalColor(n.signalType)
+                          : n.type === 'attribute'
+                            ? attrColor(n.severity)
+                            : riskColor(n.risk);
+                    const showLabel = n.type !== 'source' || n.id === active;
+                    const selStroke = selected?.id === n.id;
                     return (
                       <g
-                        key={p.node.id}
-                        style={{ cursor: isSource ? 'pointer' : 'default', transition: 'opacity .15s' }}
-                        opacity={lit ? 1 : 0.18}
-                        onMouseEnter={() => setHover(p.node.id)}
+                        key={n.id}
+                        style={{ cursor: clickable ? 'pointer' : 'default', transition: 'opacity .15s' }}
+                        opacity={lit ? 1 : 0.16}
+                        onMouseEnter={() => setHover(n.id)}
                         onMouseLeave={() => setHover(null)}
-                        onClick={() => isSource && setSelected(p.node)}
+                        onClick={() => clickable && setSelected(n)}
                       >
-                        {p.node.type === 'identity' && (
-                          <circle cx={p.x} cy={p.y} r={p.r + 8} fill="#6366f1" opacity={0.18} />
+                        {n.type === 'identity' && <circle cx={p.x} cy={p.y} r={p.r + 8} fill="#6366f1" opacity={0.18} />}
+                        {n.type === 'attribute' ? (
+                          <rect
+                            x={p.x - p.r}
+                            y={p.y - p.r}
+                            width={p.r * 2}
+                            height={p.r * 2}
+                            rx={5}
+                            fill={fill}
+                            stroke={selStroke ? '#fff' : 'rgba(255,255,255,.6)'}
+                            strokeWidth={selStroke ? 3 : 1.5}
+                          />
+                        ) : (
+                          <circle
+                            cx={p.x}
+                            cy={p.y}
+                            r={p.r}
+                            fill={fill}
+                            stroke={selStroke ? '#fff' : 'rgba(255,255,255,.55)'}
+                            strokeWidth={selStroke ? 3 : 1.5}
+                          />
                         )}
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r={p.r}
-                          fill={fill}
-                          stroke={selected?.id === p.node.id ? '#fff' : 'rgba(255,255,255,.55)'}
-                          strokeWidth={selected?.id === p.node.id ? 3 : 1.5}
-                        />
-                        {/* labels: identity + signals always; sources only when lit/active */}
-                        {(p.node.type !== 'source' || p.node.id === active) && (
+                        {showLabel && (
                           <text
                             x={p.x}
-                            y={p.node.type === 'identity' ? p.y + 4 : p.y - p.r - 6}
+                            y={n.type === 'identity' ? p.y + 4 : p.y - p.r - 6}
                             textAnchor="middle"
                             fill="currentColor"
-                            fontSize={p.node.type === 'identity' ? 20 : 15}
-                            fontWeight={p.node.type === 'identity' ? 700 : 500}
+                            fontSize={n.type === 'identity' ? 20 : 14}
+                            fontWeight={n.type === 'identity' ? 700 : 500}
                             style={{ pointerEvents: 'none' }}
                           >
-                            {p.node.type === 'identity' ? 'YOU' : p.node.label}
+                            {n.type === 'identity' ? 'YOU' : n.label}
                           </text>
                         )}
                       </g>
@@ -254,7 +278,6 @@ export default function FootprintPage() {
           </CardContent>
         </Card>
 
-        {/* Legend + detail panel */}
         <div className="space-y-4">
           <Card>
             <CardContent className="space-y-3 px-4 py-4 text-sm">
@@ -266,6 +289,15 @@ export default function FootprintPage() {
                     <span className="capitalize">{t}</span>
                   </span>
                 ))}
+              </div>
+              <div className="text-muted-foreground mt-2 text-[11px] font-medium uppercase tracking-wide">Exposed data</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: '#dc2626' }} /> High (leak)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: '#f59e0b' }} /> Sensitive
+                </span>
               </div>
               <div className="text-muted-foreground mt-2 text-[11px] font-medium uppercase tracking-wide">Source risk</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5">
@@ -280,11 +312,10 @@ export default function FootprintPage() {
                   </span>
                 ))}
               </div>
-              <p className="text-muted-foreground pt-1 text-xs">Dot size = number of exposures at that source.</p>
             </CardContent>
           </Card>
 
-          {selected ? (
+          {selected && selected.type === 'source' ? (
             <Card>
               <CardContent className="space-y-2 px-4 py-4 text-sm">
                 <div className="flex items-start justify-between gap-2">
@@ -292,9 +323,7 @@ export default function FootprintPage() {
                     <div className="truncate font-semibold">{selected.label}</div>
                     <div className="text-muted-foreground text-xs capitalize">{selected.sourceType}</div>
                   </div>
-                  <button onClick={() => setSelected(null)} className="text-muted-foreground text-xs hover:underline">
-                    close
-                  </button>
+                  <button onClick={() => setSelected(null)} className="text-muted-foreground text-xs hover:underline">close</button>
                 </div>
                 <div className="flex items-center gap-3 pt-1">
                   <span className="inline-flex items-center gap-1.5 text-xs">
@@ -305,14 +334,42 @@ export default function FootprintPage() {
                 </div>
                 <div className="flex flex-wrap gap-3 pt-2">
                   {selected.url && (
-                    <a href={safeHref(selected.url)} target="_blank" rel="noreferrer noopener" className="text-primary text-xs underline">
-                      Open source →
-                    </a>
+                    <a href={safeHref(selected.url)} target="_blank" rel="noreferrer noopener" className="text-primary text-xs underline">Open source →</a>
                   )}
-                  <Link href="/app/findings" className="text-primary text-xs underline">
-                    See exposures →
-                  </Link>
+                  <Link href="/app/findings" className="text-primary text-xs underline">See exposures →</Link>
                 </div>
+              </CardContent>
+            </Card>
+          ) : selected ? (
+            <Card>
+              <CardContent className="space-y-2 px-4 py-4 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">{selected.label}</div>
+                    <div className="text-muted-foreground text-xs">
+                      {selected.type === 'attribute'
+                        ? `Exposed data${selected.severity === 'high' ? ' · high severity' : ''}`
+                        : `Your ${selected.signalType}`}
+                    </div>
+                  </div>
+                  <button onClick={() => setSelected(null)} className="text-muted-foreground text-xs hover:underline">close</button>
+                </div>
+                {selected.type === 'attribute' && selected.attrKind === 'credential' && (
+                  <p className="text-danger text-xs">
+                    A password of yours was exposed in a breach. Change it anywhere you reused it and enable MFA.
+                  </p>
+                )}
+                <div className="text-muted-foreground pt-1 text-[11px] font-medium uppercase tracking-wide">
+                  Exposed at {connectedSources.length} source{connectedSources.length === 1 ? '' : 's'}
+                </div>
+                <ul className="space-y-1">
+                  {connectedSources.map((s) => (
+                    <li key={s.id} className="flex items-center justify-between gap-2">
+                      <button className="truncate text-left hover:underline" onClick={() => setSelected(s)}>{s.label}</button>
+                      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: riskColor(s.risk) }} />
+                    </li>
+                  ))}
+                </ul>
               </CardContent>
             </Card>
           ) : (
@@ -327,7 +384,7 @@ export default function FootprintPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="text-muted-foreground pt-3 text-xs">Click any source in the graph for details and removal.</p>
+                <p className="text-muted-foreground pt-3 text-xs">Click any node — a signal, an exposed-data tile, or a source — for details.</p>
               </CardContent>
             </Card>
           )}

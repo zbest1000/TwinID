@@ -151,6 +151,7 @@ export async function footprint(userId: string) {
       sourceName: f.sourceName,
       sourceType: f.sourceType,
       sourceUrl: f.sourceUrl,
+      snippet: f.snippet,
       riskScore: f.riskScore,
       ownershipStatus: f.ownershipStatus,
       entities: f.entities.map((e) => ({ entityType: e.entityType, entityValue: e.entityValue })),
