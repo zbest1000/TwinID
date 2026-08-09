@@ -15,16 +15,10 @@ import type { MatchedSignal } from '@twinid/shared';
  */
 export function verifyResultSignals(signals: MatchedSignal[], text: string): MatchedSignal[] {
   const hay = text.toLowerCase();
-  const hayDigits = text.replace(/\D/g, '');
   return signals.filter((sig) => {
     const v = sig.value.trim().toLowerCase();
     if (!v) return false;
-    if (sig.type === 'phone_exact') {
-      // Format-tolerant: brokers list "(512) 555-0199", "512-555-0199", "+15125550199".
-      // Match on the last 10 significant digits so any rendering counts.
-      const last10 = sig.value.replace(/\D/g, '').slice(-10);
-      return last10.length === 10 && hayDigits.includes(last10);
-    }
+    if (sig.type === 'phone_exact') return phoneAppearsIn(sig.value, text);
     if (sig.type === 'username_unique') {
       const stripped = v.replace(/[._-]/g, '');
       return hay.includes(v) || (stripped.length >= 3 && hay.includes(stripped));
@@ -37,6 +31,22 @@ export function verifyResultSignals(signals: MatchedSignal[], text: string): Mat
     }
     return hay.includes(v);
   });
+}
+
+/**
+ * A phone matches result text only when its digits appear as a RECOGNIZABLE number —
+ * grouped with phone-formatting separators (spaces, dashes, dots, parens) or fully
+ * contiguous — and not preceded/followed by another digit. This rejects the coincidental
+ * substring matches a naive "strip all non-digits and includes()" produced: e.g. a search
+ * result reading "401 - 500, 7,961 total" must NOT verify as the number 401-500-7961.
+ */
+export function phoneAppearsIn(phone: string, text: string): boolean {
+  const d = phone.replace(/\D/g, '').slice(-10);
+  if (d.length !== 10) return false;
+  const S = '[\\s.()\\-]{0,3}'; // only phone-formatting chars between the 3-3-4 groups
+  const grouped = new RegExp(`(?<!\\d)(?:\\+?1${S})?${d.slice(0, 3)}${S}${d.slice(3, 6)}${S}${d.slice(6)}(?!\\d)`);
+  const contiguous = new RegExp(`(?<!\\d)\\+?1?${d}(?!\\d)`);
+  return grouped.test(text) || contiguous.test(text);
 }
 
 /** Human/search renderings of a US phone number for query generation. */

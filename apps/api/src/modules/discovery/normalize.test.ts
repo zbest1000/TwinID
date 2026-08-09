@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { normalizePhoneE164 } from './normalize.js';
+import { normalizePhoneE164, phoneAppearsIn } from './normalize.js';
+
+describe('phoneAppearsIn (match verification, not coincidental digits)', () => {
+  const phone = '4015007961';
+  it('matches real phone renderings', () => {
+    expect(phoneAppearsIn(phone, '(401) 500-7961, Cell Phone')).toBe(true);
+    expect(phoneAppearsIn(phone, 'call 401-500-7961 today')).toBe(true);
+    expect(phoneAppearsIn(phone, '+1 401 500 7961')).toBe(true);
+    expect(phoneAppearsIn(phone, 'number: 4015007961')).toBe(true);
+    expect(phoneAppearsIn(phone, '401.500.7961')).toBe(true);
+  });
+  it('does NOT match coincidental digits scattered across unrelated numbers', () => {
+    // The real false positive found via a live scan — pagination text on an unrelated site.
+    expect(phoneAppearsIn(phone, '401 - 500, 7,961 total. 1 ... 3 · 4 · 5 · 6 · 7 ... 30')).toBe(false);
+    expect(phoneAppearsIn(phone, 'SKU 94015007961 in stock')).toBe(false); // part of a longer number
+    expect(phoneAppearsIn(phone, 'random 401 area code, 500 items, 7961 units')).toBe(false);
+  });
+});
 
 describe('normalizePhoneE164', () => {
   it('normalizes a bare US 10-digit number to +1', () => {
