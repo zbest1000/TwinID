@@ -449,60 +449,71 @@ async function executePhoneLookup(
   const brokers = capBrokers(await repo.listBrokers());
   for (const broker of brokers) {
     if (await cancelled()) return; // cooperative cancel between brokers
-    let siteFilter = broker.sourceName;
+    // Per-broker isolation: one provider timeout/error must not fail the whole lookup.
     try {
-      if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
-    } catch {
-      /* keep display name */
-    }
-    for (const q of qs) {
-      const results = await search.search(`${q.text} ${broker.sourceName}`, { siteFilter, limit: 1 });
-      const dq = await repo.createQuery(jobId, `phone-broker:${broker.sourceName}`, 'broker');
-      let persisted = 0;
-      for (const r of results) {
-        const ok = await persistFinding({
-          identity: identityId,
-          queryId: dq.id,
-          sourceId: broker.id,
-          sourceType: 'broker',
-          url: r.url,
-          title: `${broker.sourceName} listing`,
-          snippet: r.snippet,
-          signals: q.signals,
-          hasPhone: true,
-          suppressed,
-          summary,
-        });
-        if (ok) persisted++;
+      let siteFilter = broker.sourceName;
+      try {
+        if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
+      } catch {
+        /* keep display name */
       }
-      await repo.setQueryResults(dq.id, persisted);
+      for (const q of qs) {
+        const results = await search.search(`${q.text} ${broker.sourceName}`, { siteFilter, limit: 1 });
+        const dq = await repo.createQuery(jobId, `phone-broker:${broker.sourceName}`, 'broker');
+        let persisted = 0;
+        for (const r of results) {
+          const ok = await persistFinding({
+            identity: identityId,
+            queryId: dq.id,
+            sourceId: broker.id,
+            sourceType: 'broker',
+            url: r.url,
+            title: `${broker.sourceName} listing`,
+            snippet: r.snippet,
+            signals: q.signals,
+            hasPhone: true,
+            suppressed,
+            summary,
+          });
+          if (ok) persisted++;
+        }
+        await repo.setQueryResults(dq.id, persisted);
+      }
+    } catch (err) {
+      summary.partial = true;
+      summary.errors.push(`${broker.sourceName}: ${(err as Error).message}`);
     }
   }
 
   // Public web pages exposing the number, if search consent is also granted.
   if (granted.has('search_engines') && !(await cancelled())) {
-    const sourceId = await repo.sourceIdByType('search_engine');
-    for (const q of qs) {
-      const results = await search.search(q.text, { limit: RESULTS_PER_QUERY });
-      const dq = await repo.createQuery(jobId, `phone-web:${q.text}`, 'search_engine');
-      let persisted = 0;
-      for (const r of results) {
-        const ok = await persistFinding({
-          identity: identityId,
-          queryId: dq.id,
-          sourceId,
-          sourceType: 'search_engine',
-          url: r.url,
-          title: r.title,
-          snippet: r.snippet,
-          signals: q.signals,
-          hasPhone: true,
-          suppressed,
-          summary,
-        });
-        if (ok) persisted++;
+    try {
+      const sourceId = await repo.sourceIdByType('search_engine');
+      for (const q of qs) {
+        const results = await search.search(q.text, { limit: RESULTS_PER_QUERY });
+        const dq = await repo.createQuery(jobId, `phone-web:${q.text}`, 'search_engine');
+        let persisted = 0;
+        for (const r of results) {
+          const ok = await persistFinding({
+            identity: identityId,
+            queryId: dq.id,
+            sourceId,
+            sourceType: 'search_engine',
+            url: r.url,
+            title: r.title,
+            snippet: r.snippet,
+            signals: q.signals,
+            hasPhone: true,
+            suppressed,
+            summary,
+          });
+          if (ok) persisted++;
+        }
+        await repo.setQueryResults(dq.id, persisted);
       }
-      await repo.setQueryResults(dq.id, persisted);
+    } catch (err) {
+      summary.partial = true;
+      summary.errors.push(`web: ${(err as Error).message}`);
     }
   }
 

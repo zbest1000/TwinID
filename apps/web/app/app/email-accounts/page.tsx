@@ -2,18 +2,15 @@
 
 import { useState } from 'react';
 import { useAuth } from '../../../lib/auth-context';
-import {
-  ApiError,
-  emailAccountsApi,
-  type AccountHit,
-  type EmailAccountLookupResult,
-} from '../../../lib/api';
+import { emailAccountsApi, type AccountHit, type EmailAccountLookupResult } from '../../../lib/api';
+import { useBackgroundLookup } from '../../../lib/use-lookup';
 import { safeHref } from '../../../lib/utils';
 import { Button } from '../../../components/ui/button';
 import { Field } from '../../../components/ui/field';
 import { Alert } from '../../../components/ui/alert';
 import { Badge } from '../../../components/ui/badge';
 import { EmptyState } from '../../../components/ui/empty-state';
+import { LookupRunning } from '../../../components/lookup-running';
 import {
   Card,
   CardContent,
@@ -32,9 +29,11 @@ function categoryBadge(category: string | null) {
 export default function EmailAccountsPage() {
   const { user } = useAuth();
   const [email, setEmail] = useState(user.email ?? '');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<EmailAccountLookupResult | null>(null);
+  const lookup = useBackgroundLookup<EmailAccountLookupResult>({
+    storageKey: 'twinid.lookup.email-accounts',
+    start: (value) => emailAccountsApi.lookup(value),
+  });
+  const result = lookup.state === 'done' ? lookup.result : null;
 
   if (!user.emailVerified) {
     return (
@@ -45,19 +44,10 @@ export default function EmailAccountsPage() {
     );
   }
 
-  async function onLookup(e: React.FormEvent) {
+  function onLookup(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim()) return;
-    setError(null);
-    setLoading(true);
-    setResult(null);
-    try {
-      setResult(await emailAccountsApi.lookup(email.trim()));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Lookup failed. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+    void lookup.run(email.trim());
   }
 
   return (
@@ -84,18 +74,28 @@ export default function EmailAccountsPage() {
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
               className="min-w-[18rem] flex-1"
+              disabled={lookup.running}
             />
-            <Button type="submit" loading={loading} disabled={!email.trim()}>
+            <Button type="submit" loading={lookup.running} disabled={!email.trim() || lookup.running}>
               Find my accounts
             </Button>
           </form>
-          {error && (
+          {lookup.error && (
             <div className="mt-3">
-              <Alert tone="error">{error}</Alert>
+              <Alert tone="error">{lookup.error}</Alert>
+            </div>
+          )}
+          {lookup.state === 'cancelled' && (
+            <div className="mt-3">
+              <Alert tone="warning">Lookup cancelled.</Alert>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {lookup.running && (
+        <LookupRunning label="Checking ~120 services for your email…" onCancel={lookup.cancel} />
+      )}
 
       {result && (
         <Card>

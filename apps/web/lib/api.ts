@@ -169,9 +169,32 @@ export interface PhoneLookupResult {
   sources: PhoneLookupSource[];
 }
 
+// A background lookup returns a job handle immediately; poll lookupsApi for the result.
+export interface LookupHandle {
+  jobId: string;
+  type: string;
+  status: string;
+}
+
+export interface LookupStatusResponse {
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  type: string;
+  result: unknown | null;
+  error: string | null;
+}
+
+export const lookupsApi = {
+  status(jobId: string): Promise<LookupStatusResponse> {
+    return api.get<LookupStatusResponse>(`/lookups/${jobId}`);
+  },
+  cancel(jobId: string): Promise<{ cancelled: boolean }> {
+    return api.post<{ cancelled: boolean }>(`/lookups/${jobId}/cancel`);
+  },
+};
+
 export const phoneApi = {
-  lookup(phone: string): Promise<PhoneLookupResult> {
-    return api.post<PhoneLookupResult>('/discover/phone', { phone });
+  lookup(phone: string): Promise<LookupHandle> {
+    return api.post<LookupHandle>('/discover/phone', { phone });
   },
   requestRemoval(findingId: string): Promise<unknown> {
     return api.post('/actions', { findingId, actionType: 'request_removal' });
@@ -194,8 +217,8 @@ export interface EmailAccountLookupResult {
 }
 
 export const emailAccountsApi = {
-  lookup(email: string): Promise<EmailAccountLookupResult> {
-    return api.post<EmailAccountLookupResult>('/discover/email-accounts', { email });
+  lookup(email: string): Promise<LookupHandle> {
+    return api.post<LookupHandle>('/discover/email-accounts', { email });
   },
 };
 

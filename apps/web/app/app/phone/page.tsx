@@ -9,12 +9,14 @@ import {
   type PhoneLookupResult,
   type PhoneLookupSource,
 } from '../../../lib/api';
+import { useBackgroundLookup } from '../../../lib/use-lookup';
 import { safeHref } from '../../../lib/utils';
 import { Button } from '../../../components/ui/button';
 import { Field } from '../../../components/ui/field';
 import { Alert } from '../../../components/ui/alert';
 import { Badge } from '../../../components/ui/badge';
 import { EmptyState } from '../../../components/ui/empty-state';
+import { LookupRunning } from '../../../components/lookup-running';
 import {
   Card,
   CardContent,
@@ -32,11 +34,12 @@ function riskBadge(score: number) {
 export default function PhoneLookupPage() {
   const { user } = useAuth();
   const [phone, setPhone] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<PhoneLookupResult | null>(null);
-  // findingId → 'pending' | 'requested' | error message
   const [removal, setRemoval] = useState<Record<string, string>>({});
+  const lookup = useBackgroundLookup<PhoneLookupResult>({
+    storageKey: 'twinid.lookup.phone',
+    start: (p) => phoneApi.lookup(p),
+  });
+  const result = lookup.state === 'done' ? lookup.result : null;
 
   if (!user.emailVerified) {
     return (
@@ -47,19 +50,10 @@ export default function PhoneLookupPage() {
     );
   }
 
-  async function onLookup(e: React.FormEvent) {
+  function onLookup(e: React.FormEvent) {
     e.preventDefault();
     if (!phone.trim()) return;
-    setError(null);
-    setLoading(true);
-    setResult(null);
-    try {
-      setResult(await phoneApi.lookup(phone.trim()));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Lookup failed. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+    void lookup.run(phone.trim());
   }
 
   async function onRequestRemoval(source: PhoneLookupSource) {
@@ -82,6 +76,7 @@ export default function PhoneLookupPage() {
         <p className="text-muted-foreground mt-1 text-sm">
           Enter your phone number to see which data brokers and people-search sites list it — then
           request its removal. We only search your own number, and this needs data-broker consent.
+          Include a country code (e.g. <span className="font-mono">+44</span>) for non-US numbers.
         </p>
       </div>
 
@@ -93,23 +88,33 @@ export default function PhoneLookupPage() {
               id="phone"
               type="tel"
               inputMode="tel"
-              placeholder="(512) 555-0199"
+              placeholder="(512) 555-0199 or +44 20 7946 0958"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               autoComplete="tel"
-              className="min-w-[16rem] flex-1"
+              className="min-w-[18rem] flex-1"
+              disabled={lookup.running}
             />
-            <Button type="submit" loading={loading} disabled={!phone.trim()}>
+            <Button type="submit" loading={lookup.running} disabled={!phone.trim() || lookup.running}>
               Check my number
             </Button>
           </form>
-          {error && (
+          {lookup.error && (
             <div className="mt-3">
-              <Alert tone="error">{error}</Alert>
+              <Alert tone="error">{lookup.error}</Alert>
+            </div>
+          )}
+          {lookup.state === 'cancelled' && (
+            <div className="mt-3">
+              <Alert tone="warning">Lookup cancelled.</Alert>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {lookup.running && (
+        <LookupRunning label="Scanning data brokers for your number…" onCancel={lookup.cancel} />
+      )}
 
       {result && (
         <Card>
