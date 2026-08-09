@@ -271,8 +271,16 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
     await runCategory('data_brokers', async () => {
       const brokers = await repo.listBrokers();
       for (const broker of brokers) {
+        // siteFilter should scope the search to the broker's DOMAIN, not its display
+        // name (audit F38) — a real search API's site: filter needs a hostname.
+        let siteFilter = broker.sourceName;
+        try {
+          if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
+        } catch {
+          /* keep the display name as a fallback */
+        }
         const results = await search.search(`"${fullName}" ${broker.sourceName}`, {
-          siteFilter: broker.sourceName,
+          siteFilter,
           limit: 1,
         });
         const dq = await repo.createQuery(jobId, `broker:${broker.sourceName}`, 'broker');

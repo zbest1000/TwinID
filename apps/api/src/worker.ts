@@ -29,6 +29,7 @@ async function main(): Promise<void> {
   // accounts past their deletion grace period (GDPR/CCPA erasure).
   await dispatcher.schedule(QUEUE.monitoring, {}, config.jobs.monitoringSweepMs);
   await dispatcher.schedule(QUEUE.purge, {}, config.jobs.purgeSweepMs);
+  await dispatcher.schedule(QUEUE.health, {}, config.jobs.healthSweepMs);
 
   logger.info(
     { mode: config.jobs.mode, monitoringSweepMs: config.jobs.monitoringSweepMs },

@@ -99,6 +99,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // ── Passkey (WebAuthn) ───────────────────────────────────────────────────────
+  app.get('/auth/passkey/list', async (req) => {
+    const user = requireUser(req);
+    return ok(await passkey.listUserPasskeys(user.id), req.id);
+  });
+
   app.post('/auth/passkey/register/options', async (req) => {
     const user = requireUser(req);
     const options = await passkey.getRegistrationOptions(user.id, user.email);

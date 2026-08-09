@@ -18,6 +18,7 @@ export const QUEUE = {
   discovery: 'discovery',
   monitoring: 'monitoring',
   purge: 'purge',
+  health: 'health',
 } as const;
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
 

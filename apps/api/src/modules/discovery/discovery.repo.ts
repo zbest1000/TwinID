@@ -17,10 +17,38 @@ export async function sourceIdByType(sourceType: string): Promise<string | null>
 }
 
 export async function listBrokers() {
+  // Skip brokers the health check has marked 'down' — §7.1 step 3 selects only
+  // healthy sources (audit F38). Degraded sources still run (best-effort).
   return db
     .select()
     .from(schema.sourceRegistry)
-    .where(eq(schema.sourceRegistry.sourceType, 'broker'));
+    .where(
+      and(
+        eq(schema.sourceRegistry.sourceType, 'broker'),
+        ne(schema.sourceRegistry.healthStatus, 'down'),
+      ),
+    );
+}
+
+/** All sources with a base URL, for the periodic health check. */
+export async function listCheckableSources() {
+  return db.select().from(schema.sourceRegistry);
+}
+
+export async function updateSourceHealth(
+  id: string,
+  healthStatus: string,
+  successRate: number,
+): Promise<void> {
+  await db
+    .update(schema.sourceRegistry)
+    .set({
+      healthStatus,
+      successRate,
+      lastHealthCheckAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(schema.sourceRegistry.id, id));
 }
 
 export async function sourceById(id: string | null) {

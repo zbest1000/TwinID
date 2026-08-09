@@ -114,8 +114,10 @@ export const config = {
   jobs: {
     mode: (process.env.JOBS_MODE === 'redis' ? 'redis' : 'inline') as 'inline' | 'redis',
     redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
-    // How often the worker sweeps for due monitoring rules / expired deletions.
+    // How often the worker sweeps for due monitoring rules / expired deletions /
+    // source health.
     monitoringSweepMs: num('MONITORING_SWEEP_MS', 60 * 60 * 1000), // hourly
     purgeSweepMs: num('PURGE_SWEEP_MS', 24 * 60 * 60 * 1000), // daily
+    healthSweepMs: num('HEALTH_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
   },
 } as const;

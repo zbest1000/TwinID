@@ -26,6 +26,23 @@ function challengeFromResponse(clientDataJSONB64Url: string): string {
   return json.challenge as string;
 }
 
+/**
+ * Registered passkeys for a user, so the Security page can show real MFA posture
+ * instead of guessing from local state (audit F29). Returns metadata only.
+ */
+export async function listUserPasskeys(
+  userId: string,
+): Promise<{ count: number; credentials: Array<{ id: string; createdAt: string }> }> {
+  const creds = await repo.listCredentials(userId);
+  return {
+    count: creds.length,
+    credentials: creds.map((c) => ({
+      id: c.credentialId,
+      createdAt: c.createdAt.toISOString(),
+    })),
+  };
+}
+
 export async function getRegistrationOptions(userId: string, email: string) {
   const existing = await repo.listCredentials(userId);
   const options = await generateRegistrationOptions({
