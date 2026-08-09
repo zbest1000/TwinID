@@ -17,3 +17,4 @@ delete process.env.SERPAPI_KEY;
 delete process.env.BRAVE_API_KEY;
 delete process.env.HIBP_API_KEY;
 delete process.env.HOLEHE_PATH;
+delete process.env.EMAILREP_API_KEY;

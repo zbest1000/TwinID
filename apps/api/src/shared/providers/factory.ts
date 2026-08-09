@@ -18,6 +18,7 @@ import {
 import { HibpBreachProvider } from './hibp.js';
 import { LeakCheckBreachProvider } from './leakcheck.js';
 import { HoleheAccountProvider } from './holehe.js';
+import { EmailRepAccountProvider } from './emailrep.js';
 import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } from './search.js';
 
 /**
@@ -139,6 +140,13 @@ export function getAccountDiscoveryProvider(): AccountDiscoveryProvider {
       // DEV-REAL: requires the holehe CLI on PATH (or HOLEHE_PATH). Never the default,
       // so CI/prod images without holehe fall through to the deterministic mock.
       accountDiscoveryProvider = new HoleheAccountProvider(config.providers.holehePath);
+    } else if (config.providers.account === 'emailrep') {
+      // Pure HTTPS (works in CI/prod when keyed). Free without a key but rate-limited;
+      // EMAILREP_API_KEY raises the limit.
+      const key = process.env.EMAILREP_API_KEY;
+      accountDiscoveryProvider = new EmailRepAccountProvider(
+        key && key !== 'CHANGE_ME' ? key : undefined,
+      );
     } else {
       accountDiscoveryProvider = new MockAccountDiscoveryProvider();
     }
