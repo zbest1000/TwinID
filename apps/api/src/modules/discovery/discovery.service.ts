@@ -15,6 +15,7 @@ import {
   getAccountDiscoveryProvider,
   getBreachCatalogProvider,
   getBreachProvider,
+  getPasteProvider,
   getSearchProvider,
 } from '../../shared/providers/factory.js';
 import type { AccountHit } from '../../shared/providers/interfaces.js';
@@ -308,6 +309,51 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
           if (ok) persisted++;
         }
         await repo.setQueryResults(dq.id, persisted);
+      }
+    });
+  }
+
+  // Pastes: public dump-site (Pastebin, …) exposure per email. Rides on the same 'breach'
+  // consent. No-op unless a real HIBP key is configured (test key 401s on pasteAccount).
+  if (granted.has('breach')) {
+    await runCategory('paste', async () => {
+      const paste = getPasteProvider();
+      const pasteSourceId = await repo.sourceIdByType('paste');
+      for (const email of profile.emails) {
+        let pastes;
+        try {
+          pastes = await paste.lookupEmail(email);
+        } catch (err) {
+          // Per-email isolation, like the breach loop.
+          summary.partial = true;
+          summary.errors.push(`paste ${email}: ${err instanceof Error ? err.message : 'failed'}`);
+          continue;
+        }
+        if (pastes.length === 0) continue;
+        const pq = await repo.createQuery(jobId, `paste:${email}`, 'paste');
+        let persisted = 0;
+        for (const p of pastes) {
+          const alongside = p.emailCount > 0 ? ` alongside ${p.emailCount.toLocaleString()} other addresses` : '';
+          const posted = p.date ? `, posted ${p.date.slice(0, 10)}` : '';
+          const ok = await persistFinding({
+            identity: identity.id,
+            queryId: pq.id,
+            sourceId: pasteSourceId,
+            sourceType: 'paste',
+            url: p.url ?? 'https://haveibeenpwned.com/',
+            title: p.title ? `Paste "${p.title}" on ${p.source}` : `Public paste on ${p.source}`,
+            snippet: `Your email appeared in a public paste${alongside}${posted}.`,
+            signals: [{ type: 'email_exact', value: email }],
+            hasPhone,
+            // HIBP is authoritative for the email→paste link; nothing to content-match.
+            skipContentMatch: true,
+            hashSeed: `paste:${email}:${p.source}:${p.id}`,
+            suppressed,
+            summary,
+          });
+          if (ok) persisted++;
+        }
+        await repo.setQueryResults(pq.id, persisted);
       }
     });
   }

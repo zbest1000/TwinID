@@ -5,6 +5,7 @@ import type {
   BreachProvider,
   EmailProvider,
   InfrastructureProvider,
+  PasteProvider,
   ScreenshotProvider,
   SearchProvider,
 } from './interfaces.js';
@@ -18,6 +19,7 @@ import {
 } from './mock.js';
 import { HibpBreachProvider } from './hibp.js';
 import { HibpBreachCatalogProvider, NoopBreachCatalogProvider } from './hibp-catalog.js';
+import { HibpPasteProvider, NoopPasteProvider } from './hibp-paste.js';
 import { LeakCheckBreachProvider } from './leakcheck.js';
 import { HoleheAccountProvider } from './holehe.js';
 import { EmailRepAccountProvider } from './emailrep.js';
@@ -35,6 +37,7 @@ let searchProvider: SearchProvider | undefined;
 let screenshotProvider: ScreenshotProvider | undefined;
 let breachProvider: BreachProvider | undefined;
 let breachCatalogProvider: BreachCatalogProvider | undefined;
+let pasteProvider: PasteProvider | undefined;
 let emailProvider: EmailProvider | undefined;
 let infrastructureProvider: InfrastructureProvider | undefined;
 let accountDiscoveryProvider: AccountDiscoveryProvider | undefined;
@@ -136,6 +139,27 @@ export function getBreachCatalogProvider(): BreachCatalogProvider {
         : new HibpBreachCatalogProvider(process.env.HIBP_USER_AGENT || undefined);
   }
   return breachCatalogProvider;
+}
+
+/**
+ * HIBP paste provider — public dump-site (Pastebin, …) exposure for an email. Reuses the
+ * commercial HIBP key; the free test key 401s on pasteAccount, so it only goes live with a
+ * real key. No key → NoopPasteProvider (no findings, hermetic) in dev/CI; fail loud in prod
+ * if PASTE_PROVIDER=hibp is set without a key.
+ */
+export function getPasteProvider(): PasteProvider {
+  if (!pasteProvider) {
+    const key = process.env.HIBP_API_KEY;
+    const hasKey = Boolean(key && key !== 'CHANGE_ME');
+    if (config.providers.paste === 'hibp' && hasKey) {
+      pasteProvider = new HibpPasteProvider(key!, process.env.HIBP_USER_AGENT || undefined);
+    } else if (config.providers.paste === 'hibp' && config.isProd) {
+      throw new Error('PASTE_PROVIDER=hibp requires a valid HIBP_API_KEY in production.');
+    } else {
+      pasteProvider = new NoopPasteProvider();
+    }
+  }
+  return pasteProvider;
 }
 
 export function getEmailProvider(): EmailProvider {

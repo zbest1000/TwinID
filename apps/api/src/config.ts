@@ -114,6 +114,11 @@ export const config = {
     breach:
       process.env.BREACH_PROVIDER ??
       (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
+    // Pastes reuse the HIBP commercial key; the free test key 401s on pasteAccount, so this
+    // only goes live with a real key (else NoopPasteProvider → no paste findings).
+    paste:
+      process.env.PASTE_PROVIDER ??
+      (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
     email: process.env.EMAIL_PROVIDER ?? 'mock',
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
     // Account-registration discovery (email → registered services). 'holehe' shells out

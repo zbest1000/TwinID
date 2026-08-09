@@ -74,6 +74,25 @@ export interface BreachCatalogProvider {
   latestBreach(): Promise<BreachCatalogEntry | null>;
 }
 
+/**
+ * Public-paste exposure (HIBP `pasteAccount`). Reports the dump-site pastes (Pastebin, …) an
+ * email has appeared in — the FACT of exposure + metadata, NEVER passwords (§3 guardrail).
+ * Authenticated: needs a commercial HIBP key (the free test key 401s on this endpoint).
+ */
+export interface PasteRecord {
+  source: string; // paste site: "Pastebin" | "Pastie" | "AdHocUrl" | …
+  id: string; // paste id at the source
+  title: string | null;
+  date: string | null; // ISO timestamp the paste was posted, if known
+  emailCount: number; // how many addresses were in the paste
+  url: string | null; // resolved public URL when derivable (e.g. Pastebin)
+}
+
+export interface PasteProvider {
+  /** Public pastes (dump sites) where this email appeared. Must never return passwords. */
+  lookupEmail(email: string): Promise<PasteRecord[]>;
+}
+
 export interface EmailMessage {
   to: string;
   subject: string;
