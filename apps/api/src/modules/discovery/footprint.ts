@@ -66,7 +66,10 @@ const ATTR_RULES: Array<{ test: RegExp; label: string; kind: string; severity: '
   { test: /(social security|ssn)/i, label: 'SSN exposed', kind: 'ssn', severity: 'high' },
   { test: /(credit ?cards?|payment|bank)/i, label: 'Payment info', kind: 'payment', severity: 'high' },
   { test: /security (questions?|answers?)/i, label: 'Security Q&A', kind: 'security_qa', severity: 'medium' },
-  { test: /physical address|addresses/i, label: 'Physical address', kind: 'address', severity: 'medium' },
+  // Require the "physical" qualifier — a bare /addresses/ falsely matches "Email addresses"
+  // and "IP addresses", which nearly every breach exposes (the HIBP data class is literally
+  // "Physical addresses", so this still catches real ones).
+  { test: /physical addresses?/i, label: 'Physical address', kind: 'address', severity: 'medium' },
   { test: /(dates? of birth|date of birth|\bdob\b|birth ?dates?)/i, label: 'Date of birth', kind: 'dob', severity: 'medium' },
   { test: /(ip addresses?|geo.?location|precise location)/i, label: 'Location / IP', kind: 'location', severity: 'medium' },
 ];

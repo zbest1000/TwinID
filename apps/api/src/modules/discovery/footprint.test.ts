@@ -77,4 +77,26 @@ describe('assembleFootprintGraph', () => {
     expect(g.stats).toMatchObject({ signals: 3, sources: 2, findings: 3, topRiskSource: 'MockServiceBreach2021' });
     expect(g.stats.attributes).toBeGreaterThanOrEqual(4); // password, address, 2 relatives
   });
+
+  it('flags stealer-log malware but does NOT mistake "Email addresses" for a physical address', () => {
+    const g2 = assembleFootprintGraph(
+      [
+        {
+          id: 'x',
+          sourceName: 'StealerLogsJan2025',
+          sourceType: 'breach',
+          sourceUrl: 'https://haveibeenpwned.com/',
+          snippet: 'Exposed data: Email addresses, Passwords. Sourced from stealer-log malware.',
+          riskScore: 90,
+          ownershipStatus: 'mine',
+          entities: [{ entityType: 'email', entityValue: 'dana@example.com' }],
+        },
+      ],
+      'Dana',
+    );
+    const labels = g2.nodes.filter((n) => n.type === 'attribute').map((n) => n.label);
+    expect(labels).toContain('Password leaked');
+    expect(labels).toContain('Credentials stolen by malware');
+    expect(labels).not.toContain('Physical address'); // "Email addresses" must not trigger it
+  });
 });

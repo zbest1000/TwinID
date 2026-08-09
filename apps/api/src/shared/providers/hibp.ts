@@ -57,7 +57,10 @@ export class HibpBreachProvider implements BreachProvider {
     }>;
 
     return breaches.map((b) => ({
-      breachName: b.Title ?? b.Name,
+      // Use the STABLE canonical Name (not the changeable Title): it's what the keyless
+      // breach catalogue (`/breach/{name}`) and our dedup key resolve on. The human display
+      // Title is recovered during catalogue enrichment.
+      breachName: b.Name,
       dateAdded: b.AddedDate ?? b.BreachDate ?? null,
       // Category labels only — never password material.
       dataClasses: b.DataClasses ?? [],

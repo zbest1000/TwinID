@@ -1,10 +1,10 @@
 /**
- * Live integration check for the HIBP providers using HIBP's public TEST key
- * (`00000000000000000000000000000000`) and the KEYLESS breach-catalogue endpoints. It hits
- * the REAL HIBP API but only against canned `hibp-integration-tests.com` accounts and public
- * catalogue data, so it spends no real quota and needs no paid subscription. It proves OUR
- * providers' headers, HTTP handling, and field mapping work end-to-end — the vitest unit
- * tests only mock `fetch`.
+ * Live end-to-end check for the HIBP providers + breach-catalogue enrichment, using HIBP's
+ * public TEST key (`00000000000000000000000000000000`) and the KEYLESS catalogue endpoints.
+ * It hits the REAL HIBP API but only against canned `hibp-integration-tests.com` accounts and
+ * public catalogue data, so it spends no real quota and needs no paid subscription. It proves
+ * OUR providers' headers/HTTP handling/mapping AND the enrichment→footprint chain end-to-end —
+ * the vitest unit tests only mock `fetch`.
  *
  * NOT part of vitest/CI (it makes network calls). Run on demand:
  *   pnpm --filter @twinid/api verify:hibp
@@ -14,6 +14,8 @@
 import { HibpBreachProvider } from '../shared/providers/hibp.js';
 import { HibpBreachCatalogProvider } from '../shared/providers/hibp-catalog.js';
 import type { BreachRecord } from '../shared/providers/interfaces.js';
+import { enrichBreach } from '../modules/discovery/breach-enrich.js';
+import { assembleFootprintGraph, type FootprintFinding } from '../modules/discovery/footprint.js';
 
 const TEST_KEY = '00000000000000000000000000000000';
 const DOMAIN = 'hibp-integration-tests.com';
@@ -49,7 +51,7 @@ async function main(): Promise<void> {
   const exists = await lookup('account-exists');
   console.log('  account-exists    →', JSON.stringify(exists));
   check('account-exists returns exactly 1 breach', exists.length === 1, `got ${exists.length}`);
-  check('  breachName mapped (Adobe)', exists[0]?.breachName === 'Adobe', exists[0]?.breachName ?? '—');
+  check('  breachName = canonical Name (Adobe)', exists[0]?.breachName === 'Adobe', exists[0]?.breachName ?? '—');
   check('  domain = real breached site (adobe.com)', exists[0]?.domain === 'adobe.com', exists[0]?.domain ?? '—');
   check('  dataClasses are labels incl. "Passwords"', !!exists[0]?.dataClasses.includes('Passwords'));
   check('  GUARDRAIL: no password material leaked', noPasswordMaterial(exists));
@@ -82,11 +84,41 @@ async function main(): Promise<void> {
   check('unknown breach → null (404)', missing === null);
 
   const latest = await catalog.latestBreach();
+  await pause();
   console.log('  latestBreach()     →', latest ? `${latest.title} (added most recently)` : 'null');
   check('latestBreach returns a named breach', !!latest?.name, latest?.name ?? '—');
 
+  console.log('\n── end-to-end: test-key breach → catalogue enrich → footprint ──');
+
+  const slRecords = await lookup('stealer-log');
+  const slRec = slRecords[0];
+  check('stealer-log account returns a breach', !!slRec, slRec?.breachName ?? '—');
+  const slMeta = slRec ? await catalog.getBreach(slRec.breachName) : null;
+  await pause();
+  check('  catalogue resolves it by canonical Name + flags stealer log', slMeta?.isStealerLog === true, slMeta?.name ?? 'null');
+
+  if (slRec) {
+    const enriched = enrichBreach(slRec, slMeta);
+    console.log('  enriched finding   →', enriched.snippet);
+    const finding: FootprintFinding = {
+      id: 'f1',
+      sourceName: enriched.displayName,
+      sourceType: 'breach',
+      sourceUrl: 'https://haveibeenpwned.com/',
+      snippet: enriched.snippet,
+      riskScore: 90,
+      ownershipStatus: 'confirmed',
+      entities: [{ entityType: 'email', entityValue: `stealer-log@${DOMAIN}` }],
+    };
+    const graph = assembleFootprintGraph([finding], 'You');
+    const attrLabels = graph.nodes.filter((n) => n.type === 'attribute').map((n) => n.label);
+    console.log('  footprint attributes →', attrLabels.join(' · ') || '(none)');
+    check('  graph surfaces "Credentials stolen by malware"', attrLabels.includes('Credentials stolen by malware'));
+    check('  graph surfaces "Password leaked"', attrLabels.includes('Password leaked'));
+  }
+
   console.log(
-    `\n${failures === 0 ? '✓ PASS' : `✗ FAIL (${failures} check(s))`} — HIBP breach + catalogue providers verified against the live API.`,
+    `\n${failures === 0 ? '✓ PASS' : `✗ FAIL (${failures} check(s))`} — HIBP breach + catalogue + enrichment verified end-to-end.`,
   );
   process.exit(failures === 0 ? 0 : 1);
 }

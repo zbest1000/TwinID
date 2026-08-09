@@ -18,6 +18,7 @@ import {
   getSearchProvider,
 } from '../../shared/providers/factory.js';
 import type { AccountHit } from '../../shared/providers/interfaces.js';
+import { enrichBreach } from './breach-enrich.js';
 import { dispatcher, QUEUE } from '../../shared/jobs/dispatcher.js';
 import { config } from '../../config.js';
 import type { ReqCtx } from '../auth/auth.service.js';
@@ -277,17 +278,7 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
           const meta = await getBreachCatalogProvider()
             .getBreach(rec.breachName)
             .catch(() => null);
-          const dataClasses = meta && meta.dataClasses.length > 0 ? meta.dataClasses : rec.dataClasses;
-          const domain = rec.domain ?? meta?.domain ?? null;
-          const displayName = meta?.title ?? rec.breachName;
-
-          const tags: string[] = [];
-          if (meta?.isStealerLog) tags.push('stealer-log malware');
-          else if (meta?.isMalware) tags.push('malware');
-          if (meta?.isSensitive) tags.push('sensitive');
-          const provenance = tags.length > 0 ? ` Sourced from ${tags.join(', ')}.` : '';
-          const prevalence =
-            meta && meta.pwnCount > 0 ? ` ${meta.pwnCount.toLocaleString()} accounts affected.` : '';
+          const { displayName, domain, dataClasses, snippet } = enrichBreach(rec, meta);
 
           // Link to the REAL breached site, not HIBP (HIBP is the backend provider).
           // Keep the breach name in the PATH (not a #fragment, which dedup strips) so
@@ -303,7 +294,7 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
             sourceType: 'breach',
             url: breachUrl,
             title: `${displayName} breach${domain ? ` (${domain})` : ''}`,
-            snippet: `Exposed data: ${dataClasses.join(', ')}.${provenance}${prevalence}`,
+            snippet,
             signals: [{ type: 'email_exact', value: email }],
             hasPhone,
             breachDataClasses: dataClasses,

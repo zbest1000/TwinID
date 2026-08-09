@@ -22,12 +22,12 @@ describe('HibpBreachProvider', () => {
     expect(await provider.lookupEmail('clean@example.com')).toEqual([]);
   });
 
-  it('maps breaches to BreachRecord (Title preferred, dataClasses kept)', async () => {
+  it('maps breaches to BreachRecord (canonical Name preferred over Title, dataClasses kept)', async () => {
     vi.stubGlobal(
       'fetch',
       mockFetch(200, [
         {
-          Name: 'Adobe',
+          Name: 'AdobeSystems',
           Title: 'Adobe',
           Domain: 'adobe.com',
           AddedDate: '2013-12-04T00:00:00Z',
@@ -37,7 +37,9 @@ describe('HibpBreachProvider', () => {
     );
     const out = await provider.lookupEmail('dana@example.com');
     expect(out).toHaveLength(1);
-    expect(out[0]!.breachName).toBe('Adobe');
+    // breachName is the STABLE canonical Name (catalogue + dedup key on it), never the
+    // display Title, which HIBP documents as changeable.
+    expect(out[0]!.breachName).toBe('AdobeSystems');
     expect(out[0]!.email).toBe('dana@example.com');
     expect(out[0]!.dateAdded).toBe('2013-12-04T00:00:00Z');
     expect(out[0]!.domain).toBe('adobe.com'); // links to the real breached site, not HIBP
