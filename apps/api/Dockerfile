@@ -21,7 +21,7 @@
 # Debian slim (not alpine) so argon2's glibc N-API prebuild is used as-is.
 # ============================================================================
 
-FROM node:24-slim AS base
+FROM node:26-slim AS base
 ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -73,7 +73,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # ----------------------------------------------------------------------------
 # Stage: runtime
 # ----------------------------------------------------------------------------
-FROM node:24-slim AS runtime
+FROM node:26-slim AS runtime
 
 ENV NODE_ENV=production \
     PORT=4000
