@@ -36,6 +36,13 @@
       "when": 1786266685617,
       "tag": "0004_handy_loa",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1786270602842,
+      "tag": "0005_wet_scorpion",
+      "breakpoints": true
     }
   ]
 }

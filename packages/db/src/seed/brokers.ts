@@ -1,3 +1,4 @@
+import { and, eq, isNull } from 'drizzle-orm';
 import { db, schema } from '../index.js';
 
 /**
@@ -57,23 +58,65 @@ const brokers = [
   { sourceName: 'Dataveria', optOutUrl: 'https://dataveria.com/ng/control/privacy' },
 ];
 
+// Opt-out method knowledge (the actionable half of a removal). These are FACTS about
+// how each broker's own opt-out works — the common case is a self-serve web form — not
+// copied from any third party's curated notes. Default 'form'; overrides where known.
+const METHOD_OVERRIDES: Record<string, string> = {
+  MyLife: 'phone',
+};
+const METHOD_NOTE: Record<string, string> = {
+  form: 'Self-serve web opt-out at the listed URL; typically confirmed by email or phone.',
+  phone: 'Opt out by phone or email to the broker; expect a slower, manual process.',
+};
+
 async function main() {
-  // Brokers
+  // Snapshot existing rows so seeding is idempotent (there is no unique index on
+  // source_name, so a blind insert would duplicate the curated set on every rerun).
+  const existing = await db
+    .select({
+      id: schema.sourceRegistry.id,
+      sourceName: schema.sourceRegistry.sourceName,
+      optOutUrl: schema.sourceRegistry.optOutUrl,
+      optOutMethod: schema.sourceRegistry.optOutMethod,
+      removalNotes: schema.sourceRegistry.removalNotes,
+    })
+    .from(schema.sourceRegistry);
+  const byName = new Map(existing.map((e) => [e.sourceName.trim().toLowerCase(), e]));
+
+  let inserted = 0;
+  let enriched = 0;
   for (const b of brokers) {
-    await db
-      .insert(schema.sourceRegistry)
-      .values({
+    const method = METHOD_OVERRIDES[b.sourceName] ?? 'form';
+    const note = METHOD_NOTE[method];
+    if (byName.has(b.sourceName.toLowerCase())) {
+      // Enrich EVERY row with this name (pre-idempotency reruns left duplicates) that
+      // has no method yet — fill opt-out method + notes without overwriting real data.
+      await db
+        .update(schema.sourceRegistry)
+        .set({ optOutMethod: method, removalNotes: note, removalSupported: true })
+        .where(
+          and(
+            eq(schema.sourceRegistry.sourceName, b.sourceName),
+            isNull(schema.sourceRegistry.optOutMethod),
+          ),
+        );
+      enriched++;
+    } else {
+      await db.insert(schema.sourceRegistry).values({
         sourceName: b.sourceName,
         sourceType: 'broker',
         optOutUrl: b.optOutUrl,
+        optOutMethod: method,
+        removalNotes: note,
         removalSupported: true,
         recheckIntervalDays: 30,
         riskCategory: 'privacy',
-      })
-      .onConflictDoNothing();
+      });
+      inserted++;
+    }
   }
 
-  // Non-broker source-type anchors used by the discovery pipeline.
+  // Non-broker source-type anchors used by the discovery pipeline (insert once).
   const sources = [
     { sourceName: 'Search Engine (provider)', sourceType: 'search_engine' },
     { sourceName: 'Forum Index (provider)', sourceType: 'forum' },
@@ -81,10 +124,12 @@ async function main() {
     { sourceName: 'Have I Been Pwned', sourceType: 'breach' },
   ];
   for (const s of sources) {
-    await db.insert(schema.sourceRegistry).values(s).onConflictDoNothing();
+    if (!byName.has(s.sourceName.toLowerCase())) {
+      await db.insert(schema.sourceRegistry).values(s);
+    }
   }
 
-  console.log(`Seeded ${brokers.length} brokers + ${4} source anchors.`);
+  console.log(`Curated brokers: ${inserted} inserted, ${enriched} enriched (opt-out method + notes).`);
   process.exit(0);
 }
 

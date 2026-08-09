@@ -41,7 +41,11 @@ export const sourceRegistry = pgTable('source_registry', {
   // California DELETE Act registry): the broker's registered privacy-contact email
   // and the jurisdiction whose registry lists it. Null for curated/non-registry rows.
   contactEmail: text('contact_email'),
-  jurisdiction: text('jurisdiction'), // e.g. 'CA' | 'TX' — state registry of record
+  jurisdiction: text('jurisdiction'), // e.g. 'CA' | 'VT' | 'OR' | 'TX' — state registry of record
+  // Removal knowledge (the actionable half of an opt-out). Methodology, not copied prose.
+  optOutMethod: text('opt_out_method'), // email | form | phone | account | mail
+  requiresId: boolean('requires_id'), // opt-out demands a gov/photo ID — itself a privacy cost
+  removalNotes: text('removal_notes'), // short freeform opt-out guidance
   recheckIntervalDays: integer('recheck_interval_days').default(30).notNull(),
   riskCategory: text('risk_category'),
   healthStatus: text('health_status').default('healthy').notNull(), // healthy|degraded|down
