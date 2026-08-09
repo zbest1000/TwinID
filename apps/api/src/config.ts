@@ -102,9 +102,18 @@ export const config = {
   },
 
   providers: {
-    search: process.env.SEARCH_PROVIDER ?? 'mock',
+    // Search auto-selects the COMMERCIAL provider when its key is present (SerpAPI or
+    // Brave), so dropping in a key is all it takes to go live. An explicit
+    // SEARCH_PROVIDER always wins (e.g. 'duckduckgo' for keyless real results, or
+    // 'mock' for CI/tests). No key + no override → mock (deterministic, offline).
+    search:
+      process.env.SEARCH_PROVIDER ??
+      (process.env.SERPAPI_KEY ? 'serpapi' : process.env.BRAVE_API_KEY ? 'brave' : 'mock'),
     screenshot: process.env.SCREENSHOT_PROVIDER ?? 'mock',
-    breach: process.env.BREACH_PROVIDER ?? 'mock',
+    // Breach auto-selects real HIBP when a commercial key is present.
+    breach:
+      process.env.BREACH_PROVIDER ??
+      (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
     email: process.env.EMAIL_PROVIDER ?? 'mock',
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
   },
