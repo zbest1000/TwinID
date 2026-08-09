@@ -15,9 +15,16 @@ import type { MatchedSignal } from '@twinid/shared';
  */
 export function verifyResultSignals(signals: MatchedSignal[], text: string): MatchedSignal[] {
   const hay = text.toLowerCase();
+  const hayDigits = text.replace(/\D/g, '');
   return signals.filter((sig) => {
     const v = sig.value.trim().toLowerCase();
     if (!v) return false;
+    if (sig.type === 'phone_exact') {
+      // Format-tolerant: brokers list "(512) 555-0199", "512-555-0199", "+15125550199".
+      // Match on the last 10 significant digits so any rendering counts.
+      const last10 = sig.value.replace(/\D/g, '').slice(-10);
+      return last10.length === 10 && hayDigits.includes(last10);
+    }
     if (sig.type === 'username_unique') {
       const stripped = v.replace(/[._-]/g, '');
       return hay.includes(v) || (stripped.length >= 3 && hay.includes(stripped));
@@ -30,6 +37,16 @@ export function verifyResultSignals(signals: MatchedSignal[], text: string): Mat
     }
     return hay.includes(v);
   });
+}
+
+/** Human/search renderings of a US phone number for query generation. */
+export function phoneVariants(e164: string): string[] {
+  const digits = e164.replace(/\D/g, '');
+  const ten = digits.slice(-10);
+  if (ten.length !== 10) return [e164];
+  const national = `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`;
+  const dashed = `${ten.slice(0, 3)}-${ten.slice(3, 6)}-${ten.slice(6)}`;
+  return Array.from(new Set([national, dashed, e164]));
 }
 
 export function normalizeEmail(email: string): string {

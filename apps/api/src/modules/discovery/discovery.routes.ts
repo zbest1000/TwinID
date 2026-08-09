@@ -12,6 +12,7 @@ import * as identityRepo from '../identity/identity.repo.js';
 import { notFound } from '../../shared/http/errors.js';
 
 const ownershipSchema = z.object({ ownership: z.enum(['mine', 'not_mine', 'unsure']) });
+const phoneLookupSchema = z.object({ phone: z.string().min(7).max(20) });
 const statusSchema = z.object({
   status: z.enum([
     'new',
@@ -42,6 +43,18 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     const result = await discoveryService.startDiscovery(user.id, requestContext(req));
     return ok(result, req.id);
   });
+
+  // "Which brokers/agencies have my phone number?" — a focused phone-scoped scan.
+  app.post(
+    '/discover/phone',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const user = requireVerified(req);
+      const { phone } = parse(phoneLookupSchema, req.body);
+      const result = await discoveryService.runPhoneScan(user.id, phone, requestContext(req));
+      return ok(result, req.id);
+    },
+  );
 
   app.get('/discover/jobs', async (req) => {
     const user = requireVerified(req);

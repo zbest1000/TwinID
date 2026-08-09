@@ -17,8 +17,8 @@ import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
-import { buildProfile, generateQueries, type QuerySpec } from './queries.js';
-import { normalizeUrl, safeHttpUrl, verifyResultSignals } from './normalize.js';
+import { buildProfile, generateQueries, phoneQueries, type QuerySpec } from './queries.js';
+import { normalizePhoneE164, normalizeUrl, safeHttpUrl, verifyResultSignals } from './normalize.js';
 import { deriveRisk } from './risk.js';
 import * as repo from './discovery.repo.js';
 
@@ -26,6 +26,7 @@ const RESULTS_PER_QUERY = 3;
 
 const SIGNAL_TO_ENTITY: Record<SignalType, string> = {
   email_exact: 'email',
+  phone_exact: 'phone',
   username_unique: 'username',
   name_full: 'name',
   employer: 'employer',
@@ -153,6 +154,7 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
     lastName: identity.legalLastName,
     emails: emails.map((e) => e.email),
     usernames: aliases.filter((a) => a.aliasType === 'username' || a.aliasType === 'handle').map((a) => a.value),
+    phones: phones.map((p) => p.phoneNumber),
     cities: locations.map((l) => l.city ?? '').filter(Boolean),
     employers: employers.map((e) => e.employerName),
     schools: schools.map((s) => s.schoolName),
@@ -321,6 +323,159 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
     found: summary.found,
   });
   return summary;
+}
+
+export interface PhoneLookupSource {
+  findingId: string;
+  sourceName: string | null;
+  sourceType: string | null;
+  url: string;
+  confidenceScore: number;
+  riskScore: number;
+  snippet: string | null;
+  status: string;
+  optOutUrl: string | null;
+}
+
+export interface PhoneLookupResult {
+  phoneMasked: string;
+  scannedSources: number;
+  sources: PhoneLookupSource[];
+}
+
+/**
+ * "Which brokers/agencies have my number?" — a focused, phone-scoped scan across the
+ * data-broker registry (and consented search engines) that returns every source
+ * listing the number. Each result feeds the existing removal workflow (POST /actions
+ * request_removal). Own-identity only (§3); consent-gated; the number is added to the
+ * user's own identity (encrypted) so it's treated as theirs, never a third party's.
+ */
+export async function runPhoneScan(
+  userId: string,
+  rawPhone: string,
+  ctx: ReqCtx,
+): Promise<PhoneLookupResult> {
+  const identity = await identityRepo.getByUserId(userId);
+  if (!identity) throw notFound('Create your identity profile before checking a number.');
+  assertOwnIdentity(userId, identity.userId);
+
+  const e164 = normalizePhoneE164(rawPhone);
+  if (!e164) throw badRequest('Enter a valid US phone number.');
+
+  const consents = await consentRepo.listForUser(userId);
+  const granted = new Set(consents.filter((c) => c.granted).map((c) => c.category));
+  if (!granted.has('data_brokers')) {
+    throw badRequest('Grant consent for data brokers before checking your number.');
+  }
+
+  // Ensure the number belongs to the user's own identity (add if new, encrypted).
+  const existingPhones = await identityRepo.listPhones(identity.id);
+  if (!existingPhones.some((p) => normalizePhoneE164(p.phoneNumber) === e164)) {
+    await identityRepo.addPhone(identity.id, {
+      phoneNumber: e164,
+      countryCode: 'US',
+      isPrimary: false,
+      historical: false,
+    });
+  }
+
+  const job = await repo.createJob(identity.id, 'phone_lookup', 'user');
+  await writeAudit({
+    userId,
+    identityId: identity.id,
+    actor: 'user',
+    action: 'discovery.phone_lookup',
+    targetType: 'discovery_job',
+    targetId: job.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+
+  const suppressions = await repo.activeSuppressions(identity.id);
+  const suppressed = new Set(suppressions.map((s) => `${s.signalType}:${s.signalValue}`));
+  const summary: ScanSummary = {
+    jobId: job.id,
+    found: 0,
+    suppressed: 0,
+    deduped: 0,
+    byBand: { very_high: 0, high: 0, medium: 0, low: 0 },
+    exposureScore: 0,
+    partial: false,
+    errors: [],
+  };
+
+  const search = getSearchProvider();
+  const qs = phoneQueries(e164);
+
+  const brokers = await repo.listBrokers();
+  for (const broker of brokers) {
+    let siteFilter = broker.sourceName;
+    try {
+      if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
+    } catch {
+      /* keep display name */
+    }
+    for (const q of qs) {
+      const results = await search.search(`${q.text} ${broker.sourceName}`, { siteFilter, limit: 1 });
+      const dq = await repo.createQuery(job.id, `phone-broker:${broker.sourceName}`, 'broker');
+      let persisted = 0;
+      for (const r of results) {
+        const ok = await persistFinding({
+          identity: identity.id,
+          queryId: dq.id,
+          sourceId: broker.id,
+          sourceType: 'broker',
+          url: r.url,
+          title: `${broker.sourceName} listing`,
+          snippet: r.snippet,
+          signals: q.signals,
+          hasPhone: true,
+          suppressed,
+          summary,
+        });
+        if (ok) persisted++;
+      }
+      await repo.setQueryResults(dq.id, persisted);
+    }
+  }
+
+  // Public web pages exposing the number, if search consent is also granted.
+  if (granted.has('search_engines')) {
+    const sourceId = await repo.sourceIdByType('search_engine');
+    for (const q of qs) {
+      const results = await search.search(q.text, { limit: RESULTS_PER_QUERY });
+      const dq = await repo.createQuery(job.id, `phone-web:${q.text}`, 'search_engine');
+      let persisted = 0;
+      for (const r of results) {
+        const ok = await persistFinding({
+          identity: identity.id,
+          queryId: dq.id,
+          sourceId,
+          sourceType: 'search_engine',
+          url: r.url,
+          title: r.title,
+          snippet: r.snippet,
+          signals: q.signals,
+          hasPhone: true,
+          suppressed,
+          summary,
+        });
+        if (ok) persisted++;
+      }
+      await repo.setQueryResults(dq.id, persisted);
+    }
+  }
+
+  await repo.completeJob(job.id, 'completed');
+  await exposureService.recompute(identity.id);
+
+  const sources = await repo.findingsWithEntity(identity.id, 'phone', e164);
+  const ten = e164.replace(/\D/g, '').slice(-10);
+  return {
+    phoneMasked: `(***) ***-${ten.slice(-4)}`,
+    scannedSources: brokers.length,
+    sources,
+  };
 }
 
 async function persistFinding(args: {

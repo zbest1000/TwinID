@@ -301,6 +301,36 @@ export async function entitiesFor(findingId: string) {
     .where(eq(schema.findingEntities.findingId, findingId));
 }
 
+/** Findings that carry a specific matched entity (e.g. every source listing a phone). */
+export async function findingsWithEntity(identityId: string, entityType: string, entityValue: string) {
+  const rows = await db
+    .select({
+      findingId: schema.findings.id,
+      sourceName: schema.sourceRegistry.sourceName,
+      sourceType: schema.findings.contentType,
+      url: schema.findings.sourceUrl,
+      confidenceScore: schema.findings.confidenceScore,
+      riskScore: schema.findings.riskScore,
+      snippet: schema.findings.snippet,
+      status: schema.findings.findingStatus,
+      optOutUrl: schema.sourceRegistry.optOutUrl,
+    })
+    .from(schema.findings)
+    .innerJoin(schema.findingEntities, eq(schema.findingEntities.findingId, schema.findings.id))
+    .leftJoin(schema.sourceRegistry, eq(schema.findings.sourceId, schema.sourceRegistry.id))
+    .where(
+      and(
+        eq(schema.findings.identityId, identityId),
+        eq(schema.findingEntities.entityType, entityType),
+        eq(schema.findingEntities.entityValue, entityValue),
+      ),
+    )
+    .orderBy(desc(schema.findings.riskScore));
+  // A finding carries the entity once, but dedup defensively.
+  const seen = new Set<string>();
+  return rows.filter((r) => (seen.has(r.findingId) ? false : (seen.add(r.findingId), true)));
+}
+
 // ── Suppression (§7.4) ────────────────────────────────────────────────────────
 
 export async function activeSuppressions(identityId: string) {

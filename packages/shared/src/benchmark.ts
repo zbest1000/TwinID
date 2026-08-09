@@ -37,6 +37,11 @@ export const BENCHMARK_CORPUS: BenchmarkCase[] = [
   { id: 'email-name-city-school', signals: [s('email_exact', 'd@x.com'), s('name_full', 'Dana Rivera'), s('location_city', 'Austin'), s('school', 'UT')], isMatch: true, note: 'four corroborating signals incl. email' },
   { id: 'email-city', signals: [s('email_exact', 'dana@example.com'), s('location_city', 'Austin')], isMatch: true, note: 'email + city' },
 
+  // ── Decisive verified-phone matches → High, true (near-unique like email) ────
+  { id: 'phone-only', signals: [s('phone_exact', '+15125550199')], isMatch: true, note: 'verified exact phone on a broker listing' },
+  { id: 'phone-name', signals: [s('phone_exact', '+15125550199'), s('name_full', 'Dana Rivera')], isMatch: true, note: 'phone + name' },
+  { id: 'phone-city', signals: [s('phone_exact', '+15125550199'), s('location_city', 'Austin')], isMatch: true, note: 'phone + city (broker)' },
+
   // ── Corroborated username → High, true ──────────────────────────────────────
   { id: 'user-name', signals: [s('username_unique', 'drivera'), s('name_full', 'Dana Rivera')], isMatch: true, note: 'unique username + name' },
   { id: 'user-employer', signals: [s('username_unique', 'drivera'), s('employer', 'Acme')], isMatch: true, note: 'username + employer' },

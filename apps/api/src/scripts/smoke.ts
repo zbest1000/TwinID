@@ -167,6 +167,24 @@ async function main() {
   assert(exposure.totals.total === findings.length, 'exposure totals mismatch');
   console.log(`✓ exposure score = ${exposure.score} over ${exposure.totals.total} findings`);
 
+  // 7c. Phone lookup — "which brokers have my number?" (format-tolerant input)
+  res = await app.inject({
+    method: 'POST',
+    url: '/discover/phone',
+    cookies,
+    payload: { phone: '(512) 555-0199' },
+  });
+  assert(res.statusCode === 200, `phone lookup failed: ${res.statusCode} ${res.body}`);
+  const phoneResult = res.json().data as {
+    phoneMasked: string;
+    scannedSources: number;
+    sources: Array<{ findingId: string; sourceName: string | null; optOutUrl: string | null }>;
+  };
+  assert(phoneResult.sources.length > 0, `phone lookup found no sources: ${JSON.stringify(phoneResult)}`);
+  console.log(
+    `✓ phone lookup: ${phoneResult.sources.length} sources list ${phoneResult.phoneMasked} (scanned ${phoneResult.scannedSources} brokers)`,
+  );
+
   // 7b-2. Action workflow → approve → verify → removed
   const target = findings.find((f) => f.matchExplanation.includes('email')) ?? findings[0]!;
   res = await app.inject({

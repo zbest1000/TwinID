@@ -1,5 +1,5 @@
 import type { MatchedSignal } from '@twinid/shared';
-import { fullName, normalizeEmail, usernameVariants } from './normalize.js';
+import { fullName, normalizeEmail, normalizePhoneE164, phoneVariants, usernameVariants } from './normalize.js';
 
 /**
  * Query generation (§7.1 step 2). Each query carries the signals it represents so a
@@ -17,6 +17,7 @@ export interface SignalProfile {
   fullName: string | null;
   emails: string[];
   usernames: string[];
+  phones: string[]; // E.164
   cities: string[];
   employers: string[];
   schools: string[];
@@ -30,6 +31,7 @@ export function buildProfile(input: {
   lastName?: string | null;
   emails?: string[];
   usernames?: string[];
+  phones?: string[];
   cities?: string[];
   employers?: string[];
   schools?: string[];
@@ -40,6 +42,9 @@ export function buildProfile(input: {
     fullName: fullName(input.firstName, input.lastName),
     emails: take(input.emails).map(normalizeEmail),
     usernames: take(input.usernames).flatMap(usernameVariants).slice(0, MAX_PER_FIELD),
+    phones: Array.from(
+      new Set((input.phones ?? []).map((p) => normalizePhoneE164(p)).filter((p): p is string => Boolean(p))),
+    ).slice(0, MAX_PER_FIELD),
     cities: take(input.cities),
     employers: take(input.employers),
     schools: take(input.schools),
@@ -107,5 +112,18 @@ export function generateQueries(p: SignalProfile): QuerySpec[] {
     });
   }
 
+  for (const phone of p.phones) {
+    queries.push(...phoneQueries(phone));
+  }
+
   return queries;
+}
+
+/** Queries for a single phone number (used by the focused "who has my number" lookup). */
+export function phoneQueries(e164: string): QuerySpec[] {
+  const signal: MatchedSignal = { type: 'phone_exact', value: e164 };
+  // Search the two human renderings brokers actually display (national + dashed).
+  return phoneVariants(e164)
+    .slice(0, 2)
+    .map((v) => ({ text: `"${v}"`, signals: [signal] }));
 }

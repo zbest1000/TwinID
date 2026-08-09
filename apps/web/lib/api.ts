@@ -149,6 +149,35 @@ export const uploadsApi = {
   },
 };
 
+// ── Phone lookup — "which brokers/agencies have my number?" ────────────────────
+
+export interface PhoneLookupSource {
+  findingId: string;
+  sourceName: string | null;
+  sourceType: string | null;
+  url: string;
+  confidenceScore: number;
+  riskScore: number;
+  snippet: string | null;
+  status: string;
+  optOutUrl: string | null;
+}
+
+export interface PhoneLookupResult {
+  phoneMasked: string;
+  scannedSources: number;
+  sources: PhoneLookupSource[];
+}
+
+export const phoneApi = {
+  lookup(phone: string): Promise<PhoneLookupResult> {
+    return api.post<PhoneLookupResult>('/discover/phone', { phone });
+  },
+  requestRemoval(findingId: string): Promise<unknown> {
+    return api.post('/actions', { findingId, actionType: 'request_removal' });
+  },
+};
+
 // ── Domain types (mirror the API responses) ──────────────────────────────────
 
 export interface CurrentUser {
