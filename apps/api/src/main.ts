@@ -19,6 +19,7 @@ import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIdentityRoutes } from './modules/identity/identity.routes.js';
 import { registerConsentRoutes } from './modules/consent/consent.routes.js';
 import { registerDiscoveryRoutes } from './modules/discovery/discovery.routes.js';
+import { registerPwnedRoutes } from './modules/pwned/pwned.routes.js';
 import { registerActionRoutes } from './modules/actions/actions.routes.js';
 import { registerAccountRoutes } from './modules/account/account.routes.js';
 import { registerMonitoringRoutes } from './modules/monitoring/monitoring.routes.js';
@@ -121,6 +122,7 @@ export async function buildServer() {
   await registerIdentityRoutes(app);
   await registerConsentRoutes(app);
   await registerDiscoveryRoutes(app);
+  await registerPwnedRoutes(app);
   await registerActionRoutes(app);
   await registerAccountRoutes(app);
   await registerMonitoringRoutes(app);

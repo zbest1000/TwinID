@@ -262,6 +262,13 @@ export const footprintApi = {
   },
 };
 
+// ── Pwned-password check (k-anonymity) — the browser sends only a 5-char SHA-1 prefix ──
+export const pwnedApi = {
+  checkRange(prefix: string): Promise<{ prefix: string; results: string }> {
+    return api.post<{ prefix: string; results: string }>('/pwned-password/range', { prefix });
+  },
+};
+
 // ── Domain types (mirror the API responses) ──────────────────────────────────
 
 export interface CurrentUser {

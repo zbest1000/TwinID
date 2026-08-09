@@ -53,6 +53,12 @@ const ICONS = {
       <path d="M7.6 7.3l3 8.5M16.3 8.3l-3 8M8 6.3l8 .6" />
     </>
   ),
+  key: (
+    <>
+      <circle cx="8" cy="8" r="4" />
+      <path d="M11 11l8 8M16 16l2-2M18 18l2-2" />
+    </>
+  ),
   labeling: <path d="M3 3h8l9 9-8 8-9-9zM7.5 7.5h.01" />,
   admin: <path d="M12 3v3M12 18v3M5 12H2M22 12h-3M6 6l-2-2M20 20l-2-2M18 6l2-2M4 20l2-2 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />,
 } as const;
@@ -97,6 +103,7 @@ function groupsFor(role: string): Group[] {
         { href: '/app/findings', label: 'Findings', icon: 'findings' },
         { href: '/app/phone', label: 'Phone lookup', icon: 'phone' },
         { href: '/app/email-accounts', label: 'Email accounts', icon: 'accounts' },
+        { href: '/app/password', label: 'Password checkup', icon: 'key' },
         { href: '/app/actions', label: 'Actions', icon: 'actions' },
         { href: '/app/alerts', label: 'Alerts', icon: 'alerts' },
         { href: '/app/reports', label: 'Reports', icon: 'reports' },
