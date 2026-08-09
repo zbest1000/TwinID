@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import { useAuth } from '../../../lib/auth-context';
 import { accountApi, api, ApiError, type DeletionSchedule } from '../../../lib/api';
@@ -10,11 +10,38 @@ import { Alert } from '../../../components/ui/alert';
 import { Badge } from '../../../components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
 import { EmptyState } from '../../../components/ui/empty-state';
-import { cn } from '../../../lib/utils';
+
+// Contract for GET /auth/passkey/list (server hydration for F29 — local state
+// alone lies after a reload).
+interface PasskeyList {
+  count: number;
+  credentials: Array<{ id: string; createdAt: string }>;
+}
 
 export default function SecurityPage() {
   const { user } = useAuth();
-  const [passkeyActive, setPasskeyActive] = useState(false);
+  const [passkeys, setPasskeys] = useState<PasskeyList | null>(null);
+  const [passkeysUnknown, setPasskeysUnknown] = useState(false);
+
+  const loadPasskeys = useCallback(async () => {
+    try {
+      const res = await api.get<PasskeyList>('/auth/passkey/list');
+      setPasskeys(res ?? { count: 0, credentials: [] });
+      setPasskeysUnknown(false);
+    } catch {
+      // Endpoint not deployed yet (404) or unreachable — show "unknown", never a lie.
+      setPasskeys(null);
+      setPasskeysUnknown(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPasskeys();
+  }, [loadPasskeys]);
+
+  const passkeyCount = passkeys?.count ?? 0;
+  const passkeyActive = passkeyCount > 0;
+  const passkeyUnknown = passkeysUnknown && !passkeyActive;
   const factorsOn = (user.mfaEnabled ? 1 : 0) + (passkeyActive ? 1 : 0);
 
   return (
@@ -33,7 +60,7 @@ export default function SecurityPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <MfaCard enabled={user.mfaEnabled} />
-        <PasskeyCard onActive={() => setPasskeyActive(true)} />
+        <PasskeyCard passkeys={passkeys} unknown={passkeyUnknown} onChanged={loadPasskeys} />
       </div>
 
       <AccountSecurityCard
@@ -41,6 +68,7 @@ export default function SecurityPage() {
         emailVerified={user.emailVerified}
         mfaEnabled={user.mfaEnabled}
         passkeyActive={passkeyActive}
+        passkeyUnknown={passkeyUnknown}
       />
 
       <DangerZoneCard email={user.email} mfaEnabled={user.mfaEnabled} />
@@ -118,12 +146,7 @@ function MfaCard({ enabled }: { enabled: boolean }) {
       <CardContent className="space-y-4">
         {error && <Alert tone="error">{error}</Alert>}
         {active ? (
-          <>
-            <Alert tone="success">Two-factor authentication is on for your account.</Alert>
-            <Button variant="outline" size="sm" disabled>
-              Manage
-            </Button>
-          </>
+          <Alert tone="success">Two-factor authentication is on for your account.</Alert>
         ) : !secret ? (
           <Button onClick={start} loading={busy}>
             Set up authenticator
@@ -160,12 +183,21 @@ function MfaCard({ enabled }: { enabled: boolean }) {
   );
 }
 
-function PasskeyCard({ onActive }: { onActive: () => void }) {
+function PasskeyCard({
+  passkeys,
+  unknown,
+  onChanged,
+}: {
+  passkeys: PasskeyList | null;
+  unknown: boolean;
+  onChanged: () => void;
+}) {
   const [status, setStatus] = useState<'idle' | 'ok' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const active = status === 'ok';
+  const count = passkeys?.count ?? 0;
+  const active = count > 0 || status === 'ok';
 
   async function addPasskey() {
     setBusy(true);
@@ -178,7 +210,7 @@ function PasskeyCard({ onActive }: { onActive: () => void }) {
       await api.post('/auth/passkey/register', { response });
       setStatus('ok');
       setMessage('Passkey added. You can use it to sign in on this device.');
-      onActive();
+      onChanged();
     } catch (e) {
       setStatus('error');
       setMessage(
@@ -196,29 +228,47 @@ function PasskeyCard({ onActive }: { onActive: () => void }) {
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>Passkey</CardTitle>
-          <StatusChip active={active} />
+          {unknown && !active ? (
+            <Badge tone="neutral" glyph={false}>
+              Status unknown
+            </Badge>
+          ) : (
+            <StatusChip active={active} />
+          )}
         </div>
         <CardDescription>
           Sign in with Face ID, Touch ID, Windows Hello, or a security key — no password to phish.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {active && <Alert tone="success">{message}</Alert>}
+        {status === 'ok' && <Alert tone="success">{message}</Alert>}
         {status === 'error' && <Alert tone="error">{message}</Alert>}
-        {active ? (
-          <div className="flex items-center gap-2">
-            <Button onClick={addPasskey} loading={busy} variant="outline" size="sm">
-              Add another
-            </Button>
-            <Button variant="ghost" size="sm" disabled>
-              Remove
-            </Button>
-          </div>
-        ) : (
-          <Button onClick={addPasskey} loading={busy} variant="outline">
-            Add a passkey
-          </Button>
+        {unknown && !active && (
+          <p className="text-sm text-muted-foreground">
+            We couldn&rsquo;t confirm whether this account has passkeys registered. You can still
+            add one below.
+          </p>
         )}
+        {count > 0 && (
+          <div className="rounded-md border border-border">
+            <p className="border-b border-border bg-muted/40 px-3 py-2 text-sm font-medium">
+              {count} passkey{count === 1 ? '' : 's'} registered
+            </p>
+            <ul className="divide-y divide-border">
+              {passkeys?.credentials.map((c, i) => (
+                <li key={c.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                  <span className="text-muted-foreground">Passkey {i + 1}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Added {new Date(c.createdAt).toLocaleDateString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <Button onClick={addPasskey} loading={busy} variant="outline" size={active ? 'sm' : 'md'}>
+          {active ? 'Add another passkey' : 'Add a passkey'}
+        </Button>
       </CardContent>
     </Card>
   );
@@ -226,19 +276,21 @@ function PasskeyCard({ onActive }: { onActive: () => void }) {
 
 /**
  * Secondary panel that fills the canvas: a dense at-a-glance summary of the account's
- * security posture plus a recovery-codes section. No sessions endpoint exists yet, so
- * recovery codes render as a tasteful EmptyState until a factor is configured.
+ * security posture. Passkey status is hydrated from the server (F29); recovery codes
+ * aren't built yet, so they're labeled honestly rather than advertised with a dead button.
  */
 function AccountSecurityCard({
   email,
   emailVerified,
   mfaEnabled,
   passkeyActive,
+  passkeyUnknown,
 }: {
   email: string;
   emailVerified: boolean;
   mfaEnabled: boolean;
   passkeyActive: boolean;
+  passkeyUnknown: boolean;
 }) {
   const hasFactor = mfaEnabled || passkeyActive;
   const rows: Array<{ label: string; value: string; tone: 'success' | 'warning' | 'neutral' }> = [
@@ -254,12 +306,12 @@ function AccountSecurityCard({
     },
     {
       label: 'Passkey',
-      value: passkeyActive ? 'Active' : 'Off',
+      value: passkeyActive ? 'Active' : passkeyUnknown ? 'Unknown' : 'Off',
       tone: passkeyActive ? 'success' : 'neutral',
     },
     {
       label: 'Recovery codes',
-      value: 'Not generated',
+      value: 'Not available yet',
       tone: 'neutral',
     },
   ];
@@ -295,25 +347,14 @@ function AccountSecurityCard({
           <p className="mb-3 text-xs text-muted-foreground">
             One-time codes that get you back in if you lose your phone or security key.
           </p>
-          {hasFactor ? (
-            <Alert tone="info">
-              Generate a set of recovery codes and store them somewhere safe — each can be used once.
-              <span className="mt-2 block">
-                <button
-                  type="button"
-                  disabled
-                  className={cn(buttonClasses('outline', 'sm'), 'opacity-50')}
-                >
-                  Generate recovery codes
-                </button>
-              </span>
-            </Alert>
-          ) : (
-            <EmptyState
-              title="No recovery codes yet"
-              description="Turn on the authenticator app or a passkey above, then generate recovery codes as a backup."
-            />
-          )}
+          <EmptyState
+            title="Recovery codes aren’t available yet"
+            description={
+              hasFactor
+                ? 'TwinID doesn’t support recovery codes yet. Until it does, keep access to your authenticator or passkey — contact support if you get locked out.'
+                : 'Turn on the authenticator app or a passkey above first. Recovery codes themselves aren’t supported yet.'
+            }
+          />
         </div>
       </CardContent>
     </Card>

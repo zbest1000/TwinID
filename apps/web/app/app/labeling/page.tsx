@@ -9,7 +9,7 @@ import { Button } from '../../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import { cn, safeHref } from '../../../lib/utils';
 
 // Local types — mirror the labeling API responses (camelCase end-to-end).
 type Label = 'true_positive' | 'false_positive' | 'ambiguous';
@@ -210,7 +210,7 @@ export default function LabelingPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{item.title ?? 'Untitled finding'}</p>
                       <a
-                        href={item.sourceUrl}
+                        href={safeHref(item.sourceUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="block truncate text-xs text-primary hover:underline"

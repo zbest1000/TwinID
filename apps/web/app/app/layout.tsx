@@ -7,7 +7,7 @@ import { Brand } from '../../components/brand';
 import { Button } from '../../components/ui/button';
 import { Alert } from '../../components/ui/alert';
 import { AuthProvider, useAuth } from '../../lib/auth-context';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { cn } from '../../lib/utils';
 
 type Item = { href: string; label: string; icon: keyof typeof ICONS };
@@ -104,10 +104,22 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
   const groups = groupsFor(user.role);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   async function signOut() {
-    await api.post('/auth/logout').catch(() => undefined);
-    router.push('/login');
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await api.post('/auth/logout');
+      router.push('/login');
+    } catch (e) {
+      // Don't pretend the session ended (F62): the cookie is still live server-side.
+      setSignOutError(
+        e instanceof ApiError ? e.message : 'Could not sign you out — check your connection and try again.',
+      );
+      setSigningOut(false);
+    }
   }
 
   return (
@@ -159,7 +171,12 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           </span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{user.email}</span>
         </div>
-        <Button variant="outline" size="sm" className="mt-1.5 w-full" onClick={signOut}>
+        {signOutError && (
+          <p role="alert" className="mt-1.5 px-1.5 text-xs text-destructive">
+            {signOutError}
+          </p>
+        )}
+        <Button variant="outline" size="sm" className="mt-1.5 w-full" loading={signingOut} onClick={signOut}>
           Sign out
         </Button>
       </div>
@@ -171,9 +188,32 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const router = useRouter();
   const [drawer, setDrawer] = useState(false);
+  const [query, setQuery] = useState('');
+  const [searchKeyHint, setSearchKeyHint] = useState('⌘K');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const wasOpen = useRef(false);
+
+  // Real ⌘K / Ctrl+K: focus the top-bar search (F53 — the hint used to be fake).
+  useEffect(() => {
+    if (!/Mac|iPhone|iPad/i.test(navigator.platform ?? '')) setSearchKeyHint('Ctrl K');
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  function submitSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const q = query.trim();
+    router.push(q ? `/app/findings?q=${encodeURIComponent(q)}` : '/app/findings');
+  }
 
   // Mobile drawer keyboard + focus management (WCAG 2.1.2 / 2.4.3).
   // On open: trap entry by moving focus into the drawer + close on Escape.
@@ -243,13 +283,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="lg:hidden">
             <Brand href="/app" />
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              router.push('/app/findings');
-            }}
-            className="relative hidden max-w-sm flex-1 sm:block"
-          >
+          <form onSubmit={submitSearch} role="search" className="relative hidden max-w-sm flex-1 sm:block">
             <svg
               className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               viewBox="0 0 24 24"
@@ -263,12 +297,16 @@ function Shell({ children }: { children: React.ReactNode }) {
               <path d="M21 21l-3.6-3.6" />
             </svg>
             <input
+              ref={searchRef}
+              type="search"
               aria-label="Search findings"
-              placeholder="Search findings, sources…"
+              placeholder="Search findings…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
               className="h-8 w-full rounded-md border border-input bg-muted/60 pl-8 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:bg-card"
             />
             <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground md:block">
-              ⌘K
+              {searchKeyHint}
             </kbd>
           </form>
           <Link

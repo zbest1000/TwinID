@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { Table, THead, TBody, TR, TH, TD } from '../../../components/ui/table';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import { cn, safeHref } from '../../../lib/utils';
 
 interface TopRisk {
   id: string;
@@ -202,7 +202,7 @@ export default function ReportsPage() {
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-medium">{r.title ?? 'Untitled finding'}</p>
                                 <a
-                                  href={r.sourceUrl}
+                                  href={safeHref(r.sourceUrl)}
                                   target="_blank"
                                   rel="noreferrer noopener"
                                   className="block truncate text-xs text-muted-foreground underline decoration-dotted"

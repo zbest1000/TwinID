@@ -4,6 +4,7 @@ import { buttonClasses } from '../components/ui/button';
 import { SiteHeader } from '../components/site-header';
 import { DigitalTwinHero } from '../components/digital-twin-hero';
 import { OrbitalTimeline } from '../components/orbital-timeline';
+import { VisitPing } from '../components/visit-ping';
 
 const story = [
   {
@@ -49,6 +50,7 @@ const features = [
 export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
+      <VisitPing />
       <SiteHeader />
 
       <main className="flex-1">

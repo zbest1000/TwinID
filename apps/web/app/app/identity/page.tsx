@@ -192,6 +192,7 @@ function DataPortability({ onImported }: { onImported: (s: IdentitySnapshot) => 
   async function importSuggestions() {
     if (!suggestions) return;
     setBusy('parse-import');
+    setMsg(null);
     try {
       const snap = await api.post<IdentitySnapshot>('/identities/import', {
         emails: suggestions.emails,
@@ -201,6 +202,11 @@ function DataPortability({ onImported }: { onImported: (s: IdentitySnapshot) => 
       setSuggestions(null);
       setText('');
       setMsg({ tone: 'success', text: 'Added the extracted details to your profile.' });
+    } catch (e) {
+      setMsg({
+        tone: 'error',
+        text: e instanceof ApiError ? e.message : 'Could not add those details. Please try again.',
+      });
     } finally {
       setBusy(null);
     }
@@ -451,11 +457,13 @@ function NameCard({
   const [preferred, setPreferred] = useState(identity.preferredName ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setSaved(false);
+    setError(null);
     try {
       const result = await api.patch<IdentitySnapshot>(`/identities/${identity.id}`, {
         legalFirstName: first || undefined,
@@ -464,6 +472,8 @@ function NameCard({
       });
       onChange(result);
       setSaved(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save your name.');
     } finally {
       setSaving(false);
     }
@@ -477,6 +487,7 @@ function NameCard({
       </CardHeader>
       <CardContent>
         <form onSubmit={save} className="space-y-4">
+          {error && <Alert tone="error">{error}</Alert>}
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="first" label="First" value={first} onChange={(e) => setFirst(e.target.value)} />
             <Field id="last" label="Last" value={last} onChange={(e) => setLast(e.target.value)} />
@@ -529,6 +540,21 @@ function SignalCard({
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  async function confirmRemove(id: string) {
+    setRemovingId(id);
+    setError(null);
+    try {
+      await onRemove(id);
+      setConfirmId(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not remove that signal.');
+    } finally {
+      setRemovingId(null);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -566,20 +592,50 @@ function SignalCard({
         {items.length > 0 ? (
           <ul className="divide-y divide-border rounded-md border border-border">
             {items.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-muted/60"
-              >
-                <span className="min-w-0 truncate text-sm">{item.label}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="shrink-0"
-                  onClick={() => onRemove(item.id)}
-                  aria-label={`Remove ${item.label}`}
-                >
-                  Remove
-                </Button>
+              <li key={item.id} className="px-3 py-2 hover:bg-muted/60">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="min-w-0 truncate text-sm">{item.label}</span>
+                  {confirmId !== item.id && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={removingId !== null}
+                      onClick={() => setConfirmId(item.id)}
+                      aria-label={`Remove ${item.label}`}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                {confirmId === item.id && (
+                  <div className="mt-2 space-y-2 rounded-md border border-warning/40 bg-warning/10 p-2.5">
+                    <p className="text-xs text-muted-foreground">
+                      Remove <span className="font-medium text-foreground">{item.label}</span> from
+                      your profile? Future scans stop using it to match you, which can lower the
+                      accuracy of your findings. The removal itself can&rsquo;t be undone, but you
+                      can add the same signal again later.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        loading={removingId === item.id}
+                        onClick={() => confirmRemove(item.id)}
+                      >
+                        Remove signal
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={removingId !== null}
+                        onClick={() => setConfirmId(null)}
+                      >
+                        Keep it
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

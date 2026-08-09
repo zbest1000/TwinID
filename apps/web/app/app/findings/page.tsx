@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../../../lib/auth-context';
 import {
   api,
@@ -17,10 +17,11 @@ import { Badge } from '../../../components/ui/badge';
 import { Alert } from '../../../components/ui/alert';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Select } from '../../../components/ui/select';
+import { Input } from '../../../components/ui/input';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import { cn, safeHref } from '../../../lib/utils';
 
 const bandTone = (b: ConfidenceBand) =>
   b === 'very_high' || b === 'high' ? 'success' : b === 'medium' ? 'primary' : 'neutral';
@@ -41,14 +42,32 @@ const SOURCE_LABEL: Record<string, string> = {
   breach: 'Data breach',
 };
 
+// The top-bar search (layout) navigates here with ?q=…; useSearchParams needs a
+// Suspense boundary to keep the static build happy.
 export default function FindingsPage() {
+  return (
+    <Suspense fallback={<LoadingRows variant="list" />}>
+      <FindingsContent />
+    </Suspense>
+  );
+}
+
+function FindingsContent() {
   const { user } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
   const [findings, setFindings] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState({ ownership: '', band: '', sourceType: '', highOnly: false });
+  const [query, setQuery] = useState(urlQuery);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Follow the top-bar search when it (re)navigates with a new ?q=.
+  useEffect(() => {
+    setQuery(urlQuery);
+  }, [urlQuery]);
 
   const load = useCallback(async () => {
     if (!user.emailVerified) {
@@ -95,6 +114,15 @@ export default function FindingsPage() {
     );
   }
 
+  // Client-side text search over title/snippet (fed by the top-bar ⌘K search).
+  const q = query.trim().toLowerCase();
+  const visible = q
+    ? findings.filter(
+        (f) =>
+          (f.title ?? '').toLowerCase().includes(q) || (f.snippet ?? '').toLowerCase().includes(q),
+      )
+    : findings;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -118,7 +146,7 @@ export default function FindingsPage() {
             <CardTitle>All findings</CardTitle>
             {!loading && (
               <Badge tone="neutral" glyph={false}>
-                {findings.length} {findings.length === 1 ? 'finding' : 'findings'}
+                {visible.length} {visible.length === 1 ? 'finding' : 'findings'}
               </Badge>
             )}
           </div>
@@ -127,6 +155,14 @@ export default function FindingsPage() {
 
         {/* Filter bar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 pb-3">
+          <Input
+            type="search"
+            aria-label="Search findings"
+            placeholder="Search title or snippet…"
+            className="min-w-[10rem] flex-1 sm:max-w-[14rem]"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
           <Select
             aria-label="Ownership"
             value={filters.ownership}
@@ -175,11 +211,11 @@ export default function FindingsPage() {
             <div className="p-4">
               <LoadingRows variant="list" />
             </div>
-          ) : findings.length === 0 ? (
+          ) : visible.length === 0 ? (
             <div className="p-4">
               <EmptyState
                 title="No findings match"
-                description="Run a scan from the dashboard to see where you appear, or clear the filters above. Make sure you've added a few identity signals and granted consent first."
+                description="Run a scan from the dashboard to see where you appear, or clear the search and filters above. Make sure you've added a few identity signals and granted consent first."
                 action={
                   <Link href="/app" className={buttonClasses('primary', 'sm')}>
                     Go to dashboard
@@ -189,7 +225,7 @@ export default function FindingsPage() {
             </div>
           ) : (
             <ul className="divide-y divide-border border-t border-border">
-              {findings.map((f) => {
+              {visible.map((f) => {
                 const risk = RISK_LABEL[f.riskBand];
                 const busy = busyId === f.id;
                 return (
@@ -201,7 +237,7 @@ export default function FindingsPage() {
                         <p className="truncate text-xs text-muted-foreground">
                           {f.sourceName ?? SOURCE_LABEL[f.sourceType ?? ''] ?? f.sourceType} ·{' '}
                           <a
-                            href={f.sourceUrl}
+                            href={safeHref(f.sourceUrl)}
                             target="_blank"
                             rel="noreferrer noopener"
                             className="underline decoration-dotted hover:text-foreground"
@@ -255,6 +291,8 @@ export default function FindingsPage() {
                                 try {
                                   await api.post('/actions', { findingId: f.id, actionType: 'monitor' });
                                   await load();
+                                } catch (e) {
+                                  setError(e instanceof ApiError ? e.message : 'Could not start monitoring.');
                                 } finally {
                                   setBusyId(null);
                                 }
@@ -271,6 +309,8 @@ export default function FindingsPage() {
                                 try {
                                   await api.post('/actions', { findingId: f.id, actionType: 'request_removal' });
                                   router.push('/app/actions');
+                                } catch (e) {
+                                  setError(e instanceof ApiError ? e.message : 'Could not start the removal.');
                                 } finally {
                                   setBusyId(null);
                                 }

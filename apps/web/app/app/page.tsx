@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth-context';
 import {
@@ -17,6 +17,7 @@ import { Button, buttonClasses } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { Alert } from '../../components/ui/alert';
+import { LoadingRows } from '../../components/ui/skeleton';
 import { cn } from '../../lib/utils';
 
 interface Step {
@@ -44,31 +45,52 @@ export default function Dashboard() {
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<ScanSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  async function refresh() {
-    if (!user.emailVerified) return;
-    try {
-      const list = await api.get<IdentitySnapshot[]>('/identities');
-      setSignals(list[0]?.signalCount ?? 0);
-      setFirstName(list[0]?.identity?.preferredName || list[0]?.identity?.legalFirstName || null);
-    } catch {
-      setSignals(0);
+  // Fetch failures surface as an error Alert instead of pristine-looking zeros (F54).
+  const refresh = useCallback(async () => {
+    if (!user.emailVerified) {
+      setLoading(false);
+      return;
     }
-    api
-      .get<ConsentState[]>('/consent')
-      .then((c) => setConsentCount(c.filter((x) => x.granted).length))
-      .catch(() => setConsentCount(0));
-    api.get<ExposureScore>('/exposure/score').then(setExposure).catch(() => setExposure(null));
-    api
-      .get<Finding[]>('/findings')
-      .then((f) => setRecent(f.slice(0, 7)))
-      .catch(() => setRecent([]));
-  }
+    const [identities, consents, exposureScore, findings] = await Promise.allSettled([
+      api.get<IdentitySnapshot[]>('/identities'),
+      api.get<ConsentState[]>('/consent'),
+      api.get<ExposureScore>('/exposure/score'),
+      api.get<Finding[]>('/findings'),
+    ]);
+    if (identities.status === 'fulfilled') {
+      setSignals(identities.value[0]?.signalCount ?? 0);
+      setFirstName(
+        identities.value[0]?.identity?.preferredName ||
+          identities.value[0]?.identity?.legalFirstName ||
+          null,
+      );
+    }
+    if (consents.status === 'fulfilled') {
+      setConsentCount(consents.value.filter((x) => x.granted).length);
+    }
+    if (exposureScore.status === 'fulfilled') setExposure(exposureScore.value);
+    if (findings.status === 'fulfilled') setRecent(findings.value.slice(0, 7));
+    const firstFailure = [identities, consents, exposureScore, findings].find(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    if (firstFailure) {
+      setLoadError(
+        firstFailure.reason instanceof ApiError
+          ? firstFailure.reason.message
+          : 'Some of your dashboard data could not be loaded. Refresh to try again.',
+      );
+    } else {
+      setLoadError(null);
+    }
+    setLoading(false);
+  }, [user.emailVerified]);
 
   useEffect(() => {
     void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user.emailVerified]);
+  }, [refresh]);
 
   const steps: Step[] = [
     { label: 'Verify your email', done: user.emailVerified, href: '/app', cta: 'Check inbox', detail: 'Confirm your address to unlock scans.' },
@@ -118,6 +140,11 @@ export default function Dashboard() {
         </Button>
       </div>
 
+      {loadError && (
+        <Alert tone="error" title="Some data failed to load">
+          {loadError}
+        </Alert>
+      )}
       {error && <Alert tone="error">{error}</Alert>}
       {scanResult && (
         <Alert tone="success" title={`Scan complete — ${scanResult.found} findings`}>
@@ -129,6 +156,13 @@ export default function Dashboard() {
         </Alert>
       )}
 
+      {loading ? (
+        <>
+          <LoadingRows variant="stats" />
+          <LoadingRows variant="cards" rows={1} />
+        </>
+      ) : (
+        <>
       {/* KPI row */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi label="Exposure score" value={score ?? '—'} suffix={score !== null ? '/100' : undefined} bar={score} barTone={scoreTone} />
@@ -252,6 +286,8 @@ export default function Dashboard() {
           </Card>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

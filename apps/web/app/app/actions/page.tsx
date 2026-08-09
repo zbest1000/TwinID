@@ -19,7 +19,7 @@ import { Input } from '../../../components/ui/input';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import { cn, safeHref } from '../../../lib/utils';
 
 const TYPE_LABEL: Record<ActionDetail['actionType'], string> = {
   keep: 'Keep',
@@ -164,22 +164,31 @@ function AuthorizationPanel({
   const [cc, setCc] = useState(auth.ccClient);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
 
   async function authorize() {
     setBusy(true);
+    setError(null);
     try {
       await api.post('/removal/authorization', { authorizedName: name, ccClient: cc });
       setEditing(false);
       onChange();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not save your authorization.');
     } finally {
       setBusy(false);
     }
   }
   async function revoke() {
     setBusy(true);
+    setError(null);
     try {
       await api.del('/removal/authorization');
+      setConfirmRevoke(false);
       onChange();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not revoke the authorization.');
     } finally {
       setBusy(false);
     }
@@ -188,26 +197,56 @@ function AuthorizationPanel({
   if (auth.authorized && !editing) {
     return (
       <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="success">Agent authorized</Badge>
-              {auth.ccClient && <Badge tone="neutral">You’re CC’d</Badge>}
+        <CardContent className="space-y-3 pt-4">
+          {error && <Alert tone="error">{error}</Alert>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="success">Agent authorized</Badge>
+                {auth.ccClient && <Badge tone="neutral">You’re CC’d</Badge>}
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground">
+                TwinID may submit your approved removal requests as{' '}
+                <strong className="text-foreground">{auth.authorizedName}</strong>. We never promise
+                removal, and you can revoke this anytime.
+              </p>
             </div>
-            <p className="mt-2 text-sm text-muted-foreground">
-              TwinID may submit your approved removal requests as{' '}
-              <strong className="text-foreground">{auth.authorizedName}</strong>. We never promise
-              removal, and you can revoke this anytime.
-            </p>
+            {!confirmRevoke && (
+              <div className="flex shrink-0 gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setConfirmRevoke(true)}>
+                  Revoke
+                </Button>
+              </div>
+            )}
           </div>
-          <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
-            <Button size="sm" variant="outline" loading={busy} onClick={revoke}>
-              Revoke
-            </Button>
-          </div>
+          {confirmRevoke && (
+            <div className="space-y-3 border-t border-border pt-3">
+              <Alert tone="warning" title={`Revoke TwinID’s authorization to act as ${auth.authorizedName}?`}>
+                <ul className="mt-1 list-disc space-y-1 pl-4 text-sm">
+                  <li>
+                    <span className="font-medium text-foreground">What changes:</span> TwinID stops
+                    submitting new removal requests on your behalf. Requests already sent stay sent
+                    and we keep tracking their responses.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Reversible?</span> Yes — you can
+                    re-authorize anytime.
+                  </li>
+                </ul>
+              </Alert>
+              <div className="flex gap-2">
+                <Button size="sm" variant="destructive" loading={busy} onClick={revoke}>
+                  Revoke authorization
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>
+                  Keep it
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
     );
@@ -224,6 +263,7 @@ function AuthorizationPanel({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
+        {error && <Alert tone="error">{error}</Alert>}
         <Field
           id="authName"
           label="Name to authorize (your legal name)"
@@ -262,6 +302,8 @@ function ActionCard({
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState('');
   const [thread, setThread] = useState<RemovalThread | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
   const verify = action.verification ? VERIFY_LABEL[action.verification.status] : null;
   const submitted = ['submitted', 'awaiting_response', 'responded', 'rejected'].includes(
     action.actionStatus,
@@ -270,9 +312,12 @@ function ActionCard({
 
   async function run(key: string, fn: () => Promise<unknown>) {
     setBusy(key);
+    setError(null);
     try {
       await fn();
       onChange();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'That didn’t work. Please try again.');
     } finally {
       setBusy(null);
     }
@@ -280,8 +325,11 @@ function ActionCard({
 
   async function loadThread() {
     setBusy('thread');
+    setError(null);
     try {
       setThread(await api.get<RemovalThread>(`/removal/thread?actionId=${action.id}`));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not load the correspondence.');
     } finally {
       setBusy(null);
     }
@@ -290,6 +338,8 @@ function ActionCard({
   return (
     <Card>
       <CardContent className="space-y-4 pt-4">
+        {error && <Alert tone="error">{error}</Alert>}
+
         {/* Header row */}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
@@ -302,7 +352,7 @@ function ActionCard({
             </div>
             <p className="mt-2 truncate text-sm font-semibold">{action.finding.title ?? 'Finding'}</p>
             <a
-              href={action.finding.sourceUrl}
+              href={safeHref(action.finding.sourceUrl)}
               target="_blank"
               rel="noreferrer noopener"
               className="block truncate text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
@@ -366,9 +416,13 @@ function ActionCard({
                 size="sm"
                 variant="outline"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(action.emailTemplate ?? '');
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
+                  try {
+                    await navigator.clipboard.writeText(action.emailTemplate ?? '');
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  } catch {
+                    setError('Could not copy to the clipboard. Select the text below and copy it manually.');
+                  }
                 }}
               >
                 {copied ? 'Copied' : 'Copy'}
@@ -414,19 +468,58 @@ function ActionCard({
                     View correspondence
                   </Button>
                 ) : (
-                  <Button
-                    size="sm"
-                    disabled={!authorized}
-                    loading={busy === 'submit'}
-                    onClick={() =>
-                      run('submit', () => api.post('/removal/submit', { actionId: action.id }))
-                    }
-                  >
-                    Submit on my behalf
-                  </Button>
+                  !confirmSubmit && (
+                    <Button size="sm" disabled={!authorized} onClick={() => setConfirmSubmit(true)}>
+                      Submit on my behalf
+                    </Button>
+                  )
                 )}
               </div>
             </div>
+
+            {confirmSubmit && !submitted && (
+              <div className="mt-3 space-y-3 border-t border-border pt-3">
+                <Alert tone="warning" title="Send this removal request on your behalf?">
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-sm">
+                    <li>
+                      <span className="font-medium text-foreground">What is sent:</span> the removal
+                      request for{' '}
+                      <span className="font-medium text-foreground">
+                        {action.finding.title ?? action.finding.sourceUrl}
+                      </span>{' '}
+                      — an email to the data broker, sent by TwinID as your authorized agent.
+                    </li>
+                    <li>
+                      <span className="font-medium text-foreground">Reversible?</span> No — an email
+                      can’t be unsent. The request itself doesn’t delete anything; the broker
+                      decides, and we track their response here.
+                    </li>
+                  </ul>
+                </Alert>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    loading={busy === 'submit'}
+                    onClick={() =>
+                      run('submit', async () => {
+                        await api.post('/removal/submit', { actionId: action.id });
+                        setConfirmSubmit(false);
+                      })
+                    }
+                  >
+                    Yes, send it
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy !== null}
+                    onClick={() => setConfirmSubmit(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {thread && (
               <ul className="mt-3 space-y-2 border-t border-border pt-3">

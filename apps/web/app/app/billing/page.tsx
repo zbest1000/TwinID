@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../../lib/auth-context';
 import { api, ApiError } from '../../../lib/api';
 import { Button } from '../../../components/ui/button';
@@ -14,7 +14,6 @@ import {
   CardTitle,
 } from '../../../components/ui/card';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
 
 // Types defined locally (lib/api.ts is owned by the orchestrator). Mirror the
 // billing service responses, which are camelCase end-to-end.
@@ -48,6 +47,8 @@ export default function BillingPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [checkoutReturn, setCheckoutReturn] = useState(false);
 
   const load = useCallback(async () => {
     if (!user.emailVerified) {
@@ -68,13 +69,22 @@ export default function BillingPage() {
     void load();
   }, [load]);
 
-  // Surface ?success=1 from the (stubbed) checkout redirect.
+  // ?success=1 only marks that we returned from checkout. The notice is gated on
+  // the freshly-loaded billing status actually being paid (F61) — the URL alone
+  // proves nothing.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (new URLSearchParams(window.location.search).get('success') === '1') {
-      setNotice('You are on TwinID Pro. Thanks for upgrading.');
+      setCheckoutReturn(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (checkoutReturn && status?.planType === 'paid') {
+      setNotice('You are on TwinID Pro. Thanks for upgrading.');
+      setCheckoutReturn(false);
+    }
+  }, [checkoutReturn, status]);
 
   async function upgrade() {
     setBusy('checkout');
@@ -113,6 +123,7 @@ export default function BillingPage() {
     setError(null);
     try {
       setStatus(await api.post<BillingStatus>('/billing/cancel', {}));
+      setConfirmCancel(false);
       setNotice('Your plan was cancelled. You are back on the free plan.');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not cancel your plan.');
@@ -219,16 +230,52 @@ export default function BillingPage() {
               </CardHeader>
               <CardContent className="space-y-3">
                 {isPaid ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    loading={busy === 'cancel'}
-                    disabled={busy !== null}
-                    onClick={cancelPlan}
-                  >
-                    Cancel plan
-                  </Button>
+                  confirmCancel ? (
+                    <div className="space-y-3">
+                      <Alert tone="warning" title={`Cancel TwinID Pro ($${status.priceMonthly}/mo)?`}>
+                        <ul className="mt-1 list-disc space-y-1 pl-4 text-sm">
+                          <li>
+                            <span className="font-medium text-foreground">What changes:</span> you go
+                            back to the Free plan and lose continuous monitoring, guided removal
+                            workflows, priority triage, and exportable reports.
+                          </li>
+                          <li>
+                            <span className="font-medium text-foreground">Reversible?</span> Yes —
+                            you can upgrade again anytime. Your findings and history are kept.
+                          </li>
+                        </ul>
+                      </Alert>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          loading={busy === 'cancel'}
+                          disabled={busy !== null && busy !== 'cancel'}
+                          onClick={cancelPlan}
+                        >
+                          Yes, cancel my plan
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy !== null}
+                          onClick={() => setConfirmCancel(false)}
+                        >
+                          Keep Pro
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      disabled={busy !== null}
+                      onClick={() => setConfirmCancel(true)}
+                    >
+                      Cancel plan
+                    </Button>
+                  )
                 ) : (
                   <Button
                     className="w-full"
@@ -270,58 +317,28 @@ export default function BillingPage() {
             </Card>
           </div>
 
-          {/* Lower half — payment + invoices */}
-          <div className="grid gap-4 lg:grid-cols-3">
+          {/* Payment details — only shown once there could be real Stripe data, and
+              honestly labeled as unavailable until that data actually exists (F61). */}
+          {isPaid && (
             <Card className="min-w-0">
               <CardHeader>
-                <CardTitle>Payment method</CardTitle>
-                <CardDescription>How you’re billed.</CardDescription>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle>Payment details &amp; invoices</CardTitle>
+                  <Badge tone="neutral" glyph={false}>
+                    Not available yet
+                  </Badge>
+                </div>
+                <CardDescription>Billing email: {user.email}</CardDescription>
               </CardHeader>
               <CardContent>
-                <dl className="divide-y divide-border border-t border-border text-sm">
-                  <Row label="Card on file">
-                    <span className="text-muted-foreground">None</span>
-                  </Row>
-                  <Row label="Billing email">
-                    <span className="min-w-0 truncate">{user.email}</span>
-                  </Row>
-                </dl>
-              </CardContent>
-            </Card>
-
-            <Card className="min-w-0">
-              <CardHeader>
-                <CardTitle>Next billing date</CardTitle>
-                <CardDescription>Upcoming charge.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <dl className="divide-y divide-border border-t border-border text-sm">
-                  <Row label="Renews on">
-                    <span className="text-muted-foreground">{isPaid ? 'Monthly' : '—'}</span>
-                  </Row>
-                  <Row label="Amount due">
-                    <span className="tabular-nums">
-                      ${isPaid ? status.priceMonthly : '0'}
-                      <span className="text-muted-foreground">/mo</span>
-                    </span>
-                  </Row>
-                </dl>
-              </CardContent>
-            </Card>
-
-            <Card className="min-w-0">
-              <CardHeader>
-                <CardTitle>Invoice history</CardTitle>
-                <CardDescription>Past charges and receipts.</CardDescription>
-              </CardHeader>
-              <CardContent className="py-8 text-center">
-                <p className="text-sm font-medium">No invoices yet</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Receipts appear here after your first paid charge.
+                <p className="text-sm text-muted-foreground">
+                  {status.simulated
+                    ? 'Payments are simulated in this environment, so there is no card on file, renewal date, or invoice history to show.'
+                    : 'Your payment method, next renewal date, and invoices will appear here once they sync from Stripe.'}
                 </p>
               </CardContent>
             </Card>
-          </div>
+          )}
         </>
       )}
     </div>
@@ -344,11 +361,3 @@ function Check({ on }: { on: boolean }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={cn('min-w-0 text-right font-medium')}>{children}</dd>
-    </div>
-  );
-}

@@ -11,7 +11,7 @@ import { Field } from '../../../components/ui/field';
 import { Textarea } from '../../../components/ui/textarea';
 import { Table, THead, TBody, TR, TH, TD } from '../../../components/ui/table';
 import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import { cn, safeHref } from '../../../lib/utils';
 
 // ── Local types (mirror the admin API responses; do not edit lib/api.ts) ──────────
 
@@ -393,7 +393,7 @@ function EscalationsSection({ escalations }: { escalations: AdminEscalation[] })
                   <TD className="min-w-0">
                     <span className="block truncate font-medium">{e.title ?? 'Untitled finding'}</span>
                     <a
-                      href={e.sourceUrl}
+                      href={safeHref(e.sourceUrl)}
                       target="_blank"
                       rel="noreferrer noopener"
                       className="block max-w-[14rem] truncate text-xs text-muted-foreground underline decoration-dotted"
