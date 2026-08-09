@@ -118,6 +118,13 @@ export const config = {
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
   },
 
+  // Discovery cost controls. A full scan queries every broker in the registry (35+);
+  // against a paid search API that's 35 API calls per scan. Cap it to bound cost —
+  // DISCOVERY_MAX_BROKERS=0 means all (fine for the free mock provider).
+  discovery: {
+    maxBrokersPerScan: num('DISCOVERY_MAX_BROKERS', 0),
+  },
+
   // Object storage (§4). When S3_ENDPOINT is set, use S3/MinIO; otherwise the mock
   // in-memory store (dev/CI/tests). Same interface either way.
   storage: {

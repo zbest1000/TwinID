@@ -7,6 +7,7 @@
  * FIELD_ENCRYPTION_KEY from apps/api/.env.
  */
 import 'dotenv/config';
+import './force-mock-providers.js'; // seed on mock — never spends real API quota
 import argon2 from 'argon2';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';

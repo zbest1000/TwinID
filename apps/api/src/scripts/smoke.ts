@@ -7,6 +7,7 @@
  * Run: pnpm --filter @twinid/api smoke
  */
 import 'dotenv/config';
+import './force-mock-providers.js'; // deterministic mock providers; never spends real quota
 import { eq, gt, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { buildServer } from '../main.js';

@@ -13,6 +13,7 @@ import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { getBreachProvider, getSearchProvider } from '../../shared/providers/factory.js';
 import { dispatcher, QUEUE } from '../../shared/jobs/dispatcher.js';
+import { config } from '../../config.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
@@ -23,6 +24,12 @@ import { deriveRisk } from './risk.js';
 import * as repo from './discovery.repo.js';
 
 const RESULTS_PER_QUERY = 3;
+
+/** Bound the broker fan-out to control paid-search-API cost (config.discovery). */
+function capBrokers<T>(brokers: T[]): T[] {
+  const cap = config.discovery.maxBrokersPerScan;
+  return cap > 0 ? brokers.slice(0, cap) : brokers;
+}
 
 const SIGNAL_TO_ENTITY: Record<SignalType, string> = {
   email_exact: 'email',
@@ -271,7 +278,7 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
   const fullName = profile.fullName;
   if (granted.has('data_brokers') && fullName) {
     await runCategory('data_brokers', async () => {
-      const brokers = await repo.listBrokers();
+      const brokers = capBrokers(await repo.listBrokers());
       for (const broker of brokers) {
         // siteFilter should scope the search to the broker's DOMAIN, not its display
         // name (audit F38) — a real search API's site: filter needs a hostname.
@@ -407,7 +414,7 @@ export async function runPhoneScan(
   const search = getSearchProvider();
   const qs = phoneQueries(e164);
 
-  const brokers = await repo.listBrokers();
+  const brokers = capBrokers(await repo.listBrokers());
   for (const broker of brokers) {
     let siteFilter = broker.sourceName;
     try {
