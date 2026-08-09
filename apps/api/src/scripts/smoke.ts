@@ -375,6 +375,39 @@ async function main() {
   assert(eventNames.includes('upgraded_to_paid'), 'funnel missing upgraded_to_paid');
   console.log(`✓ analytics funnel reaches upgraded_to_paid (${new Set(eventNames).size} distinct events)`);
 
+  // 10. Cross-user isolation (IDOR) + auth failure paths (audit F47)
+  const email2 = `smoke2_${Date.now()}@example.com`;
+  let iso = await app.inject({
+    method: 'POST',
+    url: '/auth/register',
+    payload: { email: email2, password, countryCode: 'US' },
+  });
+  assert(iso.statusCode === 201, `second register failed: ${iso.statusCode}`);
+  const cookie2 = iso.cookies.find((c) => c.name === COOKIE)?.value;
+  const cookies2 = { [COOKIE]: cookie2 };
+
+  // User 2 must not read User 1's finding or act on User 1's action.
+  iso = await app.inject({ method: 'GET', url: `/findings/${target.id}`, cookies: cookies2 });
+  assert(
+    iso.statusCode === 404 || iso.statusCode === 403,
+    `IDOR: user2 read user1's finding (${iso.statusCode})`,
+  );
+  iso = await app.inject({ method: 'POST', url: `/actions/${action.id}/approve`, cookies: cookies2 });
+  assert(
+    iso.statusCode === 404 || iso.statusCode === 403,
+    `IDOR: user2 approved user1's action (${iso.statusCode})`,
+  );
+  console.log('✓ cross-user isolation: user2 blocked from user1 finding + action');
+
+  // Wrong password must be rejected (and indistinguishable from unknown-email).
+  iso = await app.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email, password: 'definitely-the-wrong-password' },
+  });
+  assert(iso.statusCode === 401, `wrong password should be 401, got ${iso.statusCode}`);
+  console.log('✓ auth: wrong password rejected (401)');
+
   await app.close();
   console.log('\n🎉 M1 end-to-end smoke test PASSED');
   process.exit(0);
