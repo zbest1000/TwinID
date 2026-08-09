@@ -1,7 +1,27 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, lte } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 
 /** DB access for monitoring rules and alerts. One weekly rule per identity. */
+
+/** Enabled rules whose next run is due — the scheduler's work list (audit F04). */
+export async function listDueRules(now: Date) {
+  return db
+    .select({
+      ruleId: schema.monitoringRules.id,
+      identityId: schema.monitoringRules.identityId,
+      userId: schema.identities.userId,
+    })
+    .from(schema.monitoringRules)
+    .innerJoin(schema.identities, eq(schema.monitoringRules.identityId, schema.identities.id))
+    .where(
+      and(
+        eq(schema.monitoringRules.enabled, true),
+        isNotNull(schema.monitoringRules.nextRunAt),
+        lte(schema.monitoringRules.nextRunAt, now),
+      ),
+    )
+    .limit(500);
+}
 
 // ── Monitoring rules ────────────────────────────────────────────────────────
 

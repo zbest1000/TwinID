@@ -22,6 +22,8 @@ export interface ReqCtx {
   ipAddress?: string | null;
   userAgent?: string | null;
   sessionId?: string | null;
+  /** ISO country from a trusted CDN edge geo header, if present (audit §3 #8). */
+  country?: string | null;
 }
 
 const ARGON2_OPTS: argon2.Options = { type: argon2.argon2id };
@@ -48,8 +50,10 @@ export async function register(
   input: RegisterInput,
   ctx: ReqCtx,
 ): Promise<{ user: PublicUser; session: CreatedSession }> {
-  // §3 guardrail: US-only signups in MVP.
-  assertUsSignup(input.countryCode);
+  // §3 guardrail: US-only signups in MVP. Prefer the trusted CDN geo header over the
+  // client-declared country — the client hardcodes 'US', so it alone can't block a
+  // real EU visitor (audit §3 #8). Falls back to the declared country in local dev.
+  assertUsSignup(ctx.country ?? input.countryCode);
 
   const existing = await repo.findUserByEmail(input.email);
   if (existing) throw conflict('An account with that email already exists.');

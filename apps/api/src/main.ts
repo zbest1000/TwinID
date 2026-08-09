@@ -13,6 +13,7 @@ import { config } from './config.js';
 import { GuardrailViolation } from './shared/guardrails.js';
 import { AppError } from './shared/http/errors.js';
 import { authPlugin } from './shared/authz/plugin.js';
+import { registerJobProcessors } from './shared/jobs/processors.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIdentityRoutes } from './modules/identity/identity.routes.js';
 import { registerConsentRoutes } from './modules/consent/consent.routes.js';
@@ -59,6 +60,10 @@ export async function buildServer() {
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
   await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
+
+  // Register background-job processors so inline mode (dev/CI/tests) can run scans
+  // and monitoring in-process; the separate worker registers them too for redis mode.
+  registerJobProcessors();
 
   // Hydrate request.authUser from the session cookie for every route. Called
   // directly (not via register) so the decorator + onRequest hook live in the ROOT

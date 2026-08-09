@@ -21,9 +21,14 @@ export class ShodanProvider implements InfrastructureProvider {
     // key-bearing URL out of any error log, we catch fetch-level (network) errors
     // and re-throw a sanitized message that never contains the URL or key.
     const url = `${this.base}/shodan/host/search?key=${encodeURIComponent(this.apiKey)}&query=${encodeURIComponent(query)}`;
+    const timeoutMs = Number(process.env.PROVIDER_TIMEOUT_MS) || 10_000;
     let res: Response;
     try {
-      res = await fetch(url, { headers: { accept: 'application/json' } });
+      // Cap the call so a hung Shodan socket can't stall a scan (audit F05).
+      res = await fetch(url, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
     } catch {
       throw new Error('Shodan request failed (network error).');
     }

@@ -66,8 +66,9 @@ export async function runMonitoring(userId: string, ctx: ReqCtx): Promise<Monito
   const existing = await repo.getRule(identity.id);
   const rule = existing ?? (await repo.createRule(identity.id));
 
-  // Reuse the discovery pipeline; `found` is the count of NEW findings this run.
-  const summary = await discoveryService.runDiscovery(userId, ctx);
+  // Reuse the discovery pipeline synchronously; `found` is the count of NEW findings
+  // this run. scanNow runs the scan in-process (we're already in a job/worker context).
+  const summary = await discoveryService.scanNow(userId, ctx);
   const newFindings = summary.found;
 
   let alertCreated = false;
@@ -108,6 +109,29 @@ export async function runMonitoring(userId: string, ctx: ReqCtx): Promise<Monito
   });
 
   return { newFindings, alertCreated, nextRunAt };
+}
+
+/**
+ * Scheduler entrypoint (audit F04): run every monitoring rule that is due. Called by
+ * the worker's repeatable job. Per-user failures are isolated + collected so one bad
+ * account can't stall the whole sweep. runMonitoring advances each rule's nextRunAt,
+ * so a rule won't be picked up again until its next weekly window.
+ */
+export async function sweepDueMonitoring(): Promise<{ swept: number; alerts: number; errors: string[] }> {
+  const now = new Date();
+  const due = await repo.listDueRules(now);
+  const systemCtx: ReqCtx = { sessionId: undefined, ipAddress: null, userAgent: 'scheduler' };
+  let alerts = 0;
+  const errors: string[] = [];
+  for (const rule of due) {
+    try {
+      const result = await runMonitoring(rule.userId, systemCtx);
+      if (result.alertCreated) alerts++;
+    } catch (err) {
+      errors.push(`${rule.userId}: ${err instanceof Error ? err.message : 'monitoring failed'}`);
+    }
+  }
+  return { swept: due.length, alerts, errors };
 }
 
 export interface AlertView {

@@ -108,7 +108,7 @@ async function main() {
   if (ident) {
     const stats = await discoveryRepo.findingStats(ident.id);
     if (stats.total === 0) {
-      const summary = await discoveryService.runDiscovery(userId, {});
+      const summary = await discoveryService.scanNow(userId, {});
       // Confirm the riskiest findings as "mine" so exposure + actions look realistic.
       const findings = (await findingsService.list(userId, {}))
         .slice()

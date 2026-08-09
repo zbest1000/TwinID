@@ -38,8 +38,9 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
   // Tighter rate limit on the expensive scan endpoint (§10).
   app.post('/discover/start', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
     const user = requireVerified(req);
-    const summary = await discoveryService.runDiscovery(user.id, requestContext(req));
-    return ok(summary, req.id);
+    // inline mode → full summary; redis mode → { jobId, status: 'queued' } to poll.
+    const result = await discoveryService.startDiscovery(user.id, requestContext(req));
+    return ok(result, req.id);
   });
 
   app.get('/discover/jobs', async (req) => {

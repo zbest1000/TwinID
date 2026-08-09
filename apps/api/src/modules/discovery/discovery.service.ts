@@ -12,6 +12,7 @@ import { notFound, badRequest } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { getBreachProvider, getSearchProvider } from '../../shared/providers/factory.js';
+import { dispatcher, QUEUE } from '../../shared/jobs/dispatcher.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
@@ -39,42 +40,70 @@ export interface ScanSummary {
   deduped: number;
   byBand: Record<string, number>;
   exposureScore: number;
+  /** True if one or more source categories failed but others succeeded (audit F06). */
+  partial: boolean;
+  errors: string[];
 }
 
-export async function runDiscovery(
+/** Payload the discovery worker receives (redis mode) or runs inline. */
+export interface DiscoveryJobPayload {
+  jobId: string;
+  userId: string;
+  sessionId?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}
+
+/**
+ * User-initiated scan entrypoint. Validates + creates the job synchronously (so a
+ * bad request fails fast), then dispatches execution. In inline mode this runs the
+ * scan and returns the full summary; in redis mode it enqueues and returns the job
+ * id so the client can poll /discover/jobs (audit F02 — off the request thread).
+ */
+export async function startDiscovery(
   userId: string,
   ctx: ReqCtx,
-): Promise<ScanSummary> {
+): Promise<ScanSummary | { jobId: string; status: 'queued' }> {
+  const { identity, jobId } = await prepareScan(userId, ctx);
+  await emitEvent(FunnelEvent.STARTED_SCAN, { userId, sessionId: ctx.sessionId });
+
+  const result = await dispatcher.dispatch<ScanSummary>(QUEUE.discovery, {
+    jobId,
+    userId,
+    sessionId: ctx.sessionId,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  } satisfies DiscoveryJobPayload);
+
+  if (typeof result === 'object' && result !== null && 'enqueued' in result) {
+    return { jobId, status: 'queued' };
+  }
+  return result;
+}
+
+/** Synchronous scan used by monitoring (already inside a job/worker context). */
+export async function scanNow(userId: string, ctx: ReqCtx): Promise<ScanSummary> {
+  const { jobId } = await prepareScan(userId, ctx);
+  return runScan({
+    jobId,
+    userId,
+    sessionId: ctx.sessionId,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+}
+
+/** Validate ownership + consent and create the queued job row. */
+async function prepareScan(userId: string, ctx: ReqCtx): Promise<{ identity: { id: string }; jobId: string }> {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('Create your identity profile before scanning.');
   assertOwnIdentity(userId, identity.userId); // §3: own identity only
 
-  const [emails, aliases, locations, employers, schools, phones, consents] = await Promise.all([
-    identityRepo.listEmails(identity.id),
-    identityRepo.listAliases(identity.id),
-    identityRepo.listLocations(identity.id),
-    identityRepo.listEmployers(identity.id),
-    identityRepo.listSchools(identity.id),
-    identityRepo.listPhones(identity.id),
-    consentRepo.listForUser(userId),
-  ]);
-
-  const granted = new Set(consents.filter((c) => c.granted).map((c) => c.category));
-  if (granted.size === 0) {
+  const consents = await consentRepo.listForUser(userId);
+  const granted = consents.filter((c) => c.granted);
+  if (granted.length === 0) {
     throw badRequest('Grant consent for at least one category before scanning.');
   }
-
-  const profile = buildProfile({
-    firstName: identity.legalFirstName,
-    lastName: identity.legalLastName,
-    emails: emails.map((e) => e.email),
-    usernames: aliases.filter((a) => a.aliasType === 'username' || a.aliasType === 'handle').map((a) => a.value),
-    cities: locations.map((l) => l.city ?? '').filter(Boolean),
-    employers: employers.map((e) => e.employerName),
-    schools: schools.map((s) => s.schoolName),
-  });
-  const hasPhone = phones.length > 0;
-  const queries = generateQueries(profile);
 
   const job = await repo.createJob(identity.id, 'discovery', 'user');
   await writeAudit({
@@ -87,38 +116,92 @@ export async function runDiscovery(
     ipAddress: ctx.ipAddress,
     userAgent: ctx.userAgent,
   });
-  await emitEvent(FunnelEvent.STARTED_SCAN, { userId, sessionId: ctx.sessionId });
+  return { identity: { id: identity.id }, jobId: job.id };
+}
+
+/**
+ * Execute a prepared discovery job. Runs per-consented-category with failure
+ * ISOLATION (audit F06): a provider error in one category is recorded and the scan
+ * continues with the others, the job completes as 'partial', and exposure is ALWAYS
+ * recomputed so the score never drifts from the findings that did land. This is the
+ * function the BullMQ worker calls (redis) and that inline dispatch calls directly.
+ */
+export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
+  const { jobId, userId } = payload;
+  const ctx: ReqCtx = {
+    sessionId: payload.sessionId,
+    ipAddress: payload.ipAddress ?? null,
+    userAgent: payload.userAgent ?? null,
+  };
+
+  const identity = await identityRepo.getByUserId(userId);
+  if (!identity) throw notFound('Identity vanished mid-scan.');
+
+  const [emails, aliases, locations, employers, schools, phones, consents] = await Promise.all([
+    identityRepo.listEmails(identity.id),
+    identityRepo.listAliases(identity.id),
+    identityRepo.listLocations(identity.id),
+    identityRepo.listEmployers(identity.id),
+    identityRepo.listSchools(identity.id),
+    identityRepo.listPhones(identity.id),
+    consentRepo.listForUser(userId),
+  ]);
+
+  const granted = new Set(consents.filter((c) => c.granted).map((c) => c.category));
+  const profile = buildProfile({
+    firstName: identity.legalFirstName,
+    lastName: identity.legalLastName,
+    emails: emails.map((e) => e.email),
+    usernames: aliases.filter((a) => a.aliasType === 'username' || a.aliasType === 'handle').map((a) => a.value),
+    cities: locations.map((l) => l.city ?? '').filter(Boolean),
+    employers: employers.map((e) => e.employerName),
+    schools: schools.map((s) => s.schoolName),
+  });
+  const hasPhone = phones.length > 0;
+  const queries = generateQueries(profile);
 
   const suppressions = await repo.activeSuppressions(identity.id);
   const suppressed = new Set(suppressions.map((s) => `${s.signalType}:${s.signalValue}`));
 
   const summary: ScanSummary = {
-    jobId: job.id,
+    jobId,
     found: 0,
     suppressed: 0,
     deduped: 0,
     byBand: { very_high: 0, high: 0, medium: 0, low: 0 },
     exposureScore: 0,
+    partial: false,
+    errors: [],
   };
 
-  try {
-    const search = getSearchProvider();
-    const breach = getBreachProvider();
+  const search = getSearchProvider();
+  const breach = getBreachProvider();
 
-    // Search engines / forums / blogs share the name/email/username queries.
-    const webCategories: Array<{ category: string; sourceType: string; siteFilter?: string }> = [];
-    if (granted.has('search_engines')) webCategories.push({ category: 'search_engines', sourceType: 'search_engine' });
-    if (granted.has('forums')) webCategories.push({ category: 'forums', sourceType: 'forum', siteFilter: 'forum' });
-    if (granted.has('blogs')) webCategories.push({ category: 'blogs', sourceType: 'blog', siteFilter: 'blog' });
+  // Each category is isolated: a failure is recorded and the scan continues.
+  const runCategory = async (label: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      summary.partial = true;
+      summary.errors.push(`${label}: ${err instanceof Error ? err.message : 'failed'}`);
+    }
+  };
 
-    for (const cat of webCategories) {
+  // Search engines / forums / blogs share the name/email/username queries.
+  const webCategories: Array<{ category: string; sourceType: string; siteFilter?: string }> = [];
+  if (granted.has('search_engines')) webCategories.push({ category: 'search_engines', sourceType: 'search_engine' });
+  if (granted.has('forums')) webCategories.push({ category: 'forums', sourceType: 'forum', siteFilter: 'forum' });
+  if (granted.has('blogs')) webCategories.push({ category: 'blogs', sourceType: 'blog', siteFilter: 'blog' });
+
+  for (const cat of webCategories) {
+    await runCategory(cat.category, async () => {
       const sourceId = await repo.sourceIdByType(cat.sourceType);
       for (const q of queries) {
         const results = await search.search(q.text, {
           siteFilter: cat.siteFilter,
           limit: RESULTS_PER_QUERY,
         });
-        const dq = await repo.createQuery(job.id, q.text, cat.sourceType);
+        const dq = await repo.createQuery(jobId, q.text, cat.sourceType);
         let persisted = 0;
         for (const r of results) {
           const ok = await persistFinding({
@@ -138,14 +221,16 @@ export async function runDiscovery(
         }
         await repo.setQueryResults(dq.id, persisted);
       }
-    }
+    });
+  }
 
-    // Breach: one lookup per email.
-    if (granted.has('breach')) {
+  // Breach: one lookup per email.
+  if (granted.has('breach')) {
+    await runCategory('breach', async () => {
       const sourceId = await repo.sourceIdByType('breach');
       for (const email of profile.emails) {
         const records = await breach.lookupEmail(email);
-        const dq = await repo.createQuery(job.id, `breach:${email}`, 'breach');
+        const dq = await repo.createQuery(jobId, `breach:${email}`, 'breach');
         let persisted = 0;
         for (const rec of records) {
           // Link to the REAL breached site, not HIBP (HIBP is the backend provider).
@@ -177,20 +262,23 @@ export async function runDiscovery(
         }
         await repo.setQueryResults(dq.id, persisted);
       }
-    }
+    });
+  }
 
-    // Data brokers: a listing per broker, attributed to that broker source.
-    if (granted.has('data_brokers') && profile.fullName) {
+  // Data brokers: a listing per broker, attributed to that broker source.
+  const fullName = profile.fullName;
+  if (granted.has('data_brokers') && fullName) {
+    await runCategory('data_brokers', async () => {
       const brokers = await repo.listBrokers();
       for (const broker of brokers) {
-        const results = await search.search(`"${profile.fullName}" ${broker.sourceName}`, {
+        const results = await search.search(`"${fullName}" ${broker.sourceName}`, {
           siteFilter: broker.sourceName,
           limit: 1,
         });
-        const dq = await repo.createQuery(job.id, `broker:${broker.sourceName}`, 'broker');
+        const dq = await repo.createQuery(jobId, `broker:${broker.sourceName}`, 'broker');
         let persisted = 0;
         for (const r of results) {
-          const signals: MatchedSignal[] = [{ type: 'name_full', value: profile.fullName }];
+          const signals: MatchedSignal[] = [{ type: 'name_full', value: fullName }];
           if (profile.cities[0]) signals.push({ type: 'location_city', value: profile.cities[0] });
           const ok = await persistFinding({
             identity: identity.id,
@@ -209,13 +297,15 @@ export async function runDiscovery(
         }
         await repo.setQueryResults(dq.id, persisted);
       }
-    }
-
-    await repo.completeJob(job.id, 'completed');
-  } catch (err) {
-    await repo.completeJob(job.id, 'failed', err instanceof Error ? err.message : 'scan failed');
-    throw err;
+    });
   }
+
+  // Complete the job. A scan that produced findings OR hit no errors is 'completed'
+  // (partial failures are noted in the error message + summary.partial); only a scan
+  // where every category threw and nothing landed is 'failed'. Exposure is ALWAYS
+  // recomputed so the score never drifts from the findings that did land (audit F06).
+  const status = summary.found > 0 || summary.errors.length === 0 ? 'completed' : 'failed';
+  await repo.completeJob(jobId, status, summary.errors.join('; ') || undefined);
 
   const exposure = await exposureService.recompute(identity.id);
   summary.exposureScore = exposure.score;

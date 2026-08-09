@@ -92,6 +92,13 @@ export const config = {
     // to POST /webhooks/email/inbound, which links them back to the request.
     replyDomain: process.env.REMOVAL_REPLY_DOMAIN ?? 'reply.twinid.example',
     inboundSecret: process.env.INBOUND_WEBHOOK_SECRET ?? 'dev-inbound-secret',
+    // Safe-by-default gate for acting as the user's legal agent (audit F16/§3 override,
+    // see analysis/DECISION_auto_submission.md). Production requires explicit opt-in
+    // AFTER legal sign-off; dev/CI default ON so the flow is exercisable with the mock
+    // email provider. When OFF, /removal/submit refuses and the user sends the template.
+    agentSubmissionEnabled: process.env.REMOVAL_AGENT_SUBMISSION_ENABLED
+      ? process.env.REMOVAL_AGENT_SUBMISSION_ENABLED === 'true'
+      : process.env.NODE_ENV !== 'production',
   },
 
   providers: {
@@ -100,5 +107,15 @@ export const config = {
     breach: process.env.BREACH_PROVIDER ?? 'mock',
     email: process.env.EMAIL_PROVIDER ?? 'mock',
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
+  },
+
+  // Background jobs (§11). 'inline' runs work in-process (dev/CI/tests — no Redis);
+  // 'redis' enqueues to BullMQ and a separate `worker` process consumes + schedules.
+  jobs: {
+    mode: (process.env.JOBS_MODE === 'redis' ? 'redis' : 'inline') as 'inline' | 'redis',
+    redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
+    // How often the worker sweeps for due monitoring rules / expired deletions.
+    monitoringSweepMs: num('MONITORING_SWEEP_MS', 60 * 60 * 1000), // hourly
+    purgeSweepMs: num('PURGE_SWEEP_MS', 24 * 60 * 60 * 1000), // daily
   },
 } as const;

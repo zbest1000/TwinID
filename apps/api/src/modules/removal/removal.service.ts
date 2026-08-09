@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { config } from '../../config.js';
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
@@ -83,9 +83,15 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     throw badRequest('Only removal actions can be submitted on your behalf.');
   }
   if (!action.userApproved) throw badRequest('Approve the request before submitting.');
-  // Don't re-send: a double-click or retry must not email the broker twice.
-  if (['submitted', 'awaiting_response', 'responded', 'rejected'].includes(action.actionStatus)) {
-    throw badRequest('This request has already been submitted on your behalf.');
+
+  // Safe-by-default gate (audit F16 / DECISION_auto_submission.md): acting as the
+  // user's legal agent to email a broker is disabled unless explicitly enabled for
+  // this deployment (default OFF in production, pending legal sign-off). The user can
+  // always send the generated template themselves.
+  if (!config.removal.agentSubmissionEnabled) {
+    throw badRequest(
+      'Agent-assisted submission is turned off for this environment. Use the generated removal template to send this request yourself.',
+    );
   }
 
   const source = await discoveryRepo.sourceById(finding.sourceId);
@@ -121,16 +127,32 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
   const subject = gen.emailSubject ?? `Personal information removal request — ${authorization.authorizedName}`;
   assertNoRemovalGuarantee(`${subject}\n${body}`); // §3/§14: never promise removal
 
-  const sent = await getEmailProvider().send({
-    to: toAddr,
-    from: config.removal.agentFrom,
-    replyTo,
-    cc: ccAddr ?? undefined,
-    subject,
-    text: body,
-    html: `<pre style="font-family:inherit;white-space:pre-wrap">${escapeHtml(body)}</pre>`,
-  });
+  // Atomically CLAIM the action for submission before doing anything externally
+  // visible (audit F07): a conditional UPDATE that only one concurrent request can
+  // win, so a double-click can't email the broker twice. The old check-then-act guard
+  // let two requests both pass the status read.
+  const claimed = await db
+    .update(schema.actions)
+    .set({ actionStatus: 'submitted', userApproved: true, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.actions.id, actionId),
+        notInArray(schema.actions.actionStatus, [
+          'submitted',
+          'awaiting_response',
+          'responded',
+          'rejected',
+        ] as never),
+      ),
+    )
+    .returning({ id: schema.actions.id });
+  if (claimed.length === 0) {
+    throw badRequest('This request has already been submitted on your behalf.');
+  }
 
+  // Persist the outbound record BEFORE sending (audit F07): if the send throws we
+  // still have a record of exactly what was attempted. Inbound matching keys on the
+  // reply token, not the provider id, so a null externalId is fine.
   await repo.insertMessage({
     actionId,
     direction: 'outbound',
@@ -140,8 +162,28 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     ccAddr,
     subject,
     body,
-    externalId: sent.id,
+    externalId: null,
   });
+
+  try {
+    await getEmailProvider().send({
+      to: toAddr,
+      from: config.removal.agentFrom,
+      replyTo,
+      cc: ccAddr ?? undefined,
+      subject,
+      text: body,
+      html: `<pre style="font-family:inherit;white-space:pre-wrap">${escapeHtml(body)}</pre>`,
+    });
+  } catch (err) {
+    // Send failed after we claimed it: release the claim so the user can retry. The
+    // outbound record above documents the attempt; no duplicate email was sent.
+    await actionsRepo.setActionStatus(actionId, 'approved', true);
+    throw badRequest(
+      `Could not send the removal request (${err instanceof Error ? err.message : 'delivery failed'}). Please try again.`,
+    );
+  }
+
   // Tamper-evident copy of exactly what was sent.
   await actionsRepo.insertEvidence({
     findingId: finding.id,
@@ -152,7 +194,6 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     description: `Submitted on behalf to ${toAddr}${ccAddr ? ` (cc ${ccAddr})` : ''}`,
   });
 
-  await actionsRepo.setActionStatus(actionId, 'submitted', true);
   await discoveryRepo.updateStatus(finding.id, 'action_in_progress');
 
   await writeAudit({
