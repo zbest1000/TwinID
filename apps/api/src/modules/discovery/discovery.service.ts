@@ -362,17 +362,29 @@ export interface PhoneLookupResult {
  * request_removal). Own-identity only (§3); consent-gated; the number is added to the
  * user's own identity (encrypted) so it's treated as theirs, never a third party's.
  */
-export async function runPhoneScan(
+export interface LookupHandle {
+  jobId: string;
+  type: string;
+  status: 'running';
+}
+
+/**
+ * Start a phone lookup as a BACKGROUND job and return its handle immediately. The scan
+ * then runs server-side independent of the client — navigating away doesn't stop it, only
+ * an explicit cancel does. Poll GET /lookups/:jobId for status + result. Own-identity only
+ * (§3); consent-gated; the number is added to the user's own identity (encrypted).
+ */
+export async function startPhoneLookup(
   userId: string,
   rawPhone: string,
   ctx: ReqCtx,
-): Promise<PhoneLookupResult> {
+): Promise<LookupHandle> {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('Create your identity profile before checking a number.');
   assertOwnIdentity(userId, identity.userId);
 
   const e164 = normalizePhoneE164(rawPhone);
-  if (!e164) throw badRequest('Enter a valid US phone number.');
+  if (!e164) throw badRequest('Enter a valid phone number — a country code like +44 is allowed.');
 
   const consents = await consentRepo.listForUser(userId);
   const granted = new Set(consents.filter((c) => c.granted).map((c) => c.category));
@@ -403,10 +415,25 @@ export async function runPhoneScan(
     userAgent: ctx.userAgent,
   });
 
-  const suppressions = await repo.activeSuppressions(identity.id);
+  // Fire-and-forget: the scan keeps running in the API process regardless of the client.
+  void executePhoneLookup(job.id, identity.id, e164, granted).catch(async (err) => {
+    await repo.completeJob(job.id, 'failed', (err as Error).message).catch(() => {});
+  });
+
+  return { jobId: job.id, type: 'phone_lookup', status: 'running' };
+}
+
+async function executePhoneLookup(
+  jobId: string,
+  identityId: string,
+  e164: string,
+  granted: Set<string>,
+): Promise<void> {
+  const cancelled = async () => (await repo.jobStatus(jobId)) === 'cancelled';
+  const suppressions = await repo.activeSuppressions(identityId);
   const suppressed = new Set(suppressions.map((s) => `${s.signalType}:${s.signalValue}`));
   const summary: ScanSummary = {
-    jobId: job.id,
+    jobId,
     found: 0,
     suppressed: 0,
     deduped: 0,
@@ -421,6 +448,7 @@ export async function runPhoneScan(
 
   const brokers = capBrokers(await repo.listBrokers());
   for (const broker of brokers) {
+    if (await cancelled()) return; // cooperative cancel between brokers
     let siteFilter = broker.sourceName;
     try {
       if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
@@ -429,11 +457,11 @@ export async function runPhoneScan(
     }
     for (const q of qs) {
       const results = await search.search(`${q.text} ${broker.sourceName}`, { siteFilter, limit: 1 });
-      const dq = await repo.createQuery(job.id, `phone-broker:${broker.sourceName}`, 'broker');
+      const dq = await repo.createQuery(jobId, `phone-broker:${broker.sourceName}`, 'broker');
       let persisted = 0;
       for (const r of results) {
         const ok = await persistFinding({
-          identity: identity.id,
+          identity: identityId,
           queryId: dq.id,
           sourceId: broker.id,
           sourceType: 'broker',
@@ -452,15 +480,15 @@ export async function runPhoneScan(
   }
 
   // Public web pages exposing the number, if search consent is also granted.
-  if (granted.has('search_engines')) {
+  if (granted.has('search_engines') && !(await cancelled())) {
     const sourceId = await repo.sourceIdByType('search_engine');
     for (const q of qs) {
       const results = await search.search(q.text, { limit: RESULTS_PER_QUERY });
-      const dq = await repo.createQuery(job.id, `phone-web:${q.text}`, 'search_engine');
+      const dq = await repo.createQuery(jobId, `phone-web:${q.text}`, 'search_engine');
       let persisted = 0;
       for (const r of results) {
         const ok = await persistFinding({
-          identity: identity.id,
+          identity: identityId,
           queryId: dq.id,
           sourceId,
           sourceType: 'search_engine',
@@ -478,16 +506,59 @@ export async function runPhoneScan(
     }
   }
 
-  await repo.completeJob(job.id, 'completed');
-  await exposureService.recompute(identity.id);
-
-  const sources = await repo.findingsWithEntity(identity.id, 'phone', e164);
-  const ten = e164.replace(/\D/g, '').slice(-10);
-  return {
-    phoneMasked: `(***) ***-${ten.slice(-4)}`,
+  if (await cancelled()) return;
+  await exposureService.recompute(identityId);
+  const sources = await repo.findingsWithEntity(identityId, 'phone', e164);
+  const last4 = e164.replace(/\D/g, '').slice(-4);
+  const result: PhoneLookupResult = {
+    phoneMasked: `***-${last4}`,
     scannedSources: brokers.length,
     sources,
   };
+  await repo.setJobResult(jobId, JSON.stringify(result));
+}
+
+/** Poll a background lookup's status + (when done) its result. Own-identity only. */
+export async function lookupStatus(
+  userId: string,
+  jobId: string,
+): Promise<{ status: string; type: string; result: unknown | null; error: string | null }> {
+  const identity = await identityRepo.getByUserId(userId);
+  if (!identity) throw notFound('No identity profile yet.');
+  assertOwnIdentity(userId, identity.userId);
+  const job = await repo.getLookupJob(identity.id, jobId);
+  if (!job) throw notFound('Lookup not found.');
+  return {
+    status: job.status,
+    type: job.jobType,
+    result: job.resultJson ? JSON.parse(job.resultJson) : null,
+    error: job.errorMessage,
+  };
+}
+
+/** Cooperatively cancel a running lookup the user owns. */
+export async function cancelLookup(
+  userId: string,
+  jobId: string,
+  ctx: ReqCtx,
+): Promise<{ cancelled: boolean }> {
+  const identity = await identityRepo.getByUserId(userId);
+  if (!identity) throw notFound('No identity profile yet.');
+  assertOwnIdentity(userId, identity.userId);
+  const cancelled = await repo.cancelJob(identity.id, jobId);
+  if (cancelled) {
+    await writeAudit({
+      userId,
+      identityId: identity.id,
+      actor: 'user',
+      action: 'discovery.lookup_cancel',
+      targetType: 'discovery_job',
+      targetId: jobId,
+      ipAddress: ctx.ipAddress,
+      userAgent: ctx.userAgent,
+    });
+  }
+  return { cancelled };
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -506,11 +577,11 @@ export interface EmailAccountLookupResult {
  * already belong to this identity — you can only scan your OWN addresses. The provider
  * only ever learns whether a registration exists, never any credential or account content.
  */
-export async function runEmailAccountLookup(
+export async function startEmailAccountLookup(
   userId: string,
   rawEmail: string,
   ctx: ReqCtx,
-): Promise<EmailAccountLookupResult> {
+): Promise<LookupHandle> {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('Create your identity profile before checking an email.');
   assertOwnIdentity(userId, identity.userId);
@@ -541,23 +612,25 @@ export async function runEmailAccountLookup(
     userAgent: ctx.userAgent,
   });
 
-  const provider = getAccountDiscoveryProvider();
-  let accounts: AccountHit[];
-  try {
-    accounts = await provider.discoverAccounts(email);
-  } catch (err) {
-    await repo.completeJob(job.id, 'failed', (err as Error).message);
-    throw err;
-  }
-  await repo.completeJob(job.id, 'completed');
+  void executeEmailAccountLookup(job.id, email).catch(async (err) => {
+    await repo.completeJob(job.id, 'failed', (err as Error).message).catch(() => {});
+  });
 
+  return { jobId: job.id, type: 'email_account_lookup', status: 'running' };
+}
+
+async function executeEmailAccountLookup(jobId: string, email: string): Promise<void> {
+  const provider = getAccountDiscoveryProvider();
+  const accounts: AccountHit[] = await provider.discoverAccounts(email);
+  if ((await repo.jobStatus(jobId)) === 'cancelled') return;
   const [local, domain] = email.split('@');
-  return {
+  const result: EmailAccountLookupResult = {
     emailMasked: `${(local ?? '').slice(0, 2)}***@${domain ?? ''}`,
     live: provider.live,
-    provider: provider.live ? 'holehe' : 'mock',
+    provider: config.providers.account,
     accounts,
   };
+  await repo.setJobResult(jobId, JSON.stringify(result));
 }
 
 async function persistFinding(args: {

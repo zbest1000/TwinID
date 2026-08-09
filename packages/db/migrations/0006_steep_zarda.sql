@@ -1,0 +1,1 @@
+ALTER TABLE "discovery_jobs" ADD COLUMN "result_json" text;

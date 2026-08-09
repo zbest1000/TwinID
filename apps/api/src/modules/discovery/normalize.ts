@@ -54,14 +54,26 @@ export function normalizeEmail(email: string): string {
 }
 
 /** Best-effort US E.164. Returns null if it doesn't look like a US number. */
-export function normalizePhoneE164(raw: string, countryCode = 'US'): string | null {
-  const digits = raw.replace(/[^\d]/g, '');
-  if (countryCode === 'US') {
+/**
+ * Normalize a phone number to E.164. An explicit country code (leading `+`, e.g.
+ * `+44 20 7946 0958`) is accepted as-is when it's a valid E.164 length (7–15 digits).
+ * A bare number falls back to the default country's rules — US: 10 digits → `+1…`,
+ * or 11 digits led by `1`.
+ */
+export function normalizePhoneE164(raw: string, defaultCountry = 'US'): string | null {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/[^\d]/g, '');
+  if (!digits) return null;
+  // Explicit international/country code → accept as E.164 (ITU: up to 15 digits).
+  if (trimmed.startsWith('+')) {
+    return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null;
+  }
+  if (defaultCountry === 'US') {
     if (digits.length === 10) return `+1${digits}`;
     if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
     return null;
   }
-  return digits ? `+${digits}` : null;
+  return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null;
 }
 
 /** Lowercased username plus a punctuation-stripped variant (d.rivera ↔ drivera). */

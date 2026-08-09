@@ -43,6 +43,13 @@
       "when": 1786270602842,
       "tag": "0005_wet_scorpion",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1786272542653,
+      "tag": "0006_steep_zarda",
+      "breakpoints": true
     }
   ]
 }

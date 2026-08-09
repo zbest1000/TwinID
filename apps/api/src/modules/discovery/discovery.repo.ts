@@ -87,6 +87,56 @@ export async function listJobs(identityId: string) {
     .limit(20);
 }
 
+/** Store a lookup's serialized result and mark it completed. */
+export async function setJobResult(jobId: string, resultJson: string) {
+  await db
+    .update(schema.discoveryJobs)
+    .set({ status: 'completed', resultJson, completedAt: new Date(), updatedAt: new Date() })
+    .where(eq(schema.discoveryJobs.id, jobId));
+}
+
+/** Current status of a job — used for cooperative cancellation checks mid-scan. */
+export async function jobStatus(jobId: string): Promise<string | null> {
+  const rows = await db
+    .select({ status: schema.discoveryJobs.status })
+    .from(schema.discoveryJobs)
+    .where(eq(schema.discoveryJobs.id, jobId))
+    .limit(1);
+  return rows[0]?.status ?? null;
+}
+
+/** Own-identity fetch of a lookup job for polling its status/result. */
+export async function getLookupJob(identityId: string, jobId: string) {
+  const rows = await db
+    .select({
+      id: schema.discoveryJobs.id,
+      jobType: schema.discoveryJobs.jobType,
+      status: schema.discoveryJobs.status,
+      resultJson: schema.discoveryJobs.resultJson,
+      errorMessage: schema.discoveryJobs.errorMessage,
+    })
+    .from(schema.discoveryJobs)
+    .where(and(eq(schema.discoveryJobs.id, jobId), eq(schema.discoveryJobs.identityId, identityId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Cooperatively cancel a running/queued lookup the user owns. Returns true if flipped. */
+export async function cancelJob(identityId: string, jobId: string): Promise<boolean> {
+  const updated = await db
+    .update(schema.discoveryJobs)
+    .set({ status: 'cancelled', completedAt: new Date(), updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.discoveryJobs.id, jobId),
+        eq(schema.discoveryJobs.identityId, identityId),
+        inArray(schema.discoveryJobs.status, ['queued', 'running']),
+      ),
+    )
+    .returning({ id: schema.discoveryJobs.id });
+  return updated.length > 0;
+}
+
 export async function createQuery(jobId: string, queryText: string, sourceType: string) {
   const rows = await db
     .insert(schema.discoveryQueries)

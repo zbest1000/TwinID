@@ -64,6 +64,9 @@ export const discoveryJobs = pgTable('discovery_jobs', {
   startedAt: timestamp('started_at', { withTimezone: true }),
   completedAt: timestamp('completed_at', { withTimezone: true }),
   errorMessage: text('error_message'),
+  // Serialized result for user-facing lookups (phone, email-accounts) so the outcome
+  // survives the client navigating away and can be re-fetched when they return.
+  resultJson: text('result_json'),
   createdBy: text('created_by').default('user').notNull(),
   ...timestamps,
 });

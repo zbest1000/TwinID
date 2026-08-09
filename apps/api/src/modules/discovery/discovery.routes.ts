@@ -52,10 +52,24 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     async (req) => {
       const user = requireVerified(req);
       const { phone } = parse(phoneLookupSchema, req.body);
-      const result = await discoveryService.runPhoneScan(user.id, phone, requestContext(req));
-      return ok(result, req.id);
+      // Returns a job handle immediately; the scan runs in the background (poll /lookups/:id).
+      const handle = await discoveryService.startPhoneLookup(user.id, phone, requestContext(req));
+      return ok(handle, req.id);
     },
   );
+
+  // Poll a background lookup's status + result; cancel a running one. Both own-identity.
+  app.get('/lookups/:jobId', async (req) => {
+    const user = requireVerified(req);
+    const { jobId } = req.params as { jobId: string };
+    return ok(await discoveryService.lookupStatus(user.id, jobId), req.id);
+  });
+
+  app.post('/lookups/:jobId/cancel', async (req) => {
+    const user = requireVerified(req);
+    const { jobId } = req.params as { jobId: string };
+    return ok(await discoveryService.cancelLookup(user.id, jobId, requestContext(req)), req.id);
+  });
 
   // "Which online services is my email registered on?" — OSINT account footprint.
   app.post(
@@ -64,8 +78,8 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     async (req) => {
       const user = requireVerified(req);
       const { email } = parse(emailAccountsSchema, req.body);
-      const result = await discoveryService.runEmailAccountLookup(user.id, email, requestContext(req));
-      return ok(result, req.id);
+      const handle = await discoveryService.startEmailAccountLookup(user.id, email, requestContext(req));
+      return ok(handle, req.id);
     },
   );
 
