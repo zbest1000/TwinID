@@ -94,8 +94,11 @@ function maskSignal(type: string, value: string): string {
   const v = value.trim();
   if (type === 'email') {
     const [local, domain] = v.split('@');
-    if (local && domain) return `${local.slice(0, 2)}***@${domain}`;
-    return v;
+    if (!local || !domain) return v;
+    if (local.length <= 2) return `***@${domain}`;
+    if (local.length <= 5) return `${local.slice(0, 2)}***@${domain}`;
+    // Reveal the first AND last two chars of the local part for recognition, middle hidden.
+    return `${local.slice(0, 2)}***${local.slice(-2)}@${domain}`;
   }
   if (type === 'phone') {
     const digits = v.replace(/\D/g, '');

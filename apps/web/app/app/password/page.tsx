@@ -109,7 +109,7 @@ export default function PasswordCheckupPage() {
           )}
           {count !== null && count > 0 && (
             <div className="mt-3">
-              <Alert tone="error">
+              <Alert tone="error" label="Compromised password">
                 This password has appeared in{' '}
                 <span className="font-semibold">{count.toLocaleString()}</span> known breaches. Don&apos;t
                 use it anywhere — if you already do, change it and turn on{' '}

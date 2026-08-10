@@ -18,11 +18,15 @@ const tones: Record<Tone, { wrap: string; glyph: string; label: string }> = {
 export function Alert({
   tone = 'info',
   title,
+  label,
   children,
   className,
 }: {
   tone?: Tone;
   title?: string;
+  // Overrides the screen-reader status word (default derived from tone). Use when the tone's
+  // colour is right but its generic label isn't — e.g. a breach result is red but not an "Error".
+  label?: string;
   children?: React.ReactNode;
   className?: string;
 }) {
@@ -33,7 +37,7 @@ export function Alert({
         {t.glyph}
       </span>
       <div>
-        <span className="sr-only">{t.label}: </span>
+        <span className="sr-only">{label ?? t.label}: </span>
         {title && <p className="font-medium">{title}</p>}
         {children && <div className={cn(title && 'mt-0.5 text-muted-foreground')}>{children}</div>}
       </div>
