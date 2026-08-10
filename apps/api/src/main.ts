@@ -59,7 +59,13 @@ export async function buildServer() {
   await app.register(helmet);
   // The web client sends cookies cross-origin (port 3000 → 4000); allow credentials
   // for the configured web origin only.
-  await app.register(cors, { origin: config.webBaseUrl, credentials: true });
+  await app.register(cors, {
+    origin: config.webBaseUrl,
+    credentials: true,
+    // Explicitly allow every method the web client uses. The consent toggle is a PATCH and
+    // the default preflight response omitted it, so the browser blocked it cross-origin.
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
   await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
