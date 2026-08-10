@@ -326,6 +326,7 @@ export interface Finding {
   riskBand: RiskBand;
   riskExplanation: string | null;
   matchExplanation: string;
+  matchedSignals?: Array<{ type: string; value: string }>;
   ownershipStatus: OwnershipStatus;
   findingStatus: string;
   discoveredAt: string;

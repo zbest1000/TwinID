@@ -254,6 +254,25 @@ function FindingsContent() {
                       </div>
                     </div>
 
+                    {/* Preview so you can confirm it's you: which of your signals matched
+                        (account masked), then a snippet of the exposed data itself. */}
+                    {f.matchedSignals && f.matchedSignals.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {f.matchedSignals.map((s, i) => (
+                          <span
+                            key={i}
+                            className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px]"
+                          >
+                            <span className="capitalize text-muted-foreground">{s.type}</span>
+                            <span className="font-medium">{s.value}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {f.snippet && (
+                      <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{f.snippet}</p>
+                    )}
+
                     {/* Line 2 — why matched (truncate) + ownership control + actions */}
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                       <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

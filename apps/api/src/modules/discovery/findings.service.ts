@@ -26,6 +26,42 @@ function explainEntities(entities: Array<{ entityType: string }>): string {
   return parts.length ? `Matched on ${parts.join(' + ')}` : 'Matched on weak signals';
 }
 
+/**
+ * Partially mask a matched identifier for display — enough for the user to recognise which of
+ * their accounts a finding is about, without fully revealing it. Names/cities aren't secret and
+ * help confirm ownership, so they pass through; emails/phones/usernames are masked.
+ */
+function maskSignal(type: string, value: string): string {
+  const v = (value ?? '').trim();
+  if (!v) return v;
+  if (type === 'email') {
+    const [local, domain] = v.split('@');
+    return local && domain ? `${local.slice(0, 2)}***@${domain}` : v;
+  }
+  if (type === 'phone') {
+    const d = v.replace(/\D/g, '');
+    return d.length >= 4 ? `***-${d.slice(-4)}` : v;
+  }
+  if (type === 'username') return v.length > 2 ? `${v.slice(0, 2)}***` : v;
+  return v;
+}
+
+/** The distinct (masked) signals that matched a finding — so the user can confirm it's theirs. */
+function matchedSignalsFor(
+  entities: Array<{ entityType: string; entityValue: string }>,
+): Array<{ type: string; value: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ type: string; value: string }> = [];
+  for (const e of entities) {
+    const value = maskSignal(e.entityType, e.entityValue);
+    const key = `${e.entityType}:${value}`;
+    if (!value || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ type: e.entityType, value });
+  }
+  return out.slice(0, 4);
+}
+
 async function ownIdentity(userId: string) {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('No identity profile yet.');
@@ -48,6 +84,7 @@ export async function list(userId: string, filter: repo.FindingFilter) {
     riskBand: riskBandFor(r.riskScore),
     riskExplanation: r.riskExplanation,
     matchExplanation: explainEntities(r.entities),
+    matchedSignals: matchedSignalsFor(r.entities),
     ownershipStatus: r.ownershipStatus,
     findingStatus: r.findingStatus,
     discoveredAt: r.discoveredAt,
