@@ -16,6 +16,6 @@
   },
   "devDependencies": {
     "typescript": "^5.5.0",
-    "tsx": "^4.16.0"
+    "tsx": "^4.23.13"
   }
 }
