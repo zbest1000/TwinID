@@ -20,7 +20,7 @@
 # keeps a real node_modules (production deps only) and runs `next start`.
 # ============================================================================
 
-FROM node:24-slim AS base
+FROM node:25-slim AS base
 ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -72,7 +72,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # ----------------------------------------------------------------------------
 # Stage: runtime
 # ----------------------------------------------------------------------------
-FROM node:24-slim AS runtime
+FROM node:25-slim AS runtime
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000
 ENV NODE_ENV=production \
