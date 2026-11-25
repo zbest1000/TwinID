@@ -54,11 +54,11 @@ export function NameCard({ snap, onChange }: { snap: IdentitySnapshot; onChange:
     setError(null);
     try {
       const result = await api.patch<IdentitySnapshot>(`/identities/${snap.identity!.id}`, {
-        legalFirstName: opt(form.first),
-        legalMiddleName: opt(form.middle),
-        legalLastName: opt(form.last),
-        preferredName: opt(form.preferred),
-        dateOfBirth: opt(form.dob),
+        legalFirstName: form.first.trim() || null,
+        legalMiddleName: form.middle.trim() || null,
+        legalLastName: form.last.trim() || null,
+        preferredName: form.preferred.trim() || null,
+        dateOfBirth: form.dob.trim() || null,
       });
       onChange(result);
       setSavedAt(Date.now());

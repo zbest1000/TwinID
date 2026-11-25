@@ -111,8 +111,8 @@ function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
         <div
           id={menuId}
           className={cn(
-            'absolute z-40 w-60 animate-pop-in rounded-lg border border-border bg-surface-2 p-1.5 shadow-overlay',
-            placement === 'top' ? 'bottom-full left-0 mb-1.5' : 'right-0 top-full mt-1.5',
+            'absolute z-40 animate-pop-in rounded-lg border border-border bg-surface-2 p-1.5 shadow-overlay',
+            placement === 'top' ? 'inset-x-0 bottom-full mb-1.5' : 'right-0 top-full mt-1.5 w-60',
           )}
         >
           <p className="truncate px-2.5 pb-1.5 pt-1 text-13 text-foreground">{user.email}</p>

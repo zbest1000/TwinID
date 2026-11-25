@@ -111,6 +111,8 @@ export default function Dashboard() {
   const hasScore = s?.score !== null && s?.score !== undefined;
   // Show the checklist INSTEAD of empty tiles until there is something to show.
   const showChecklistInsteadOfTiles = !verified || (!setupDone && !!s && !hasFindings && !hasScore);
+  // Only call it the "first" scan when we KNOW there is nothing yet (not when the summary failed).
+  const firstScan = !!s && !hasFindings && !hasScore && !s.coverage?.lastScanAt;
   const canScan = verified && (setup.signals ?? 0) >= SIGNALS_NEEDED && (consentGranted ?? 0) > 0;
 
   const description = useMemo(() => {
@@ -127,7 +129,7 @@ export default function Dashboard() {
         </>
       );
     }
-    if (hasFindings) return 'Your footprint at a glance.';
+    if (hasFindings || !s) return 'Your footprint at a glance.';
     if (!setupDone) return 'A few steps before your first scan. Each one makes the results more accurate.';
     return 'Ready for your first scan. It checks only the sources you allowed.';
   }, [verified, s, hasFindings, setupDone]);
@@ -137,9 +139,9 @@ export default function Dashboard() {
   ) : (
     <Link
       href="/app/scan"
-      className={buttonClasses(!hasFindings && !hasScore && canScan ? 'primary' : 'outline')}
+      className={buttonClasses(firstScan && canScan ? 'primary' : 'outline')}
     >
-      {!hasFindings && !hasScore ? 'Run your first scan' : 'Run scan'}
+      {firstScan ? 'Run your first scan' : 'Run scan'}
     </Link>
   );
 

@@ -226,7 +226,8 @@ export default function RemovalsPage() {
         onSetUpAuthorization={() => {
           setOpenId(null);
           setTimeout(() => {
-            authRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            authRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
             authRef.current?.focus({ preventScroll: true });
           }, 50);
         }}

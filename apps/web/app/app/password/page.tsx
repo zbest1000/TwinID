@@ -146,15 +146,18 @@ export default function PasswordCheckupPage() {
                 data-lpignore="true"
                 className="pr-16"
               />
-              <button
-                type="button"
-                onClick={() => setReveal((v) => !v)}
-                aria-pressed={reveal}
-                aria-controls="pw-check"
-                className="hit-44 absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                {reveal ? 'Hide' : 'Show'}
-              </button>
+              <span className="absolute inset-y-0 right-1.5 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setReveal((v) => !v)}
+                  aria-pressed={reveal}
+                  aria-controls="pw-check"
+                  aria-label={reveal ? 'Hide password' : 'Show password'}
+                  className="hit-44 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  {reveal ? 'Hide' : 'Show'}
+                </button>
+              </span>
             </div>
           </div>
           <Button type="submit" loading={loading} disabled={!password || loading}>

@@ -14,7 +14,17 @@ export const createIdentitySchema = z.object({
   dateOfBirth: isoDate, // [ENC]
 });
 
-export const updateIdentitySchema = createIdentitySchema;
+// PATCH is partial: omit a field to leave it alone, send null (or '') to clear it.
+const clearable = (max: number) => z.string().max(max).nullable().optional();
+export const updateIdentitySchema = z.object({
+  legalFirstName: clearable(120),
+  legalMiddleName: clearable(120),
+  legalLastName: clearable(120),
+  preferredName: clearable(120),
+  dateOfBirth: z
+    .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'), z.literal(''), z.null()])
+    .optional(), // [ENC]
+});
 
 export const aliasSchema = z.object({
   aliasType: z.enum(['nickname', 'previous_name', 'username', 'handle']),

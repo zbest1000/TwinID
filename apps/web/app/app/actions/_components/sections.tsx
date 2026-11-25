@@ -11,7 +11,7 @@ import { useToast } from '../../../../components/ui/toast';
 import { EvidenceUpload } from '../../../../components/evidence-upload';
 import { cn } from '../../../../lib/utils';
 import { CopyButton } from './copy-button';
-import { EVIDENCE_TYPE_LABEL, fmtUtc, labelFor, shortHash } from './model';
+import { EVIDENCE_TYPE_LABEL, fmtUtc, humanize, labelFor, shortHash } from './model';
 import { prettyEvidence, type TrailEvent } from './trail';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -228,11 +228,13 @@ export function EvidenceSection({
         <ul className="overflow-hidden rounded-md border border-border">
           {action.evidence.map((ev) => (
             <li key={ev.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-t border-border px-3 py-2 first:border-t-0">
-              <span className="min-w-0 truncate text-13 text-foreground">
-                {labelFor(EVIDENCE_TYPE_LABEL, ev.type)}
-                {ev.description && <span className="text-muted-foreground"> · {prettyEvidence(ev.description)}</span>}
-              </span>
+              <span className="min-w-0 truncate text-13 text-foreground">{labelFor(EVIDENCE_TYPE_LABEL, ev.type)}</span>
               <span className="font-mono text-2xs tabular-nums text-subtle-foreground">{fmtUtc(ev.capturedAt)}</span>
+              {ev.description && (
+                <span className="col-span-2 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {humanize(prettyEvidence(ev.description).replace(/^Re-check:\s*/, ''))}
+                </span>
+              )}
               <span className="col-span-2">
                 <HashChip hash={ev.hash} what={labelFor(EVIDENCE_TYPE_LABEL, ev.type).toLowerCase()} />
               </span>

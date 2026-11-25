@@ -71,17 +71,22 @@ export async function create(userId: string, fields: IdentityFields): Promise<Id
   return toView(rows[0]!);
 }
 
+/**
+ * Partial update: a key that is absent is left alone; an explicit null (or empty
+ * string) clears it. It used to null every omitted field, so a client that sent only
+ * the name silently wiped the middle name and date of birth.
+ */
 export async function update(id: string, fields: IdentityFields): Promise<IdentityView | null> {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  const has = (k: keyof IdentityFields) => Object.prototype.hasOwnProperty.call(fields, k) && fields[k] !== undefined;
+  if (has('legalFirstName')) set.legalFirstName = fields.legalFirstName || null;
+  if (has('legalMiddleName')) set.legalMiddleName = fields.legalMiddleName || null;
+  if (has('legalLastName')) set.legalLastName = fields.legalLastName || null;
+  if (has('preferredName')) set.preferredName = fields.preferredName || null;
+  if (has('dateOfBirth')) set.dateOfBirth = fields.dateOfBirth ? encryptField(fields.dateOfBirth) : null;
   const rows = await db
     .update(schema.identities)
-    .set({
-      legalFirstName: fields.legalFirstName ?? null,
-      legalMiddleName: fields.legalMiddleName ?? null,
-      legalLastName: fields.legalLastName ?? null,
-      preferredName: fields.preferredName ?? null,
-      dateOfBirth: fields.dateOfBirth ? encryptField(fields.dateOfBirth) : null,
-      updatedAt: new Date(),
-    })
+    .set(set)
     .where(eq(schema.identities.id, id))
     .returning();
   return rows[0] ? toView(rows[0]) : null;
