@@ -256,3 +256,21 @@ describe('deriveRemovalStatus — mapping of stored states', () => {
     expect(seen.size).toBe(12); // every status in the vocabulary is covered
   });
 });
+
+describe('non-removable public records', () => {
+  it('a property/business public record is not_applicable with the honest detail, whatever the workflow state', () => {
+    const detail = 'This is a public property record. What you can do: see the guidance.';
+    for (const verification of [null, { status: 'still_present' as const, checkedAt: new Date('2026-11-01') }]) {
+      const s = status({ contentType: 'property_record', publicRecordDetail: detail, verification });
+      expect(s.displayStatus).toBe('not_applicable');
+      expect(s.displayLabel).toBe('Not removable');
+      expect(s.displayDetail).toBe(detail);
+      expect(s.deadlineAt).toBeNull();
+    }
+  });
+
+  it('a property record from a site that supports removal follows the normal flow', () => {
+    const s = status({ contentType: 'property_record', publicRecordDetail: null });
+    expect(s.displayStatus).not.toBe('not_applicable');
+  });
+});

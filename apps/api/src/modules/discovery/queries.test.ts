@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildProfile, classifyWebResult, generateQueries, planWebSearches } from './queries.js';
+import {
+  buildProfile,
+  classifyWebResult,
+  generateQueries,
+  planBusinessSearches,
+  planPropertySearches,
+  planWebSearches,
+} from './queries.js';
 
 const profile = buildProfile({
   firstName: 'Dana',
@@ -71,5 +78,54 @@ describe('classifyWebResult (label the result by what its URL is)', () => {
     expect(classifyWebResult('https://example-3.com/result/12-0')).toBe('search_engine');
     expect(classifyWebResult('https://example.com/blogger-awards')).toBe('search_engine');
     expect(classifyWebResult('not a url')).toBe('search_engine');
+  });
+});
+
+describe('planPropertySearches / planBusinessSearches (consent-gated, own records only)', () => {
+  const props = [{ id: 'p1', addressLine1: '412 Oak Hollow Dr', city: 'Austin', state: 'TX' }];
+  const biz = [{ id: 'b1', legalName: 'Rivera Analytics LLC', dbaName: 'Rivera Data', state: 'TX', usesHomeAddress: true }];
+
+  it('plans nothing without the matching consent', () => {
+    const all = new Set(['search_engines', 'forums', 'blogs', 'breach', 'data_brokers']);
+    expect(planPropertySearches(props, 'Dana Rivera', all)).toEqual([]);
+    expect(planBusinessSearches(biz, 'Dana Rivera', ['412 Oak Hollow Dr'], all)).toEqual([]);
+  });
+
+  it('plans address, owner-name and lien searches with the street line never in the log text', () => {
+    const plan = planPropertySearches(props, 'Dana Rivera', new Set(['property_records']));
+    expect(plan.map((p) => p.kind)).toEqual(['property', 'property_owner', 'tax_lien']);
+    expect(plan[0]!.text).toBe('"412 Oak Hollow Dr" Austin TX');
+    expect(plan[1]!.text).toContain('"Dana Rivera"');
+    for (const p of plan) {
+      expect(p.logText).not.toContain('Oak');
+      expect(p.sourceType).toBe('property_record');
+      expect(p.category).toBe('property_records');
+    }
+    expect(plan[0]!.signals.map((s) => s.type)).toContain('address_exact');
+  });
+
+  it('plans business, DBA, registered-agent, officer and home-address searches', () => {
+    const plan = planBusinessSearches(biz, 'Dana Rivera', ['412 Oak Hollow Dr'], new Set(['business_records']));
+    expect(plan.map((p) => p.kind)).toEqual([
+      'business',
+      'business',
+      'business_agent',
+      'business_officer',
+      'business_address',
+    ]);
+    expect(plan.every((p) => p.sourceType === 'business_record')).toBe(true);
+    expect(plan.every((p) => !p.logText.includes('Oak'))).toBe(true);
+    // The only person ever searched is the user.
+    expect(plan.filter((p) => p.text.includes('"Dana Rivera"')).length).toBe(1);
+  });
+
+  it('skips the home-address search unless the user said it is on the registration', () => {
+    const plan = planBusinessSearches(
+      [{ ...biz[0]!, usesHomeAddress: false }],
+      'Dana Rivera',
+      ['412 Oak Hollow Dr'],
+      new Set(['business_records']),
+    );
+    expect(plan.some((p) => p.kind === 'business_address')).toBe(false);
   });
 });

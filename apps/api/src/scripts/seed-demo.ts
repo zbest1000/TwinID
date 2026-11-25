@@ -108,6 +108,39 @@ async function main() {
     console.log('↻ identity already present — left as-is');
   }
 
+  // Property + business records (added after the original seed, so handled separately
+  // and idempotently: an existing demo account picks them up on the next run).
+  const identForRecords = await identityRepo.getByUserId(userId);
+  let recordsAdded = false;
+  if (identForRecords) {
+    if ((await identityRepo.listProperties(identForRecords.id)).length === 0) {
+      await identityRepo.addProperty(identForRecords.id, {
+        addressLine1: '412 Oak Hollow Dr',
+        city: 'Austin',
+        state: 'TX',
+        postalCode: '78704',
+        relationship: 'own',
+        isPrimaryResidence: true,
+      });
+      recordsAdded = true;
+      console.log('✓ added demo property (street line encrypted at rest)');
+    }
+    if ((await identityRepo.listBusinesses(identForRecords.id)).length === 0) {
+      await identityRepo.addBusiness(identForRecords.id, {
+        legalName: 'Rivera Analytics LLC',
+        state: 'TX',
+        entityType: 'llc',
+        role: 'owner',
+        usesHomeAddress: true,
+        website: 'https://rivera-analytics.example',
+      });
+      recordsAdded = true;
+      console.log('✓ added demo business');
+    }
+    await consentRepo.setGrant(userId, 'property_records', true);
+    await consentRepo.setGrant(userId, 'business_records', true);
+  }
+
   // Ensure the demo has findings so the dashboard + findings page look alive.
   //
   // RESUMABLE: every step below checks what already exists and only does what is
@@ -118,9 +151,18 @@ async function main() {
   if (ident) {
     // 1. Scan (only if the account has no findings at all).
     const stats = await discoveryRepo.findingStats(ident.id);
+    const recordFindings = async () =>
+      (await findingsService.list(userId, {})).filter(
+        (f) => f.sourceType === 'property_record' || f.sourceType === 'business_record',
+      );
     if (stats.total === 0) {
       const summary = await discoveryService.scanNow(userId, {});
       console.log(`✓ ran demo discovery scan — ${summary.found} findings`);
+    } else if (recordsAdded || (await recordFindings()).length === 0) {
+      // Existing demo account: rescan once so the new property/business searches (and the
+      // government-ID mock breach) land. Everything already found is deduped.
+      const summary = await discoveryService.scanNow(userId, {});
+      console.log(`✓ rescanned for property/business records — ${summary.found} new findings`);
     } else {
       console.log(`↻ demo already has ${stats.total} findings — scan skipped`);
     }
@@ -183,6 +225,17 @@ async function main() {
       await verificationService.start(userId, brokerForRemoval.id, {});
       console.log('✓ removal showcase: 1 broker finding removed + verified');
     }
+
+    // 3b. Confirm the government-ID breach and the top property + business record as
+    // "mine" so the exposure summary shows those groups and the protect-your-ID action.
+    const fresh = await byRisk();
+    const confirmTargets = [
+      fresh.find((f) => f.sourceType === 'breach' && /government ID|social security/i.test(f.riskExplanation ?? '')),
+      fresh.filter((f) => f.sourceType === 'property_record').sort((a, b) => b.confidenceScore - a.confidenceScore)[0],
+      fresh.filter((f) => f.sourceType === 'business_record').sort((a, b) => b.confidenceScore - a.confidenceScore)[0],
+    ].filter((f): f is NonNullable<typeof f> => !!f && f.ownershipStatus === 'unreviewed');
+    for (const f of confirmTargets) await findingsService.setOwnership(userId, f.id, 'mine', {});
+    if (confirmTargets.length > 0) console.log(`✓ confirmed ${confirmTargets.length} government-ID / property / business findings as "mine"`);
 
     // 4. Put a second confirmed finding into "monitor".
     const monitorTarget = findings.filter((f) => f.ownershipStatus === 'mine' && f.id !== brokerForRemoval?.id)[1];

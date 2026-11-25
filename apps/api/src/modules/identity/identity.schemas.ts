@@ -69,6 +69,55 @@ export const schoolSchema = z.object({
   endDate: isoDate,
 });
 
+// Own identity only (§3): a business the USER owns / runs / is an officer of. Other
+// owners, officers or agents are never accepted as input.
+export const BUSINESS_ENTITY_TYPES = ['llc', 'corporation', 'sole_proprietorship', 'partnership', 'nonprofit', 'other'] as const;
+export const BUSINESS_ROLES = ['owner', 'officer', 'registered_agent', 'other'] as const;
+const usState = z
+  .string()
+  .regex(/^[A-Za-z]{2}$/, 'Use the 2-letter state code')
+  .transform((s) => s.toUpperCase());
+
+export const businessSchema = z.object({
+  legalName: z.string().trim().min(2).max(200),
+  dbaName: z.string().trim().min(1).max(200).optional(),
+  state: usState.optional(),
+  entityType: z.enum(BUSINESS_ENTITY_TYPES).optional(),
+  role: z.enum(BUSINESS_ROLES).optional(),
+  // "Is your home address on the registration?"
+  usesHomeAddress: z.boolean().optional(),
+  website: z
+    .string()
+    .trim()
+    .max(300)
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), 'Use an http(s) URL')
+    .optional(),
+});
+
+// A property the USER owns, rents or previously owned. addressLine1 is [ENC].
+export const PROPERTY_RELATIONSHIPS = ['own', 'rent', 'previously_owned'] as const;
+export const propertySchema = z.object({
+  addressLine1: z
+    .string()
+    .trim()
+    .min(3)
+    .max(200)
+    .refine((v) => /\d/.test(v) && /[A-Za-z]/.test(v), 'Enter the street address, e.g. "123 Main St"'),
+  city: z.string().trim().min(1).max(120),
+  state: usState.optional(),
+  postalCode: z
+    .string()
+    .trim()
+    .regex(/^\d{5}(?:-\d{4})?$/, 'Use a 5-digit ZIP (or ZIP+4)')
+    .optional(),
+  relationship: z.enum(PROPERTY_RELATIONSHIPS),
+  isPrimaryResidence: z.boolean().default(false),
+});
+
+export type BusinessInput = z.infer<typeof businessSchema>;
+export type PropertyInput = z.infer<typeof propertySchema>;
+
 export type CreateIdentityInput = z.infer<typeof createIdentitySchema>;
 
 // Bulk import of identity signals (from JSON or approved text-parse results).
@@ -82,6 +131,8 @@ export const importIdentitySchema = z.object({
   cities: z.array(z.object({ city: z.string().min(1).max(120), state: z.string().max(2).optional() })).max(50).optional(),
   employers: z.array(z.object({ employerName: z.string().min(1).max(200), title: z.string().max(200).optional() })).max(50).optional(),
   schools: z.array(z.object({ schoolName: z.string().min(1).max(200), degree: z.string().max(200).optional() })).max(50).optional(),
+  businesses: z.array(businessSchema).max(20).optional(),
+  properties: z.array(propertySchema).max(20).optional(),
 });
 
 export const parseTextSchema = z.object({

@@ -243,3 +243,165 @@ export function phoneQueries(e164: string): QuerySpec[] {
     .slice(0, 2)
     .map((v) => ({ text: `"${v}"`, signals: [signal] }));
 }
+
+// ── Property & business records (consent: property_records / business_records) ──
+
+export type RecordSearchKind =
+  | 'property'
+  | 'property_owner'
+  | 'tax_lien'
+  | 'business'
+  | 'business_agent'
+  | 'business_officer'
+  | 'business_address';
+
+export interface OwnProperty {
+  id: string;
+  /** Decrypted street line — sent to the search provider, NEVER logged or stored in a query row. */
+  addressLine1: string;
+  city: string;
+  state: string | null;
+}
+
+export interface OwnBusiness {
+  id: string;
+  legalName: string;
+  dbaName: string | null;
+  state: string | null;
+  usesHomeAddress: boolean | null;
+}
+
+export interface RecordSearch {
+  /** The literal query sent to the search provider (may contain the street address). */
+  text: string;
+  signals: MatchedSignal[];
+  category: 'property_records' | 'business_records';
+  sourceType: 'property_record' | 'business_record';
+  kind: RecordSearchKind;
+  /**
+   * What is stored in discovery_queries.query_text and shown as progress. Never contains
+   * the street address (identity_properties.address_line1 is encrypted at rest).
+   */
+  logText: string;
+  /** Honest, user-visible description of what is being searched. */
+  label: string;
+}
+
+const PROPERTY_LABEL = 'Property records (web search)';
+const BUSINESS_LABEL = 'Business records (web search)';
+
+/**
+ * Searches for the user's OWN properties (§3: own identity only). Per property: the
+ * street + city, and the street + the user's name (owner-name variant — the name match
+ * also accepts "Rivera, Dana"); once per identity, public lien records under the user's
+ * name. Nothing is planned without the property_records consent.
+ */
+export function planPropertySearches(
+  properties: OwnProperty[],
+  fullName: string | null,
+  granted: ReadonlySet<string>,
+): RecordSearch[] {
+  if (!granted.has('property_records')) return [];
+  const out: RecordSearch[] = [];
+  const base = { category: 'property_records' as const, sourceType: 'property_record' as const, label: PROPERTY_LABEL };
+  for (const p of properties.slice(0, MAX_PER_FIELD)) {
+    const address: MatchedSignal = { type: 'address_exact', value: p.addressLine1 };
+    const city: MatchedSignal = { type: 'location_city', value: p.city };
+    out.push({
+      ...base,
+      text: `"${p.addressLine1}" ${p.city}${p.state ? ` ${p.state}` : ''}`,
+      signals: fullName ? [address, city, { type: 'name_full', value: fullName }] : [address, city],
+      kind: 'property',
+      logText: `property:${p.id}`,
+    });
+    if (fullName) {
+      out.push({
+        ...base,
+        text: `"${p.addressLine1}" ${p.city} "${fullName}"`,
+        signals: [address, city, { type: 'name_full', value: fullName }],
+        kind: 'property_owner',
+        logText: `property:${p.id}:owner`,
+      });
+    }
+  }
+  const firstCity = properties[0]?.city;
+  if (fullName && firstCity) {
+    out.push({
+      ...base,
+      text: `"${fullName}" "tax lien" ${firstCity}`,
+      signals: [
+        { type: 'name_full', value: fullName },
+        { type: 'location_city', value: firstCity },
+      ],
+      kind: 'tax_lien',
+      logText: 'property:tax_lien',
+    });
+  }
+  return dedupeByText(out);
+}
+
+/**
+ * Searches for the user's OWN businesses: legal / DBA name + state, the registered-agent
+ * listing, the user's name next to the business (officer listings), and — when the user
+ * said their home address is on the registration — the business next to that address.
+ * Only the user's own name is ever searched; other officers or agents are never queried
+ * or extracted. Nothing is planned without the business_records consent.
+ */
+export function planBusinessSearches(
+  businesses: OwnBusiness[],
+  fullName: string | null,
+  homeAddresses: string[],
+  granted: ReadonlySet<string>,
+): RecordSearch[] {
+  if (!granted.has('business_records')) return [];
+  const out: RecordSearch[] = [];
+  const base = { category: 'business_records' as const, sourceType: 'business_record' as const, label: BUSINESS_LABEL };
+  const nameSig: MatchedSignal[] = fullName ? [{ type: 'name_full', value: fullName }] : [];
+  // A home address on a filing is exactly what we want to detect, so it is a candidate
+  // signal on every business search; match-verification keeps it only if it is there.
+  const addressSigs: MatchedSignal[] = homeAddresses
+    .slice(0, MAX_PER_FIELD)
+    .map((a) => ({ type: 'address_exact', value: a }));
+  for (const b of businesses.slice(0, MAX_PER_FIELD)) {
+    const st = b.state ? ` ${b.state}` : '';
+    const names = [b.legalName, ...(b.dbaName ? [b.dbaName] : [])];
+    names.forEach((name, i) => {
+      out.push({
+        ...base,
+        text: `"${name}"${st}`,
+        signals: [{ type: 'business_name', value: name }, ...nameSig, ...addressSigs],
+        kind: 'business',
+        logText: `business:${b.id}${i === 0 ? '' : ':dba'}`,
+      });
+    });
+    const legal: MatchedSignal = { type: 'business_name', value: b.legalName };
+    out.push({
+      ...base,
+      text: `"${b.legalName}" "registered agent"${st}`,
+      signals: [legal, ...nameSig, ...addressSigs],
+      kind: 'business_agent',
+      logText: `business:${b.id}:registered_agent`,
+    });
+    if (fullName) {
+      out.push({
+        ...base,
+        text: `"${fullName}" "${b.legalName}"`,
+        signals: [legal, ...nameSig, ...addressSigs],
+        kind: 'business_officer',
+        logText: `business:${b.id}:officer`,
+      });
+    }
+    if (b.usesHomeAddress) {
+      for (const a of homeAddresses.slice(0, 1)) {
+        out.push({
+          ...base,
+          text: `"${b.legalName}" "${a}"`,
+          signals: [legal, ...nameSig, { type: 'address_exact', value: a }],
+          kind: 'business_address',
+          logText: `business:${b.id}:home_address`,
+        });
+      }
+    }
+  }
+  return dedupeByText(out);
+}

@@ -183,7 +183,8 @@ describe('computeExposure — contributors reconcile with the score', () => {
     for (let n = 0; n < 60; n++) {
       const fs = Array.from({ length: (n * 7) % 23 }, (_, i) =>
         finding({
-          sourceType: ['broker', 'breach', 'forum', 'search_engine', 'paste'][(i + n) % 5]!,
+          sourceType: ['broker', 'breach', 'forum', 'search_engine', 'paste', 'property_record', 'business_record'][(i + n) % 7]!,
+          governmentIdExposed: (i + 2 * n) % 4 === 0,
           ownershipStatus: ['mine', 'unreviewed', 'unsure', 'not_mine'][(i * 3 + n) % 4]!,
           findingStatus: ['new', 'monitoring', 'removed', 'ignored', 'action_in_progress'][(i + 2 * n) % 5]!,
           removalVerified: (i + n) % 3 === 0,
@@ -475,3 +476,82 @@ describe('buildSummary', () => {
     expect(s.coverage).toEqual({ sourcesChecked: 12, sourcesTotal: 39, lastScanAt: '2026-03-09T00:00:00.000Z' });
   });
 });
+
+describe('government ID, property and business contributor groups', () => {
+  const mix = () => [
+    breach({ credentialExposed: false, governmentIdExposed: true, security: 90, privacy: 60 }),
+    breach({ credentialExposed: true, governmentIdExposed: true, security: 95 }),
+    breach(),
+    finding({ sourceType: 'property_record', sourceName: 'County assessor / recorder (public record)', privacy: 75 }),
+    finding({ sourceType: 'property_record', sourceName: 'Zillow', privacy: 45 }),
+    finding({ sourceType: 'business_record', sourceName: 'OpenCorporates', privacy: 55, security: 10 }),
+    finding({ sourceType: 'business_record', ownershipStatus: 'unreviewed', confidenceScore: 40, privacy: 50 }),
+    finding(),
+  ];
+
+  it('groups them with plain-language labels and still reconciles exactly with the score', () => {
+    const r = computeExposure(mix());
+    expect(100 + sumImpacts(r.contributors)).toBe(r.score);
+    const by = Object.fromEntries(r.contributors.map((c) => [c.key, c]));
+    expect(by.government_id).toMatchObject({
+      count: 2,
+      label: '2 breaches that included a government ID number',
+      severity: 'critical',
+    });
+    expect(by.breach_credentials).toMatchObject({ count: 1 });
+    expect(by.property_records).toMatchObject({ count: 2, label: '2 property records showing your homes or their ownership' });
+    expect(by.business_records).toMatchObject({ count: 1, label: '1 business record tied to you' });
+    // The unconfirmed business record waits for review like any other.
+    expect(by.needs_review).toMatchObject({ count: 1 });
+    expect(computeExposure([breach({ credentialExposed: false, governmentIdExposed: true })]).contributors[0]!.label).toBe(
+      '1 breach that included a government ID number',
+    );
+  });
+
+  it('next action: an exposed password still comes first', () => {
+    const gov = breach({ credentialExposed: false, governmentIdExposed: true });
+    const pwd = breach({ sourceName: 'Adobe' });
+    expect(selectNextAction([gov, pwd, finding()])!.kind).toBe('change_password');
+  });
+
+  it('next action: a confirmed government-ID exposure outranks broker removals until the plan is complete', () => {
+    const gov = breach({
+      credentialExposed: false,
+      governmentIdExposed: true,
+      sourceName: 'Have I Been Pwned',
+      title: 'TaxPrep breach (taxprep.example)',
+    });
+    const broker = finding({ riskScore: 99 });
+    const a = selectNextAction([broker, gov, finding({ ownershipStatus: 'unreviewed' })])!;
+    expect(a).toMatchObject({
+      kind: 'protect_government_id',
+      severity: 'critical',
+      findingId: gov.id,
+      href: '/app/protect/government-id',
+    });
+    expect(() => assertNoRemovalGuarantee(`${a.title} ${a.detail}`)).not.toThrow();
+    expect(a.detail).toMatch(/^The TaxPrep breach included a government ID number/);
+    expect(a.detail).toMatch(/^The TaxPrep breach included a government ID number/);
+    // Plan done → back to the usual order.
+    expect(selectNextAction([broker, gov], { governmentIdPlanComplete: true })!.kind).toBe('request_removal');
+    // Unconfirmed government-ID exposure does not trigger it.
+    expect(
+      selectNextAction([breach({ credentialExposed: false, governmentIdExposed: true, ownershipStatus: 'unreviewed' }), broker])!.kind,
+    ).toBe('request_removal');
+  });
+
+  it('buildSummary passes plan completion through', () => {
+    const findings = [breach({ credentialExposed: false, governmentIdExposed: true })];
+    const base = {
+      findings,
+      computed: computeExposure(findings),
+      historyRows: [],
+      everScored: true,
+      coverage: null,
+      now: new Date('2026-11-25T12:00:00Z'),
+    };
+    expect(buildSummary(base).nextAction?.kind).toBe('protect_government_id');
+    expect(buildSummary({ ...base, governmentIdPlanComplete: true }).nextAction).toBeNull();
+  });
+});
+

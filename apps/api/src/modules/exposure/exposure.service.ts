@@ -2,6 +2,8 @@ import { EXPOSURE_BANDS, exposureBandFor, type ExposureBand } from '@twinid/shar
 import * as discoveryRepo from '../discovery/discovery.repo.js';
 import { detectIndicators } from '../discovery/risk.js';
 import * as repo from './exposure.repo.js';
+import * as guidanceRepo from '../guidance/guidance.repo.js';
+import { isPlanComplete } from '../guidance/guidance.content.js';
 import {
   computeExposure,
   dailyHistory,
@@ -36,6 +38,19 @@ export interface ExposureResult {
 const HISTORY_DAYS = 90;
 const DAY_MS = 86_400_000;
 
+/** Password / government-ID exposure, read from the finding's own stored text. */
+function exposedFlags(r: repo.ExposureFindingRow): { credentialExposed: boolean; governmentIdExposed: boolean } {
+  const indicators = detectIndicators({
+    sourceType: r.sourceType ?? 'search_engine',
+    signals: [],
+    text: `${r.title ?? ''} ${r.snippet ?? ''}`,
+  });
+  return {
+    credentialExposed: (r.sourceType === 'breach' || r.sourceType === 'paste') && indicators.includes('password'),
+    governmentIdExposed: indicators.includes('government_id'),
+  };
+}
+
 /** Map DB rows to scoring inputs. Password exposure is read from the finding's own text. */
 export function toExposureFindings(rows: repo.ExposureFindingRow[]): ExposureFinding[] {
   return rows.map((r) => ({
@@ -51,13 +66,7 @@ export function toExposureFindings(rows: repo.ExposureFindingRow[]): ExposureFin
     security: r.security,
     reputation: r.reputation,
     employment: r.employment,
-    credentialExposed:
-      (r.sourceType === 'breach' || r.sourceType === 'paste') &&
-      detectIndicators({
-        sourceType: r.sourceType,
-        signals: [],
-        text: `${r.title ?? ''} ${r.snippet ?? ''}`,
-      }).includes('password'),
+    ...exposedFlags(r),
     removalVerified: r.removalVerified,
     hasOpenAction: r.hasOpenAction,
   }));
@@ -143,6 +152,8 @@ export function buildSummary(input: {
   everScored: boolean;
   coverage: ExposureSummary['coverage'];
   now: Date;
+  /** Every required step of the government-ID protection plan is done. */
+  governmentIdPlanComplete?: boolean;
 }): ExposureSummary {
   const { findings, computed, historyRows, coverage, now } = input;
   // No findings and no scan ever recorded → there is nothing to base a score on yet.
@@ -164,7 +175,7 @@ export function buildSummary(input: {
     contributors: hasScore ? computed.contributors : [],
     totals: computed.totals,
     coverage,
-    nextAction: selectNextAction(findings),
+    nextAction: selectNextAction(findings, { governmentIdPlanComplete: input.governmentIdPlanComplete ?? false }),
     history: hasScore ? dailyHistory(historyRows, now, HISTORY_DAYS) : [],
   };
 }
@@ -180,10 +191,11 @@ export async function summary(identityId: string, now = new Date()): Promise<Exp
   const everScored = before !== null;
   if (findings.length > 0 || everScored) await persist(identityId, computed, now);
 
-  const [windowRows, latestRow, coverage] = await Promise.all([
+  const [windowRows, latestRow, coverage, govSteps] = await Promise.all([
     repo.since(identityId, new Date(now.getTime() - (HISTORY_DAYS + 1) * DAY_MS)),
     repo.latest(identityId),
     repo.latestScanCoverage(identityId),
+    guidanceRepo.completedSteps(identityId, 'government-id'),
   ]);
   // If the score hasn't changed since before the window, the newest row is older than
   // the window — include it so the trend and the 7-day delta still have a baseline.
@@ -191,5 +203,13 @@ export async function summary(identityId: string, now = new Date()): Promise<Exp
     windowRows.length === 0 && latestRow
       ? [{ score: latestRow.score, computedAt: latestRow.computedAt }]
       : windowRows;
-  return buildSummary({ findings, computed, historyRows, everScored: everScored || findings.length > 0, coverage, now });
+  return buildSummary({
+    findings,
+    computed,
+    historyRows,
+    everScored: everScored || findings.length > 0,
+    coverage,
+    now,
+    governmentIdPlanComplete: isPlanComplete('government-id', govSteps),
+  });
 }

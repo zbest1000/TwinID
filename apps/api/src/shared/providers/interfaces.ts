@@ -16,8 +16,27 @@ export interface SearchResult {
   sourceType: string; // search_engine | forum | blog
 }
 
+/**
+ * Optional hint about what a query is for (property / business record searches).
+ * Real providers ignore it; the offline mock uses it to return realistic records.
+ */
+export type SearchKind =
+  | 'property'
+  | 'property_owner'
+  | 'tax_lien'
+  | 'business'
+  | 'business_agent'
+  | 'business_officer'
+  | 'business_address';
+
+export interface SearchOptions {
+  siteFilter?: string;
+  limit?: number;
+  kind?: SearchKind;
+}
+
 export interface SearchProvider {
-  search(query: string, opts?: { siteFilter?: string; limit?: number }): Promise<SearchResult[]>;
+  search(query: string, opts?: SearchOptions): Promise<SearchResult[]>;
 }
 
 export interface ScreenshotResult {

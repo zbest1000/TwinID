@@ -26,8 +26,18 @@ import * as identityRepo from '../identity/identity.repo.js';
 import * as consentRepo from '../consent/consent.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
 import * as monitoringRepo from '../monitoring/monitoring.repo.js';
-import { buildProfile, classifyWebResult, generateQueries, phoneQueries, planWebSearches } from './queries.js';
-import { normalizePhoneE164, safeHttpUrl, verifyResultSignals } from './normalize.js';
+import {
+  buildProfile,
+  classifyWebResult,
+  generateQueries,
+  phoneQueries,
+  planBusinessSearches,
+  planPropertySearches,
+  planWebSearches,
+  type RecordSearch,
+} from './queries.js';
+import { maskAddress, normalizePhoneE164, safeHttpUrl, verifyResultSignals } from './normalize.js';
+import { BUSINESS_RECORD, PROPERTY_RECORD, hostOf, matchRecordSource } from './public-records.js';
 import { DedupIndex, dedupKeys } from './dedup.js';
 import {
   isActiveStatus,
@@ -60,6 +70,8 @@ const SIGNAL_TO_ENTITY: Record<SignalType, string> = {
   employer: 'employer',
   location_city: 'location',
   school: 'school',
+  address_exact: 'address',
+  business_name: 'business',
 };
 
 /** Source types whose records are permanent history: re-finding one is not a re-listing. */
@@ -288,13 +300,15 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('Identity vanished mid-scan.');
 
-  const [emails, aliases, locations, employers, schools, phones, consents] = await Promise.all([
+  const [emails, aliases, locations, employers, schools, phones, properties, businesses, consents] = await Promise.all([
     identityRepo.listEmails(identity.id),
     identityRepo.listAliases(identity.id),
     identityRepo.listLocations(identity.id),
     identityRepo.listEmployers(identity.id),
     identityRepo.listSchools(identity.id),
     identityRepo.listPhones(identity.id),
+    identityRepo.listProperties(identity.id),
+    identityRepo.listBusinesses(identity.id),
     consentRepo.listForUser(userId),
   ]);
 
@@ -312,6 +326,13 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
   const hasPhone = phones.length > 0;
   const knownPhones = phones.map((p) => p.phoneNumber);
   const fullName = profile.fullName;
+  // The user's own street lines (decrypted in memory only). Used for match-verification
+  // and risk; never logged and never written to a query row (see RecordSearch.logText).
+  const knownAddresses = properties.map((p) => p.addressLine1);
+  const homeAddresses = properties
+    .filter((p) => p.relationship !== 'previously_owned')
+    .sort((a, b) => Number(b.isPrimaryResidence) - Number(a.isPrimaryResidence))
+    .map((p) => p.addressLine1);
 
   const suppressions = await repo.activeSuppressions(identity.id);
   const suppressed = new Set(suppressions.map((s) => `${s.signalType}:${s.signalValue}`));
@@ -325,10 +346,47 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
   const webPlan = planWebSearches(generateQueries(profile), granted);
   const breachEmails = granted.has('breach') ? profile.emails : [];
   const brokers = granted.has('data_brokers') && fullName ? capBrokers(await repo.listBrokers()) : [];
+  // Property / business records — each consent-gated inside the planners (default OFF).
+  const ownProperties = properties.map((p) => ({ id: p.id, addressLine1: p.addressLine1, city: p.city, state: p.state }));
+  const propertyPlan = planPropertySearches(ownProperties, fullName, granted);
+  const businessPlan = planBusinessSearches(
+    businesses.map((b) => ({
+      id: b.id,
+      legalName: b.legalName,
+      dbaName: b.dbaName,
+      state: b.state,
+      usesHomeAddress: b.usesHomeAddress,
+    })),
+    fullName,
+    homeAddresses,
+    granted,
+  );
+  const recordSources = propertyPlan.length + businessPlan.length > 0 ? await repo.listRecordSources() : [];
+  // One site-scoped search per known record site (with a website) per property/business.
+  const propertyCount = propertyPlan.filter((q) => q.kind === 'property').length;
+  const businessCount = businessPlan.filter((q) => q.kind === 'business_agent').length;
+  const sitesFor = (type: string, n: number) =>
+    n === 0
+      ? []
+      : capBrokers(
+          recordSources.filter(
+            (r) => r.sourceType === type && r.healthStatus !== 'down' && r.baseUrl && hostOf(r.baseUrl),
+          ),
+        );
+  const propertySites = sitesFor(PROPERTY_RECORD, propertyCount);
+  const businessSites = sitesFor(BUSINESS_RECORD, businessCount);
   const progress: ScanProgress = {
     checked: 0,
     // web searches + one breach lookup and one paste lookup per email + one search per broker
-    total: webPlan.length + breachEmails.length * 2 + brokers.length,
+    // + record searches + one site-scoped search per record site per property/business
+    total:
+      webPlan.length +
+      breachEmails.length * 2 +
+      brokers.length +
+      propertyPlan.length +
+      businessPlan.length +
+      propertySites.length * propertyCount +
+      businessSites.length * businessCount,
     currentSource: null,
     found: 0,
   };
@@ -577,6 +635,105 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
           }
           await repo.setQueryResults(dq.id, persisted);
         }
+      });
+    }
+
+    // Property / business records. Results are attributed to the registry source they
+    // came from (a known record site by host, a government host → the generic county /
+    // state-registry entry), otherwise to the web-search source. The finding's
+    // content_type is always property_record / business_record.
+    const webSourceId = propertyPlan.length + businessPlan.length > 0 ? await repo.sourceIdByType('search_engine') : null;
+    const persistRecord = async (
+      q: Pick<RecordSearch, 'sourceType' | 'signals'>,
+      queryId: string,
+      r: { url: string; title: string | null; snippet: string | null },
+      forcedSourceId?: string,
+    ) => {
+      const src = forcedSourceId ? null : matchRecordSource(r.url, q.sourceType, recordSources);
+      return persistFinding({
+        identity: identity.id,
+        userId,
+        queryId,
+        sourceId: forcedSourceId ?? src?.id ?? webSourceId,
+        sourceType: q.sourceType,
+        url: r.url,
+        title: r.title,
+        snippet: r.snippet,
+        signals: q.signals,
+        hasPhone,
+        knownPhones,
+        knownAddresses,
+        suppressed,
+        known,
+        summary,
+      });
+    };
+    const runRecordPlan = async (plan: RecordSearch[]) => {
+      for (const q of plan) {
+        await beginCall(q.label);
+        let results: Awaited<ReturnType<typeof search.search>> = [];
+        try {
+          results = await search.search(q.text, { limit: RESULTS_PER_QUERY, kind: q.kind });
+        } catch (err) {
+          summary.partial = true;
+          // Never echo the query: it may contain the street address.
+          summary.errors.push(`${q.category}: ${err instanceof Error ? err.message : 'search failed'}`);
+        }
+        endCall();
+        const dq = await repo.createQuery(jobId, q.logText, q.sourceType);
+        let persisted = 0;
+        for (const r of results) if (await persistRecord(q, dq.id, r)) persisted++;
+        await repo.setQueryResults(dq.id, persisted);
+      }
+    };
+    /** One site-scoped search per known record site, like the broker loop. */
+    const runRecordSites = async (
+      sites: typeof recordSources,
+      items: Array<{ text: string; logText: string; signals: MatchedSignal[]; kind: RecordSearch['kind'] }>,
+      sourceType: RecordSearch['sourceType'],
+      category: RecordSearch['category'],
+    ) => {
+      for (const site of sites) {
+        const siteFilter = hostOf(site.baseUrl ?? '')!;
+        for (const item of items) {
+          await beginCall(site.sourceName);
+          let results: Awaited<ReturnType<typeof search.search>> = [];
+          try {
+            results = await search.search(item.text, { siteFilter, limit: 1, kind: item.kind });
+          } catch (err) {
+            summary.partial = true;
+            summary.errors.push(`${category}:${site.sourceName}: ${err instanceof Error ? err.message : 'search failed'}`);
+          }
+          endCall();
+          const dq = await repo.createQuery(jobId, `${item.logText}:site:${site.sourceName}`, sourceType);
+          let persisted = 0;
+          for (const r of results) {
+            // Only a result actually on that site is attributed to it.
+            const onSite = hostOf(r.url) === siteFilter || (hostOf(r.url) ?? '').endsWith(`.${siteFilter}`);
+            if (await persistRecord({ sourceType, signals: item.signals }, dq.id, r, onSite ? site.id : undefined)) persisted++;
+          }
+          await repo.setQueryResults(dq.id, persisted);
+        }
+      }
+    };
+
+    if (propertyPlan.length > 0) {
+      await runCategory('property_records', async () => {
+        await runRecordPlan(propertyPlan);
+        const items = propertyPlan
+          .filter((q) => q.kind === 'property')
+          .map((q) => ({ text: q.text, logText: q.logText, signals: q.signals, kind: q.kind }));
+        await runRecordSites(propertySites, items, PROPERTY_RECORD, 'property_records');
+      });
+    }
+    if (businessPlan.length > 0) {
+      await runCategory('business_records', async () => {
+        await runRecordPlan(businessPlan);
+        // Site searches reuse the registered-agent search (legal name + state), scoped to each site.
+        const items = businessPlan
+          .filter((q) => q.kind === 'business_agent')
+          .map((q) => ({ text: q.text, logText: q.logText, signals: q.signals, kind: q.kind }));
+        await runRecordSites(businessSites, items, BUSINESS_RECORD, 'business_records');
       });
     }
   } catch (err) {
@@ -1061,6 +1218,8 @@ async function persistFinding(args: {
   hasPhone: boolean;
   /** The profile's own numbers, so risk only flags a phone that is really the user's. */
   knownPhones?: string[];
+  /** The profile's own street lines (decrypted, in memory only) for risk detection. */
+  knownAddresses?: string[];
   breachDataClasses?: string[];
   /** Skip content match-verification: the signal is provider-authoritative (breach). */
   skipContentMatch?: boolean;
@@ -1124,6 +1283,7 @@ async function persistFinding(args: {
     breachDataClasses: args.breachDataClasses,
     hasPhone: args.hasPhone && args.sourceType === 'broker',
     knownPhones: args.knownPhones,
+    knownAddresses: args.knownAddresses,
     text: `${args.title ?? ''} ${args.snippet ?? ''}`,
   });
 
@@ -1140,7 +1300,8 @@ async function persistFinding(args: {
     contentHash: keys.primary,
     entities: signals.map((s) => ({
       entityType: SIGNAL_TO_ENTITY[s.type],
-      entityValue: s.value,
+      // The street line is [ENC] on the identity — store only its masked form here.
+      entityValue: s.type === 'address_exact' ? maskAddress(s.value) : s.value,
       confidence: confidence.score,
     })),
     risk,

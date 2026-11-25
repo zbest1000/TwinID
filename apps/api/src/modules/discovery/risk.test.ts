@@ -196,3 +196,83 @@ describe('deriveRisk', () => {
     expect(r.explanation).toBe('Low risk — a public page mentions you, with no sensitive details detected.');
   });
 });
+
+describe('government ID exposure', () => {
+  it('matches the HIBP government-ID data classes case-insensitively', () => {
+    for (const cls of [
+      'Social security numbers',
+      'Government issued IDs',
+      'Passport numbers',
+      "Driver's licenses",
+      'Driver’s licenses',
+      'National identity numbers',
+      'Tax file numbers',
+      'Taxation records',
+      'SOCIAL SECURITY NUMBERS',
+    ]) {
+      expect(detectIndicators({ sourceType: 'breach', signals: [], breachDataClasses: ['Email addresses', cls] })).toContain(
+        'government_id',
+      );
+    }
+    expect(detectIndicators({ sourceType: 'breach', signals: [], breachDataClasses: ['Email addresses', 'Names'] })).not.toContain(
+      'government_id',
+    );
+  });
+
+  it('reads it back from the stored "Exposed data" snippet', () => {
+    expect(
+      detectIndicators({ sourceType: 'breach', signals: [], text: 'Exposed data: Email addresses, Social security numbers.' }),
+    ).toContain('government_id');
+  });
+
+  it('detects an SSN or ID number in result text, but not the bare words', () => {
+    expect(detectIndicators({ sourceType: 'search_engine', signals: [NAME], text: 'Dana Rivera SSN: 123-45-6789' })).toContain('government_id');
+    expect(detectIndicators({ sourceType: 'search_engine', signals: [NAME], text: 'Dana Rivera ssn ***-**-6789' })).toContain('government_id');
+    expect(detectIndicators({ sourceType: 'search_engine', signals: [NAME], text: "Driver's license no. D1234567" })).toContain('government_id');
+    expect(
+      detectIndicators({ sourceType: 'search_engine', signals: [NAME], text: 'How to protect your Social Security number' }),
+    ).not.toContain('government_id');
+  });
+});
+
+describe('property and business record indicators', () => {
+  const ADDR: MatchedSignal = { type: 'address_exact', value: '412 Oak Hollow Dr' };
+  const BIZ: MatchedSignal = { type: 'business_name', value: 'Rivera Analytics LLC' };
+
+  it('property_ownership: a property record tying the name to the address', () => {
+    const text = 'Deed record: Dana Rivera purchased 412 Oak Hollow Dr, Austin in 2019.';
+    expect(detectIndicators({ sourceType: 'property_record', signals: [NAME, ADDR], text })).toEqual(
+      expect.arrayContaining(['address', 'property_ownership']),
+    );
+    // The address alone (no name) is a home listing, not an ownership tie.
+    expect(detectIndicators({ sourceType: 'property_record', signals: [ADDR], text: '412 Oak Hollow Dr, Austin' })).not.toContain(
+      'property_ownership',
+    );
+  });
+
+  it('business_officer and home_address_on_business_record', () => {
+    expect(detectIndicators({ sourceType: 'business_record', signals: [BIZ, NAME], text: 'Managing member: Dana Rivera' })).toContain(
+      'business_officer',
+    );
+    const filing = 'Rivera Analytics LLC annual report. Principal office: 412 Oak Hollow Drive.';
+    expect(
+      detectIndicators({ sourceType: 'business_record', signals: [BIZ], text: filing, knownAddresses: ['412 Oak Hollow Dr'] }),
+    ).toContain('home_address_on_business_record');
+    expect(detectIndicators({ sourceType: 'business_record', signals: [BIZ], text: filing, knownAddresses: ['9 Elm St'] })).not.toContain(
+      'home_address_on_business_record',
+    );
+    // Only on business records.
+    expect(detectIndicators({ sourceType: 'broker', signals: [NAME], text: 'Dana Rivera' })).not.toContain('business_officer');
+  });
+
+  it('explains the new indicators in plain language', () => {
+    const r = deriveRisk({
+      sourceType: 'business_record',
+      signals: [BIZ, NAME, ADDR],
+      text: 'Rivera Analytics LLC. Managing member: Dana Rivera. Principal office: 412 Oak Hollow Dr.',
+    });
+    expect(r.indicators).toEqual(expect.arrayContaining(['home_address_on_business_record', 'business_officer']));
+    expect(r.explanation).toMatch(/home address appears on a business record/);
+    expect(r.explanation).toMatch(/owner, officer or registered agent/);
+  });
+});

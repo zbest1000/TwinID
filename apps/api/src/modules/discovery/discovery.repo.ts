@@ -30,6 +30,18 @@ export async function listBrokers() {
     );
 }
 
+/**
+ * Property / business record sources, whatever their health: a result is attributed to
+ * the site it came from even if our health probe could not reach it. Callers skip
+ * 'down' sources only for site-scoped searches.
+ */
+export async function listRecordSources() {
+  return db
+    .select()
+    .from(schema.sourceRegistry)
+    .where(inArray(schema.sourceRegistry.sourceType, ['property_record', 'business_record']));
+}
+
 /** All sources with a base URL, for the periodic health check. */
 export async function listCheckableSources() {
   return db.select().from(schema.sourceRegistry);

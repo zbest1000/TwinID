@@ -10,6 +10,8 @@ import * as importService from './import.service.js';
 import * as resumeService from './resume.service.js';
 import {
   aliasSchema,
+  businessSchema,
+  propertySchema,
   createIdentitySchema,
   emailSchema,
   employerSchema,
@@ -124,6 +126,8 @@ export async function registerIdentityRoutes(app: FastifyInstance): Promise<void
   sub('locations', locationSchema, (u, i, v, c) => identityService.addLocation(u, i, v, c));
   sub('employers', employerSchema, (u, i, v, c) => identityService.addEmployer(u, i, v, c));
   sub('schools', schoolSchema, (u, i, v, c) => identityService.addSchool(u, i, v, c));
+  sub('businesses', businessSchema, (u, i, v, c) => identityService.addBusiness(u, i, v, c));
+  sub('properties', propertySchema, (u, i, v, c) => identityService.addProperty(u, i, v, c));
 
   app.delete('/identities/:id/:table/:itemId', async (req) => {
     const user = requireVerified(req);
@@ -132,7 +136,16 @@ export async function registerIdentityRoutes(app: FastifyInstance): Promise<void
       table: string;
       itemId: string;
     };
-    const allowed = ['aliases', 'emails', 'phones', 'locations', 'employers', 'schools'] as const;
+    const allowed = [
+      'aliases',
+      'emails',
+      'phones',
+      'locations',
+      'employers',
+      'schools',
+      'businesses',
+      'properties',
+    ] as const;
     if (!(allowed as readonly string[]).includes(table)) {
       return ok({ deleted: false }, req.id);
     }

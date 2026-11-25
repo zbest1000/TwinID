@@ -21,6 +21,8 @@ export function verifyResultSignals(signals: MatchedSignal[], text: string): Mat
     if (sig.type === 'email_exact') return emailAppearsIn(v, text);
     if (sig.type === 'username_unique') return usernameAppearsIn(v, text);
     if (sig.type === 'name_full') return nameAppearsIn(v, text);
+    if (sig.type === 'address_exact') return addressAppearsIn(v, text);
+    if (sig.type === 'business_name') return businessNameAppearsIn(v, text);
     // employer / city / school: whole-word phrase ("Austin" must not match "Austintown").
     return containsWord(text, v);
   });
@@ -51,6 +53,110 @@ export function nameAppearsIn(name: string, text: string): boolean {
   if (containsWord(text, name)) return true;
   const toks = name.trim().split(/\s+/).filter(Boolean);
   return toks.length >= 2 && toks.every((t) => containsWord(text, t));
+}
+
+// ── Street addresses ────────────────────────────────────────────────────────
+
+/** USPS-style canonical abbreviations for street suffixes and directionals. */
+const ADDRESS_TOKENS: Record<string, string> = {
+  street: 'st', str: 'st', avenue: 'ave', av: 'ave', road: 'rd', drive: 'dr', lane: 'ln',
+  court: 'ct', boulevard: 'blvd', place: 'pl', terrace: 'ter', parkway: 'pkwy', highway: 'hwy',
+  circle: 'cir', square: 'sq', trail: 'trl', way: 'way', crossing: 'xing', cove: 'cv',
+  point: 'pt', ridge: 'rdg', hollow: 'holw', heights: 'hts', loop: 'loop',
+  north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw',
+  southeast: 'se', southwest: 'sw', apartment: 'apt', suite: 'ste', unit: 'unit',
+};
+
+/** Lowercase, drop punctuation, canonicalise suffixes/directionals ("Drive" ≡ "Dr."). */
+export function canonicalAddress(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[.,#]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => ADDRESS_TOKENS[t] ?? t)
+    .join(' ');
+}
+
+/**
+ * The user's street line appears in the text, tolerating "Dr" vs "Drive", punctuation
+ * and case, as a whole phrase ("12 Oak St" must not match "112 Oak St"). Unit/apartment
+ * designators after the street are ignored on the needle side.
+ */
+export function addressAppearsIn(addressLine1: string, text: string): boolean {
+  const needle = canonicalAddress(addressLine1).replace(/\s(?:apt|ste|unit)\s.*$/, '').trim();
+  if (!needle || !/\d/.test(needle)) return false;
+  return containsWord(canonicalAddress(text), needle);
+}
+
+/**
+ * Display/storage form of a street line with the house number hidden ("412 Oak Hollow
+ * Dr" → "••• Oak Hollow Dr"). finding_entities stores THIS, never the full street line,
+ * so the encrypted identity value is not copied into plaintext tables.
+ */
+export function maskAddress(addressLine1: string): string {
+  const t = addressLine1
+    .trim()
+    .replace(/\s+/g, ' ')
+    // Unit / apartment designators are as identifying as the house number.
+    .replace(/[\s,]+(?:apt|apartment|suite|ste|unit|#)\b.*$/i, '')
+    .replace(/[\s,]+#.*$/, '');
+  if (/^\d/.test(t)) return t.replace(/^\d+[A-Za-z]?(?:-\d+)?\s*/, '••• ');
+  return `••• ${t}`;
+}
+
+/**
+ * Hide the house number of the user's own street addresses inside free text (e.g. a
+ * finding title copied into an email): "412 Oak Hollow Dr, Austin" → "••• Oak Hollow Dr, Austin".
+ */
+export function maskOwnAddresses(text: string, addressLines: string[]): string {
+  let out = text;
+  for (const a of addressLines) {
+    const m = /^\s*(\d+[A-Za-z]?)\s+([^\s,]+)/.exec(a);
+    if (!m) continue;
+    const re = new RegExp(`(?<!\\d)${escapeRegExp(m[1]!)}(?=\\s+${escapeRegExp(m[2]!)}(?![\\p{L}\\p{N}]))`, 'giu');
+    out = out.replace(re, '•••');
+  }
+  return out;
+}
+
+// ── Business names ──────────────────────────────────────────────────────────
+
+const SUFFIX_TOKENS: Record<string, string> = {
+  incorporated: 'inc', corporation: 'corp', company: 'co', limited: 'ltd',
+};
+const SUFFIX_RE = /\s(?:llc|llp|pllc|lp|inc|corp|co|ltd)$/;
+
+/** Lowercase, strip punctuation, normalise entity suffixes everywhere ("L.L.C." ≡ "LLC"). */
+function canonicalBusiness(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[,'’]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\bl l c\b/g, 'llc')
+    .replace(/\bl l p\b/g, 'llp')
+    .replace(/\bp l l c\b/g, 'pllc')
+    .replace(/\bl p\b/g, 'lp')
+    .split(' ')
+    .map((t) => SUFFIX_TOKENS[t] ?? t)
+    .join(' ')
+    .trim();
+}
+
+/**
+ * The business's legal/DBA name appears in the text: the whole name (entity suffix
+ * normalised: "L.L.C." ≡ "LLC"), or — when the name without its suffix still has two or
+ * more words — that core name. A one-word core ("Acme") alone is too generic to count.
+ */
+export function businessNameAppearsIn(name: string, text: string): boolean {
+  const full = canonicalBusiness(name);
+  if (!full) return false;
+  const hay = canonicalBusiness(text);
+  if (containsWord(hay, full)) return true;
+  const core = full.replace(SUFFIX_RE, '').trim();
+  return core !== full && core.split(' ').length >= 2 && containsWord(hay, core);
 }
 
 /** Exact address only — not as the tail of a longer one ("xdana@…") or a longer domain ("….com.au"). */

@@ -17,7 +17,9 @@
  *   submitting            a send is in flight (or being recovered after a crash)
  *   not_submitted         a request exists but has not been sent yet
  *   not_requested         no removal was requested (keep / monitor)
- *   not_applicable        breach/paste data: there is no page to re-check and nothing to take down
+ *   not_applicable        breach/paste data, or a public record whose source does not
+ *                         support removal (county property records, official business
+ *                         filings): nothing that can be taken down, nothing to re-check
  *
  * No enum migration: the DB values are untouched; this is derived on read.
  */
@@ -114,6 +116,12 @@ export interface RemovalStatusInput {
   verification: { status: StoredVerificationStatus; checkedAt: Date } | null;
   jurisdiction?: string | null;
   fallbackWindowDays?: number;
+  /**
+   * The finding is a property/business public record whose registry source says removal
+   * is not supported (public-records.ts isNonRemovablePublicRecord). Set with the copy
+   * to show, e.g. publicRecordDetail(contentType).
+   */
+  publicRecordDetail?: string | null;
 }
 
 export interface RemovalStatus {
@@ -188,6 +196,16 @@ export function deriveRemovalStatus(input: RemovalStatusInput): RemovalStatus {
     return {
       ...out('not_applicable', NOT_APPLICABLE_DETAIL),
       // No broker deadline applies to breach data.
+      deadlineAt: null,
+      deadlineDays: null,
+      dayOfDeadline: null,
+    };
+  }
+
+  // 1b. A public record that cannot be removed (county records, state filings, …).
+  if (input.publicRecordDetail) {
+    return {
+      ...out('not_applicable', input.publicRecordDetail),
       deadlineAt: null,
       deadlineDays: null,
       dayOfDeadline: null,

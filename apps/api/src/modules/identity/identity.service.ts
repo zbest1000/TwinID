@@ -16,7 +16,7 @@ import * as repo from './identity.repo.js';
 const ONBOARDING_IDENTITY_READY = 'identity_signals_ready';
 
 async function fullIdentity(identityId: string) {
-  const [identity, aliases, emails, phones, locations, employers, schools, signals] =
+  const [identity, aliases, emails, phones, locations, employers, schools, businesses, properties, signals] =
     await Promise.all([
       repo.getById(identityId),
       repo.listAliases(identityId),
@@ -25,9 +25,22 @@ async function fullIdentity(identityId: string) {
       repo.listLocations(identityId),
       repo.listEmployers(identityId),
       repo.listSchools(identityId),
+      repo.listBusinesses(identityId),
+      repo.listProperties(identityId),
       repo.signalCount(identityId),
     ]);
-  return { identity, aliases, emails, phones, locations, employers, schools, signalCount: signals };
+  return {
+    identity,
+    aliases,
+    emails,
+    phones,
+    locations,
+    employers,
+    schools,
+    businesses,
+    properties,
+    signalCount: signals,
+  };
 }
 
 export async function getMyIdentity(userId: string) {
@@ -122,6 +135,12 @@ export const addEmployer = (u: string, i: string, v: Parameters<typeof repo.addE
   addSignal(u, i, 'employer', repo.addEmployer, v, c);
 export const addSchool = (u: string, i: string, v: Parameters<typeof repo.addSchool>[1], c: ReqCtx) =>
   addSignal(u, i, 'school', repo.addSchool, v, c);
+// Own identity only: the business/property must be the user's own (§3). The audit
+// entry records the row id only — never the street address.
+export const addBusiness = (u: string, i: string, v: Parameters<typeof repo.addBusiness>[1], c: ReqCtx) =>
+  addSignal(u, i, 'business', repo.addBusiness, v, c);
+export const addProperty = (u: string, i: string, v: Parameters<typeof repo.addProperty>[1], c: ReqCtx) =>
+  addSignal(u, i, 'property', repo.addProperty, v, c);
 
 export async function deleteSubResource(
   userId: string,

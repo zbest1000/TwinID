@@ -19,9 +19,9 @@ export interface GraphNode {
   id: string;
   type: 'identity' | 'signal' | 'source' | 'attribute';
   label: string;
-  signalType?: string; // signal nodes
+  signalType?: string; // signal nodes: email | phone | name | username | employer | location | school | address | business
   sourceType?: string; // source nodes
-  attrKind?: string; // attribute nodes: credential | address | dob | ssn | payment | relative | …
+  attrKind?: string; // attribute nodes: credential | address | dob | ssn | government_id | payment | relative | property | business | …
   severity?: 'high' | 'medium'; // attribute nodes
   risk?: number; // source nodes
   count?: number; // source nodes; on signal nodes = # sources exposing this signal
@@ -67,6 +67,12 @@ const ATTR_RULES: Array<{ test: RegExp; label: string; kind: string; severity: '
   { test: /passwords?/i, label: 'Password leaked', kind: 'credential', severity: 'high' },
   { test: /stealer.?log|\bmalware\b/i, label: 'Credentials stolen by malware', kind: 'malware', severity: 'high' },
   { test: /(social security|ssn)/i, label: 'SSN exposed', kind: 'ssn', severity: 'high' },
+  {
+    test: /passports?|government.?issued|driver[’']?s?\s+licen[cs]es?|national (?:id|identity)|tax (?:ids?|file|numbers?|records?)|taxation/i,
+    label: 'Government ID exposed',
+    kind: 'government_id',
+    severity: 'high',
+  },
   { test: /(credit ?cards?|payment|bank)/i, label: 'Payment info', kind: 'payment', severity: 'high' },
   { test: /security (questions?|answers?)/i, label: 'Security Q&A', kind: 'security_qa', severity: 'medium' },
   // Require the "physical" qualifier — a bare /addresses/ falsely matches "Email addresses"
@@ -176,6 +182,20 @@ export function assembleFootprintGraph(
 
     // Attributes this source reveals about you.
     const attrs: Array<{ label: string; kind: string; severity: 'high' | 'medium' }> = [];
+    // Property / business records: what the record itself reveals. Only the user's own
+    // matched signals are used — never other people named on the record.
+    const kinds = new Set(f.entities.map((e) => e.entityType));
+    if (stype === 'property_record' && kinds.has('address')) {
+      attrs.push(
+        kinds.has('name')
+          ? { label: 'Property ownership record', kind: 'property', severity: 'medium' }
+          : { label: 'Home address listed', kind: 'address', severity: 'medium' },
+      );
+    }
+    if (stype === 'business_record') {
+      if (kinds.has('address')) attrs.push({ label: 'Home address on a business record', kind: 'address', severity: 'high' });
+      if (kinds.has('name')) attrs.push({ label: 'Named as a business owner or officer', kind: 'business', severity: 'medium' });
+    }
     if (f.snippet) {
       if (stype === 'breach') {
         for (const rule of ATTR_RULES) if (rule.test.test(f.snippet)) attrs.push(rule);

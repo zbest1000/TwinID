@@ -33,6 +33,7 @@ import { registerLabelingRoutes } from './modules/labeling/labeling.routes.js';
 import { registerOsintRoutes } from './modules/osint/osint.routes.js';
 import { registerRemovalRoutes } from './modules/removal/removal.routes.js';
 import { registerAnalyticsRoutes } from './modules/analytics/analytics.routes.js';
+import { registerGuidanceRoutes } from './modules/guidance/guidance.routes.js';
 
 /**
  * API entrypoint. Security middleware is wired here so every route inherits it (§12).
@@ -151,6 +152,7 @@ export async function buildServer() {
   await registerOsintRoutes(app);
   await registerRemovalRoutes(app);
   await registerAnalyticsRoutes(app);
+  await registerGuidanceRoutes(app);
 
   return app;
 }

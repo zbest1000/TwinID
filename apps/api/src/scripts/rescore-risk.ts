@@ -26,6 +26,8 @@ const ENTITY_TO_SIGNAL: Record<string, MatchedSignal['type']> = {
   employer: 'employer',
   location: 'location_city',
   school: 'school',
+  address: 'address_exact', // stored masked; detection uses knownAddresses instead
+  business: 'business_name',
 };
 
 async function main() {
@@ -42,6 +44,7 @@ async function main() {
   let changed = 0;
   for (const identity of identities) {
     const phones = (await identityRepo.listPhones(identity.id)).map((p) => p.phoneNumber);
+    const addresses = (await identityRepo.listProperties(identity.id)).map((p) => p.addressLine1);
     const findings = await db.select().from(schema.findings).where(eq(schema.findings.identityId, identity.id));
     if (findings.length === 0) continue;
     const entities = await db
@@ -57,6 +60,7 @@ async function main() {
         sourceType: f.contentType ?? 'search_engine',
         signals,
         knownPhones: phones,
+        knownAddresses: addresses,
         text: `${f.title ?? ''} ${f.snippet ?? ''}`,
       });
       const values = {

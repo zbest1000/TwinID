@@ -28,6 +28,8 @@ export async function loadRemovalStatus(args: {
   verification: { status: string; checkedAt: Date } | null;
   steps?: Array<{ status: string; completedAt: Date | null }>;
   jurisdiction?: string | null;
+  /** Copy for a non-removable public record (see RemovalStatusInput.publicRecordDetail). */
+  publicRecordDetail?: string | null;
   now?: Date;
 }): Promise<RemovalStatus> {
   const { action } = args;
@@ -67,5 +69,6 @@ export async function loadRemovalStatus(args: {
       : null,
     jurisdiction: args.jurisdiction,
     fallbackWindowDays: config.removal.responseWindowDays,
+    publicRecordDetail: args.publicRecordDetail ?? null,
   });
 }

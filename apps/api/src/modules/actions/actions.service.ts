@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { FunnelEvent } from '@twinid/shared';
-import { notFound, forbidden, badRequest } from '../../shared/http/errors.js';
+import { AppError, notFound, forbidden, badRequest } from '../../shared/http/errors.js';
+import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
+import { guidanceTopicFor, isNonRemovablePublicRecord, publicRecordDetail } from '../discovery/public-records.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { getScreenshotProvider } from '../../shared/providers/factory.js';
@@ -48,6 +50,23 @@ export async function createAction(
   const finding = await discoveryRepo.getFinding(identity.id, findingId);
   if (!finding) throw notFound('Finding not found.');
   const source = await discoveryRepo.sourceById(finding.sourceId);
+  // Public records that cannot be removed (county property records, official business
+  // filings, portals that keep public-record pages): a removal request would be a
+  // promise we cannot keep. Refuse clearly and point at the guidance instead.
+  if (
+    (actionType === 'request_removal' || actionType === 'make_private') &&
+    isNonRemovablePublicRecord(source)
+  ) {
+    const topic = guidanceTopicFor(finding.contentType ?? source?.sourceType);
+    const message = `${source?.sourceName ?? 'This source'} does not remove this kind of public record, so TwinID will not prepare a removal request for it. ${publicRecordDetail(finding.contentType ?? source?.sourceType)}`;
+    assertNoRemovalGuarantee(message);
+    throw new AppError(400, 'removal_not_supported', message, {
+      sourceName: source?.sourceName ?? null,
+      sourceType: finding.contentType ?? source?.sourceType ?? null,
+      guidanceTopic: topic,
+      guidanceHref: topic ? `/app/protect/${topic}` : null,
+    });
+  }
   const fullName = [identity.legalFirstName, identity.legalLastName].filter(Boolean).join(' ') || null;
 
   // Name the record by its strongest matched signal so the request is actionable even
@@ -142,11 +161,15 @@ export async function detail(userId: string, actionId: string) {
   const template = evidence.find((e) => e.evidenceType === 'request_copy');
   // Honest, derived removal status (displayStatus / submittedAt / deadlineAt / …):
   // see modules/removal/removal-status.ts. Stored enum values are unchanged.
+  const source = await discoveryRepo.sourceById(finding.sourceId);
   const removalStatus = await loadRemovalStatus({
     action,
     contentType: finding.contentType,
     verification,
     steps,
+    publicRecordDetail: isNonRemovablePublicRecord(source)
+      ? publicRecordDetail(finding.contentType ?? source?.sourceType)
+      : null,
   });
   return {
     id: action.id,

@@ -69,6 +69,208 @@ const METHOD_NOTE: Record<string, string> = {
   phone: 'Opt out by phone or email to the broker; expect a slower, manual process.',
 };
 
+// Property and business record sources. Removal metadata is deliberately conservative:
+// where we could not confirm an opt-out URL it is null, and removalSupported is true
+// only where the site is known to act on removal requests. These records are often
+// copies of public records that cannot be removed at all — the notes say so plainly.
+// The two generic rows (no single website) must keep these exact names; the API matches
+// government-hosted results to them (apps/api/src/modules/discovery/public-records.ts).
+type RecordSource = {
+  sourceName: string;
+  sourceType: 'property_record' | 'business_record';
+  baseUrl: string | null;
+  removalSupported: boolean;
+  optOutUrl: string | null;
+  optOutMethod: string | null;
+  requiresId: boolean | null;
+  riskCategory: string;
+  removalNotes: string;
+};
+const RECORD_SOURCES: RecordSource[] = [
+  // ── Property ──────────────────────────────────────────────────────────────
+  {
+    sourceName: 'County assessor / recorder (public record)',
+    sourceType: 'property_record',
+    baseUrl: null,
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: null,
+    requiresId: null,
+    riskCategory: 'public_record',
+    removalNotes:
+      'County assessor and recorder offices keep ownership, deed and property-tax records. They are public by law and cannot be removed. Some states let people who qualify (for example survivors of domestic violence, or judges and police officers) shield their address through an address confidentiality program or a records-redaction request.',
+  },
+  {
+    sourceName: 'Zillow',
+    sourceType: 'property_record',
+    baseUrl: 'https://www.zillow.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'account',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Zillow keeps a page for most US homes, built from public records and past listings, and does not delete those pages on request. As the owner you can claim the home in a Zillow account to edit its details and ask for listing photos to be taken down.',
+  },
+  {
+    sourceName: 'Redfin',
+    sourceType: 'property_record',
+    baseUrl: 'https://www.redfin.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'account',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Redfin shows home pages built from public records and listing data and does not delete them on request. Owners can claim the home in a Redfin account to update its details; photo removal can be requested through Redfin support.',
+  },
+  {
+    sourceName: 'Realtor.com',
+    sourceType: 'property_record',
+    baseUrl: 'https://www.realtor.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'account',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Realtor.com keeps property pages built from public records and listings and does not delete them on request. Owners can claim the home in a Realtor.com account to edit its details.',
+  },
+  {
+    sourceName: 'BlockShopper',
+    sourceType: 'property_record',
+    baseUrl: 'https://blockshopper.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'email',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'BlockShopper publishes buyer and seller names and sale prices from public deed records. We could not confirm a self-serve opt-out. You can write to the site to ask, but it may decline because the deed record itself is public.',
+  },
+  {
+    sourceName: 'PropertyShark',
+    sourceType: 'property_record',
+    baseUrl: 'https://www.propertyshark.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'email',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'PropertyShark republishes owner names and sale, mortgage and tax data from public records. We could not confirm a removal process; you can contact the site to ask whether it will hide your name.',
+  },
+  {
+    sourceName: 'Rehold',
+    sourceType: 'property_record',
+    baseUrl: 'https://rehold.com',
+    removalSupported: true,
+    optOutUrl: null,
+    optOutMethod: 'form',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Rehold lists the residents of an address with their contact details, like a people-search site, and offers an opt-out for resident listings. Use the opt-out or privacy link on the site (we have not verified the exact URL). The address page itself stays.',
+  },
+  {
+    sourceName: 'Homemetry',
+    sourceType: 'property_record',
+    baseUrl: 'https://homemetry.com',
+    removalSupported: true,
+    optOutUrl: null,
+    optOutMethod: 'form',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Homemetry lists residents and contact details by address and accepts removal requests for resident listings. Use the removal link on the site (we have not verified the exact URL). The address page itself stays.',
+  },
+  // ── Business ──────────────────────────────────────────────────────────────
+  {
+    sourceName: 'State business registry (Secretary of State)',
+    sourceType: 'business_record',
+    baseUrl: null,
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: null,
+    requiresId: null,
+    riskCategory: 'public_record',
+    removalNotes:
+      'State business filings (formation documents, annual reports, the registered agent and the principal address) are public records and cannot be removed. To keep your home address off future filings, use a registered agent service and a commercial or virtual business address, then file an amendment. Older filings usually stay visible.',
+  },
+  {
+    sourceName: 'OpenCorporates',
+    sourceType: 'business_record',
+    baseUrl: 'https://opencorporates.com',
+    removalSupported: true,
+    optOutUrl: null,
+    optOutMethod: 'form',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'OpenCorporates republishes official company registry data. It has a request process for removing or redacting personal details such as a home address, and usually expects the official registry record to be corrected first.',
+  },
+  {
+    sourceName: 'Bizapedia',
+    sourceType: 'business_record',
+    baseUrl: 'https://www.bizapedia.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: null,
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Bizapedia republishes state business filings, including officer names and addresses. We could not confirm a removal process. The usual route is to correct the official filing and then ask the site to refresh its copy.',
+  },
+  {
+    sourceName: 'Buzzfile',
+    sourceType: 'business_record',
+    baseUrl: 'https://www.buzzfile.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: null,
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Buzzfile is a business directory built from public and commercial data. Business owners can ask for a listing to be updated; we could not confirm a removal process.',
+  },
+  {
+    sourceName: 'Dun & Bradstreet',
+    sourceType: 'business_record',
+    baseUrl: 'https://www.dnb.com',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'account',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Dun & Bradstreet keeps business credit files (D-U-N-S records). Owners can update the business details, including the address, through D&B’s own tools; deleting a business record is not generally offered.',
+  },
+  {
+    sourceName: 'SEC EDGAR',
+    sourceType: 'business_record',
+    baseUrl: 'https://www.sec.gov',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: null,
+    requiresId: null,
+    riskCategory: 'public_record',
+    removalNotes:
+      'Filings on the SEC’s EDGAR system are permanent public records and cannot be removed by request.',
+  },
+  {
+    sourceName: 'Domain registration (WHOIS / RDAP)',
+    sourceType: 'business_record',
+    baseUrl: 'https://lookup.icann.org',
+    removalSupported: false,
+    optOutUrl: null,
+    optOutMethod: 'account',
+    requiresId: null,
+    riskCategory: 'privacy',
+    removalNotes:
+      'Domain registration data can show the registrant’s name, address, phone and email. Most registrars offer a privacy or proxy service that replaces your details with the service’s; turn it on in your registrar account. Copies kept by WHOIS history sites may remain.',
+  },
+];
+
 async function main() {
   // Snapshot existing rows so seeding is idempotent (there is no unique index on
   // source_name, so a blind insert would duplicate the curated set on every rerun).
@@ -129,7 +331,26 @@ async function main() {
     }
   }
 
+  // Property / business record sources: insert once; on re-runs refresh the curated
+  // removal metadata in place (these rows are ours, not registry imports).
+  let recordsInserted = 0;
+  let recordsUpdated = 0;
+  for (const r of RECORD_SOURCES) {
+    const values = { ...r, recheckIntervalDays: 30 };
+    if (byName.has(r.sourceName.toLowerCase())) {
+      await db
+        .update(schema.sourceRegistry)
+        .set({ ...values, updatedAt: new Date() })
+        .where(eq(schema.sourceRegistry.sourceName, r.sourceName));
+      recordsUpdated++;
+    } else {
+      await db.insert(schema.sourceRegistry).values(values);
+      recordsInserted++;
+    }
+  }
+
   console.log(`Curated brokers: ${inserted} inserted, ${enriched} enriched (opt-out method + notes).`);
+  console.log(`Property/business record sources: ${recordsInserted} inserted, ${recordsUpdated} refreshed.`);
   process.exit(0);
 }
 

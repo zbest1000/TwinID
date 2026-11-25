@@ -17,6 +17,7 @@ import * as actionsRepo from '../actions/actions.repo.js';
 import { loadRemovalStatus } from '../removal/removal-status.loader.js';
 import { isNonRemovableType, NOT_APPLICABLE_DETAIL, type RemovalStatus } from '../removal/removal-status.js';
 import { classifyPage, type CheckResult, type Identifier } from './page-check.js';
+import { guidanceTopicFor, isNonRemovablePublicRecord, publicRecordDetail } from '../discovery/public-records.js';
 
 /**
  * Verification (M4 §12): re-check a finding's live page and record one of
@@ -31,7 +32,8 @@ import { classifyPage, type CheckResult, type Identifier } from './page-check.js
  *    workflow state, flagged `simulated: true`. `supportsLiveVerification()` is the
  *    single switch and is always true in production; `simulate` additionally throws
  *    there, so a simulated "removed" can never be recorded in production.
- *  - NOT APPLICABLE (breach / paste findings): there is no page to re-check — the
+ *  - NOT APPLICABLE (breach / paste findings, and property/business public records
+ *    whose registry source says removal is not supported): there is no page to re-check — the
  *    old behaviour fetched the breached site's homepage and always said
  *    "unverifiable". Nothing is fetched and no verification row is written.
  */
@@ -39,8 +41,10 @@ import { classifyPage, type CheckResult, type Identifier } from './page-check.js
 export type VerificationOutcomeStatus = CheckResult['status'] | 'not_applicable';
 
 export interface VerificationOutcome extends RemovalStatus {
-  /** Stored verification status, or 'not_applicable' for breach/paste findings (nothing stored). */
+  /** Stored verification status, or 'not_applicable' for breach/paste data and non-removable public records (nothing stored). */
   status: VerificationOutcomeStatus;
+  /** For a non-removable public record: the /guidance/:topic page with what the user can do. */
+  guidanceTopic?: string | null;
   httpStatus: number | null;
   identifyingTextPresent: boolean | null;
   checkedAt: Date;
@@ -178,6 +182,42 @@ export async function start(
       checkedAt: new Date(),
       reason: 'breach_data_not_removable',
       simulated: false,
+    };
+  }
+
+  // Public records whose source does not support removal (county property records,
+  // official business filings, …): there is no removal to verify. Say so honestly and
+  // point at the guidance, instead of fetching the page and reporting "still present".
+  const source = await discoveryRepo.sourceById(finding.sourceId);
+  if (isNonRemovablePublicRecord(source)) {
+    const detail = publicRecordDetail(finding.contentType ?? source?.sourceType);
+    assertNoRemovalGuarantee(detail);
+    const status = await loadRemovalStatus({
+      action,
+      contentType: finding.contentType,
+      verification: null,
+      publicRecordDetail: detail,
+    });
+    await writeAudit({
+      userId,
+      identityId: identity.id,
+      actor,
+      action: 'verification.not_applicable',
+      targetType: 'finding',
+      targetId: findingId,
+      justification: 'public record — removal not supported by the source',
+      ipAddress: ctx.ipAddress,
+      userAgent: ctx.userAgent,
+    });
+    return {
+      ...status,
+      status: 'not_applicable',
+      httpStatus: null,
+      identifyingTextPresent: null,
+      checkedAt: new Date(),
+      reason: 'public_record_not_removable',
+      simulated: false,
+      guidanceTopic: guidanceTopicFor(finding.contentType ?? source?.sourceType),
     };
   }
 

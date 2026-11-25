@@ -2,7 +2,12 @@ import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as repo from './consent.repo.js';
-import { CONSENT_CATEGORIES, type ConsentCategory, type UpdateConsentInput } from './consent.schemas.js';
+import {
+  CONSENT_CATEGORIES,
+  CONSENT_DESCRIPTIONS,
+  type ConsentCategory,
+  type UpdateConsentInput,
+} from './consent.schemas.js';
 
 /**
  * Consent (§2.1 #4): granular, revocable, server-enforced, fully audited. Scans
@@ -13,6 +18,10 @@ import { CONSENT_CATEGORIES, type ConsentCategory, type UpdateConsentInput } fro
 export interface ConsentState {
   category: ConsentCategory;
   granted: boolean;
+  /** Short display name for the category. */
+  label: string;
+  /** What granting this category lets TwinID do, in plain language. */
+  description: string;
 }
 
 export async function getConsent(userId: string): Promise<ConsentState[]> {
@@ -22,6 +31,7 @@ export async function getConsent(userId: string): Promise<ConsentState[]> {
   return CONSENT_CATEGORIES.map((category) => ({
     category,
     granted: byCategory.get(category) ?? false,
+    ...CONSENT_DESCRIPTIONS[category],
   }));
 }
 

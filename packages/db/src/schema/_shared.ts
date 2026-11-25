@@ -49,6 +49,9 @@ export const consentCategoryEnum = pgEnum('consent_category', [
   'blogs',
   'breach',
   'data_brokers',
+  // Property and business record searches (default OFF, like every category).
+  'property_records',
+  'business_records',
 ]);
 
 export const jobStatusEnum = pgEnum('job_status', [

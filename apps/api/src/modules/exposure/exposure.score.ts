@@ -47,6 +47,11 @@ export interface ExposureFinding {
   employment: number;
   /** A breach/paste whose exposed data includes a password (the fact only — never the value). */
   credentialExposed: boolean;
+  /**
+   * The finding exposes a government ID number (breach data classes such as "Social
+   * security numbers", or an ID number visible in the result text). Never the value.
+   */
+  governmentIdExposed?: boolean;
   /** The LATEST verification for this finding came back `verified_removed`. */
   removalVerified: boolean;
   /** An action (removal request, monitor, …) exists for this finding and isn't finished. */
@@ -151,8 +156,11 @@ export interface ExposureComputation {
 }
 
 type GroupKey =
+  | 'government_id'
   | 'breach_credentials'
   | 'breaches'
+  | 'property_records'
+  | 'business_records'
   | 'brokers'
   | 'public_posts'
   | 'web_mentions'
@@ -162,6 +170,9 @@ type GroupKey =
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const GROUP_LABEL: Record<GroupKey, (n: number) => string> = {
+  government_id: (n) => plural(n, 'breach that included a government ID number', 'breaches that included a government ID number'),
+  property_records: (n) => plural(n, 'property record showing your home or its ownership', 'property records showing your homes or their ownership'),
+  business_records: (n) => plural(n, 'business record tied to you', 'business records tied to you'),
   breach_credentials: (n) => plural(n, 'breach that exposed a password', 'breaches that exposed a password'),
   breaches: (n) => plural(n, 'breach record with your account details', 'breach records with your account details'),
   brokers: (n) => plural(n, 'active data-broker listing', 'active data-broker listings'),
@@ -176,9 +187,16 @@ function groupOf(f: ExposureFinding, state: FindingState): GroupKey {
   switch (f.sourceType) {
     case 'breach':
     case 'paste':
+      // A government ID number cannot be changed like a password, so a breach that
+      // exposed one is grouped (and labelled) by that first.
+      if (f.governmentIdExposed) return 'government_id';
       return f.credentialExposed ? 'breach_credentials' : 'breaches';
     case 'broker':
       return 'brokers';
+    case 'property_record':
+      return 'property_records';
+    case 'business_record':
+      return 'business_records';
     case 'forum':
     case 'blog':
       return 'public_posts';
@@ -189,7 +207,7 @@ function groupOf(f: ExposureFinding, state: FindingState): GroupKey {
 
 function severityFor(key: GroupKey, impact: number): ContributorSeverity {
   if (key === 'verified_removals') return 'resolved';
-  if (key === 'breach_credentials') return 'critical';
+  if (key === 'breach_credentials' || key === 'government_id') return 'critical';
   const sev: ContributorSeverity = impact <= -10 ? 'high' : impact <= -4 ? 'medium' : 'low';
   // Unconfirmed matches may not even be the user — never louder than "medium".
   if (key === 'needs_review' && sev === 'high') return 'medium';
@@ -315,7 +333,7 @@ function needsReview(f: ExposureFinding): boolean {
 // ── Next best action ─────────────────────────────────────────────────────────
 
 export interface NextAction {
-  kind: 'change_password' | 'request_removal' | 'review_findings';
+  kind: 'change_password' | 'protect_government_id' | 'request_removal' | 'review_findings';
   title: string;
   detail: string;
   severity: Exclude<ContributorSeverity, 'resolved'>;
@@ -326,15 +344,34 @@ export interface NextAction {
 
 const sourceLabel = (f: ExposureFinding) => f.sourceName?.trim() || f.title?.trim() || 'this site';
 const byId = (a: ExposureFinding, b: ExposureFinding) => a.id.localeCompare(b.id);
+/**
+ * "The Adobe breach" / "A page on Spokeo". A breach finding's source is the breach
+ * PROVIDER (e.g. Have I Been Pwned), so its name comes from the finding title
+ * ("<Breach> breach (<domain>)") instead.
+ */
+function exposedBy(f: ExposureFinding): string {
+  if (f.sourceType === 'breach' || f.sourceType === 'paste') {
+    const name = f.title?.replace(/\s+breach(?:\s*\([^)]*\))?\s*$/i, '').trim();
+    return name ? `The ${name} breach` : 'A data breach';
+  }
+  return `A page on ${sourceLabel(f)}`;
+}
+
+export interface NextActionOptions {
+  /** Every required step of the /guidance/government-id plan is marked done. */
+  governmentIdPlanComplete?: boolean;
+}
 
 /**
  * The single most valuable thing to do now. Deterministic priority:
  *   1. a confirmed breach that exposed a password and hasn't been dealt with → change it;
- *   2. the highest-risk confirmed data-broker listing with no action under way → request removal;
- *   3. findings still waiting for an ownership decision → review them;
- *   4. otherwise nothing.
+ *   2. a confirmed finding that exposed a government ID number while the government-ID
+ *      protection plan is not complete → follow the plan (/app/protect/government-id);
+ *   3. the highest-risk confirmed data-broker listing with no action under way → request removal;
+ *   4. findings still waiting for an ownership decision → review them;
+ *   5. otherwise nothing.
  */
-export function selectNextAction(findings: ExposureFinding[]): NextAction | null {
+export function selectNextAction(findings: ExposureFinding[], opts: NextActionOptions = {}): NextAction | null {
   const live = findings.filter((f) => stateOf(f) === 'confirmed' && f.findingStatus !== 'ignored');
   const untouched = (f: ExposureFinding) => !f.hasOpenAction && OPEN_STATUSES.has(f.findingStatus) && !IN_PROGRESS_STATUSES.has(f.findingStatus);
 
@@ -356,7 +393,24 @@ export function selectNextAction(findings: ExposureFinding[]): NextAction | null
     });
   }
 
-  // 2. Highest-risk confirmed broker listing with nothing under way.
+  // 2. A government ID number was exposed and the protection plan isn't done.
+  if (!opts.governmentIdPlanComplete) {
+    const gov = live
+      .filter((f) => f.governmentIdExposed)
+      .sort((a, b) => b.security - a.security || b.riskScore - a.riskScore || byId(a, b))[0];
+    if (gov) {
+      return checked({
+        kind: 'protect_government_id',
+        title: 'Protect your identity: a government ID number was exposed',
+        detail: `${exposedBy(gov)} included a government ID number, such as a Social Security number. It cannot be pulled back, but a few free steps make it much harder to misuse: freeze your credit with the three bureaus, get an IRS Identity Protection PIN, and secure your Social Security and IRS online accounts.`,
+        severity: 'critical',
+        findingId: gov.id,
+        href: '/app/protect/government-id',
+      });
+    }
+  }
+
+  // 3. Highest-risk confirmed broker listing with nothing under way.
   const broker = live
     .filter((f) => f.sourceType === 'broker' && untouched(f))
     .sort((a, b) => b.riskScore - a.riskScore || b.privacy - a.privacy || byId(a, b))[0];
@@ -372,7 +426,7 @@ export function selectNextAction(findings: ExposureFinding[]): NextAction | null
     });
   }
 
-  // 3. Ownership decisions outstanding.
+  // 4. Ownership decisions outstanding.
   const pending = findings
     .filter(needsReview)
     .sort((a, b) => b.confidenceScore - a.confidenceScore || b.riskScore - a.riskScore || byId(a, b));

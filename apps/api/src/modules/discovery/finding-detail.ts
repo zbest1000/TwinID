@@ -48,6 +48,8 @@ export const ENTITY_LABEL: Record<string, string> = {
   location: 'city',
   school: 'school',
   phone: 'phone',
+  address: 'street address',
+  business: 'business',
 };
 
 /**
@@ -72,6 +74,7 @@ export function maskSignal(type: string, value: string): string {
     return d.length >= 4 ? `***-${d.slice(-4)}` : v;
   }
   if (type === 'username') return v.length > 2 ? `${v.slice(0, 2)}***` : v;
+  // 'address' entities are stored already masked (house number hidden) — see maskAddress.
   return v;
 }
 
@@ -141,9 +144,22 @@ export interface ProfileSignalTypes {
   employer: boolean;
   location: boolean;
   school: boolean;
+  /** Only passed for property / business record findings (noise on ordinary web pages). */
+  address?: boolean;
+  business?: boolean;
 }
 
-const UNMATCHED_ORDER: Array<keyof ProfileSignalTypes> = ['email', 'phone', 'username', 'name', 'employer', 'location', 'school'];
+const UNMATCHED_ORDER: Array<keyof ProfileSignalTypes> = [
+  'email',
+  'phone',
+  'username',
+  'name',
+  'address',
+  'business',
+  'employer',
+  'location',
+  'school',
+];
 
 /**
  * Details the user HAS on their profile that did NOT appear in this result. This is

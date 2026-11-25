@@ -24,16 +24,16 @@ apps/
                   security, billing, admin, labeling). Dark/light design system
                   (apps/web/DESIGN.md), app shell with sidebar + command palette.
                   Being rebuilt page by page — counts move.
-  api/            Fastify modular monolith — 92 method+path endpoints
+  api/            Fastify modular monolith — 98 method+path endpoints
     src/modules/  account, actions, admin, analytics, auth, billing, consent,
-                  discovery, exposure, identity, labeling, monitoring, osint, pwned,
-                  removal, reporting, verification
+                  discovery, exposure, guidance, identity, labeling, monitoring, osint,
+                  pwned, removal, reporting, verification
     src/shared/   audit, auth, authz (RBAC + CSRF), crypto, events, http, jobs,
                   providers, storage, guardrails
     src/worker.ts BullMQ worker (JOBS_MODE=redis only)
 packages/
-  db/             Drizzle schema + migrations + broker seed (35 curated brokers;
-                  optional CA DELETE Act registry import)
+  db/             Drizzle schema + migrations + broker seed (35 curated brokers +
+                  15 property/business record sources; optional CA DELETE Act registry import)
   shared/         API envelope, confidence engine, risk engine, bands, §9 benchmark
   jobs/           Queue names + per-queue retry policy (shared by API and worker)
 infra/            docker-compose: Postgres 16 + pgvector (host port 5433), Redis,
@@ -139,6 +139,24 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
   (`/actions/:id/evidence/upload`), résumé uploads (PDF/DOCX, text-only extraction).
 - **Account**: JSON export, import, and self-service deletion with a 7-day grace period
   and scheduled purge.
+- **Property, business and government-ID exposure.** The identity profile takes the
+  user's own businesses (`/identities/:id/businesses`) and properties
+  (`/identities/:id/properties`; the street line is field-encrypted). With the
+  `property_records` / `business_records` consents (default off) a scan searches for
+  the user's addresses (street + city, street + own name, public lien records under the
+  name) and businesses (legal/DBA name + state, registered agent, own name + business,
+  business + home address), plus site-scoped searches on known record sites. Results are
+  verified (the address / business name must appear in the text), scored with the
+  `address_exact` / `business_name` signals, and attributed to registry sources
+  (property portals, county records, state registries, OpenCorporates, EDGAR, WHOIS …)
+  with honest removal metadata. New risk indicators: `property_ownership`,
+  `home_address_on_business_record`, `business_officer`; `government_id` now reads the
+  HIBP government-ID data classes and ID-number patterns in text. The exposure summary
+  adds `government_id`, `property_records` and `business_records` contributor groups and
+  a `protect_government_id` next action. `GET /guidance/:topic` serves step-by-step
+  guidance (`government-id`, `tax-identity`, `property-records`, `business-records`)
+  with per-user step completion. The message throughout: **find it, show what it
+  exposes, remove the copies that can be removed.**
 
 ## Known limits (be honest about these)
 
@@ -155,6 +173,18 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 - Dependency advisories are open (`pnpm audit --prod`: 3 critical, 36 high on
   2026-11-25); the CI audit job is report-only.
 - OpenSearch is provisioned in compose but unused.
+- Public records usually cannot be removed. County property records, state business
+  filings and SEC filings stay public; removal requests for registry sources marked
+  non-removable are refused (`removal_not_supported`) and verification reports
+  `not_applicable` with guidance instead. Removal metadata for property/business sites
+  is conservative: opt-out URLs we could not confirm are null.
+- TwinID never asks for or stores an SSN, and IRS records are not public: tax-identity
+  "checks" are limited to breach data classes, public lien records found by search, and
+  guidance. Government-ID exposure in breaches depends on the breach provider's data
+  classes (the keyless HIBP catalogue when a real breach source is configured).
+- Property/business searches run through the general search provider (no paid record
+  vendor), so coverage depends on what the search index has; site-scoped record searches
+  skip sources the health check marks `down`.
 
 ## Security
 

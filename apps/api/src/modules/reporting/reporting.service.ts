@@ -3,6 +3,7 @@ import { notFound } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
+import { maskOwnAddresses } from '../discovery/normalize.js';
 import { getEmailProvider } from '../../shared/providers/factory.js';
 import type { EmailMessage } from '../../shared/providers/interfaces.js';
 import type { ReqCtx } from '../auth/auth.service.js';
@@ -90,13 +91,17 @@ function describeExposure(exposure: ExposureTrend): string {
 
 export async function renderDigestEmail(userId: string): Promise<EmailMessage> {
   const raw = await weeklyReport(userId);
+  // Property-record titles quote the user's own street address; email is a weaker
+  // channel than the app, so the house number is hidden there.
+  const identity = await identityRepo.getByUserId(userId);
+  const ownAddresses = identity ? (await identityRepo.listProperties(identity.id)).map((p) => p.addressLine1) : [];
   // Finding titles are third-party page text: one that happens to contain a
   // prohibited phrase must not block the whole digest — drop that title instead.
   const report = {
     ...raw,
     topRisks: raw.topRisks.map((r) => ({
       ...r,
-      title: safeCopy(r.title ?? 'Untitled finding', 'Untitled finding'),
+      title: maskOwnAddresses(safeCopy(r.title ?? 'Untitled finding', 'Untitled finding'), ownAddresses),
     })),
   };
   const to = await repo.userEmail(userId);

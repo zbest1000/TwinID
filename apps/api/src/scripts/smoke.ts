@@ -154,6 +154,38 @@ async function main() {
   assert(!phoneRows[0]!.phoneNumber.includes('5125550199'), 'plaintext phone leaked to DB!');
   console.log('✓ phone number encrypted at rest (no plaintext in DB)');
 
+  // 6b. Own property + business (property street line is [ENC]). Consent for property /
+  // business records is NOT granted yet — the first scan must not search for them.
+  res = await app.inject({
+    method: 'POST',
+    url: `/identities/${identityId}/properties`,
+    cookies,
+    payload: { addressLine1: '412 Oak Hollow Dr', city: 'Austin', state: 'tx', postalCode: '78704', relationship: 'own', isPrimaryResidence: true },
+  });
+  assert(res.statusCode === 201, `add property failed: ${res.statusCode} ${res.body}`);
+  const snapProps = res.json().data.properties as Array<{ id: string; addressLine1: string; state: string | null }>;
+  assert(snapProps.length === 1 && snapProps[0]!.addressLine1 === '412 Oak Hollow Dr', `property not in snapshot: ${res.body}`);
+  assert(snapProps[0]!.state === 'TX', 'state should be normalised to upper case');
+  res = await app.inject({
+    method: 'POST',
+    url: `/identities/${identityId}/businesses`,
+    cookies,
+    payload: { legalName: 'Rivera Analytics LLC', state: 'TX', entityType: 'llc', role: 'owner', usesHomeAddress: true },
+  });
+  assert(res.statusCode === 201, `add business failed: ${res.statusCode} ${res.body}`);
+  const snap = res.json().data as { businesses: Array<{ legalName: string }>; signalCount: number };
+  assert(snap.businesses.length === 1 && snap.businesses[0]!.legalName === 'Rivera Analytics LLC', 'business not in snapshot');
+  res = await app.inject({
+    method: 'POST',
+    url: `/identities/${identityId}/properties`,
+    cookies,
+    payload: { addressLine1: 'no number here', city: 'Austin', relationship: 'own' },
+  });
+  assert(res.statusCode === 400, `a street line without a number should be 400, got ${res.statusCode}`);
+  const propRows = await db.select().from(schema.identityProperties).where(eq(schema.identityProperties.identityId, identityId));
+  assert(propRows[0] && !propRows[0].addressLine1.includes('Oak Hollow'), 'plaintext street address leaked to DB!');
+  console.log(`✓ property (street line encrypted at rest) + business added; snapshot signalCount ${snap.signalCount}`);
+
   // 7. Consent toggle
   res = await app.inject({
     method: 'PATCH',
@@ -190,6 +222,18 @@ async function main() {
   console.log(
     `✓ scan (async job) produced ${scan.found} findings over ${scanJob.progress.total} source checks (exposure ${scan.exposureScore})`,
   );
+
+  // Consent gating: no property/business record queries (or findings) without consent.
+  const firstQueries = await db
+    .select({ sourceType: schema.discoveryQueries.sourceType, queryText: schema.discoveryQueries.queryText })
+    .from(schema.discoveryQueries)
+    .where(eq(schema.discoveryQueries.jobId, scanJobId));
+  assert(
+    !firstQueries.some((q) => q.sourceType === 'property_record' || q.sourceType === 'business_record'),
+    'property/business queries ran without consent',
+  );
+  assert(!firstQueries.some((q) => q.queryText.includes('Oak Hollow')), 'a street address was written to a query row');
+  console.log('✓ consent gating: no property/business record searches before consent');
 
   // A job id that is not the caller's → 404 (covers malformed ids too).
   res = await app.inject({ method: 'GET', url: '/discover/jobs/not-a-job', cookies });
@@ -448,6 +492,72 @@ async function main() {
   assert(typeof report.newFindings === 'number' && Array.isArray(report.topRisks), 'bad weekly report');
   console.log(`✓ weekly report (new ${report.newFindings}, topRisks ${report.topRisks.length})`);
 
+  // 7e-2. Property / business records after consent.
+  res = await app.inject({ method: 'GET', url: '/consent', cookies });
+  const consentList = res.json().data as Array<{ category: string; granted: boolean; label: string; description: string }>;
+  for (const cat of ['property_records', 'business_records']) {
+    const c = consentList.find((x) => x.category === cat);
+    assert(c && c.granted === false && c.description.length > 0, `consent ${cat} should exist, default off, with a description`);
+  }
+  res = await app.inject({ method: 'PATCH', url: '/consent', cookies, payload: { property_records: true, business_records: true } });
+  assert(res.statusCode === 200, `record consent failed: ${res.body}`);
+  const recordJobId = await startScan(cookies);
+  const recordJob = await pollScan(recordJobId, cookies);
+  assert(recordJob.status === 'completed' && recordJob.summary, `record scan failed: ${JSON.stringify(recordJob)}`);
+  assert(recordJob.progress.checked === recordJob.progress.total, 'record scan progress should end at checked == total');
+  const recordQueries = await db
+    .select({ queryText: schema.discoveryQueries.queryText })
+    .from(schema.discoveryQueries)
+    .where(eq(schema.discoveryQueries.jobId, recordJobId));
+  assert(!recordQueries.some((q) => q.queryText.includes('Oak Hollow')), 'a street address was written to a query row');
+  type RecordRow = { id: string; sourceType: string; sourceName: string | null; matchedSignals: Array<{ type: string; value: string }> };
+  res = await app.inject({ method: 'GET', url: '/findings?sourceType=property_record&limit=200', cookies });
+  const propertyFindings = res.json().data as RecordRow[];
+  res = await app.inject({ method: 'GET', url: '/findings?sourceType=business_record&limit=200', cookies });
+  const businessFindings = res.json().data as RecordRow[];
+  assert(propertyFindings.length > 0 && propertyFindings.every((f) => f.sourceType === 'property_record'), 'no property findings after consent');
+  assert(businessFindings.length > 0 && businessFindings.every((f) => f.sourceType === 'business_record'), 'no business findings after consent');
+  assert(
+    propertyFindings.every((f) => f.matchedSignals.every((m) => m.type !== 'address' || !/\d/.test(m.value))),
+    'address signal should be masked (no house number)',
+  );
+  console.log(`✓ after consent: ${propertyFindings.length} property + ${businessFindings.length} business findings`);
+
+  // A county record cannot be removed: detail says so, removal is refused, verification is honest.
+  let countyId: string | null = null;
+  for (const f of propertyFindings) {
+    res = await app.inject({ method: 'GET', url: `/findings/${f.id}`, cookies });
+    const d = res.json().data as { nonRemovablePublicRecord: boolean; guidanceTopic: string | null; risk: { indicators: string[] }; source: { removalSupported: boolean } | null };
+    if (d.nonRemovablePublicRecord) {
+      assert(d.guidanceTopic === 'property-records' && d.source?.removalSupported === false, `bad public-record detail: ${res.body}`);
+      countyId = f.id;
+      break;
+    }
+  }
+  assert(countyId, 'no non-removable public property record found');
+  res = await app.inject({ method: 'POST', url: '/actions', cookies, payload: { findingId: countyId, actionType: 'request_removal' } });
+  assert(res.statusCode === 400 && res.json().error.code === 'removal_not_supported', `removal should be refused: ${res.statusCode} ${res.body}`);
+  assert(res.json().error.details.guidanceTopic === 'property-records', `refusal should point at guidance: ${res.body}`);
+  res = await app.inject({ method: 'POST', url: '/verification/start', cookies, payload: { findingId: countyId } });
+  const pv = res.json().data as { status: string; displayStatus: string; reason: string; guidanceTopic: string };
+  assert(pv.status === 'not_applicable' && pv.reason === 'public_record_not_removable' && pv.guidanceTopic === 'property-records', `bad public-record verification: ${res.body}`);
+  console.log('✓ public record: removal refused (removal_not_supported) and verification is not_applicable');
+
+  // Guidance content + per-user step completion.
+  res = await app.inject({ method: 'GET', url: '/guidance/government-id', cookies });
+  const g0 = res.json().data as { topic: string; steps: Array<{ id: string }>; completed: string[]; planComplete: boolean; limits: string[] };
+  assert(res.statusCode === 200 && g0.topic === 'government-id' && g0.steps.length > 0 && g0.completed.length === 0, `guidance failed: ${res.body}`);
+  res = await app.inject({ method: 'POST', url: '/guidance/government-id/steps/credit-freeze/complete', cookies });
+  assert(res.statusCode === 200 && (res.json().data.completed as string[]).includes('credit-freeze'), `step complete failed: ${res.body}`);
+  res = await app.inject({ method: 'DELETE', url: '/guidance/government-id/steps/credit-freeze/complete', cookies });
+  assert(res.statusCode === 200 && (res.json().data.completed as string[]).length === 0, `step undo failed: ${res.body}`);
+  res = await app.inject({ method: 'POST', url: '/guidance/government-id/steps/credit-freeze/complete', cookies });
+  res = await app.inject({ method: 'GET', url: '/guidance/not-a-topic', cookies });
+  assert(res.statusCode === 404, `unknown topic should be 404, got ${res.statusCode}`);
+  res = await app.inject({ method: 'POST', url: '/guidance/government-id/steps/nope/complete', cookies });
+  assert(res.statusCode === 404, `unknown step should be 404, got ${res.statusCode}`);
+  console.log('✓ guidance: content served, step completion + undo audited');
+
   // 7f. Billing — simulated upgrade completes the activation funnel (M4)
   res = await app.inject({ method: 'POST', url: '/billing/checkout', cookies });
   assert(res.statusCode === 200, `checkout failed: ${res.body}`);
@@ -476,6 +586,11 @@ async function main() {
     'auth.email_verified',
     'auth.mfa_enabled',
     'identity.create',
+    'identity.add_property',
+    'identity.add_business',
+    'guidance.step_complete',
+    'guidance.step_undo',
+    'verification.not_applicable',
     'consent.grant',
     'discovery.start',
     'finding.ownership.mine',

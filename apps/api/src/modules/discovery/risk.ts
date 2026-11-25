@@ -1,4 +1,5 @@
 import { compositeRisk, riskBandFor, type RiskSubScores, type MatchedSignal } from '@twinid/shared';
+import { addressAppearsIn } from './normalize.js';
 
 /**
  * Risk derivation (§8). Six sub-scores + a plain-language explanation, driven by the
@@ -14,7 +15,7 @@ import { compositeRisk, riskBandFor, type RiskSubScores, type MatchedSignal } fr
  */
 
 export interface RiskInput {
-  sourceType: string; // search_engine | forum | blog | broker | breach | paste
+  sourceType: string; // search_engine | forum | blog | broker | breach | paste | property_record | business_record
   /** Signals the match-verification stage confirmed are present in this result. */
   signals: MatchedSignal[];
   breachDataClasses?: string[];
@@ -25,6 +26,8 @@ export interface RiskInput {
   hasPhone?: boolean;
   /** The user's own phone numbers (any format), to recognise them or their masked tail in `text`. */
   knownPhones?: string[];
+  /** The user's own street lines (address line 1, decrypted in memory) to recognise in `text`. */
+  knownAddresses?: string[];
   /** Result content (title + snippet) for §8 indicator detection. */
   text?: string;
 }
@@ -45,7 +48,10 @@ export type RiskIndicatorKey =
   | 'security_qa'
   | 'government_id'
   | 'payment'
-  | 'heated_language';
+  | 'heated_language'
+  | 'property_ownership'
+  | 'home_address_on_business_record'
+  | 'business_officer';
 
 export interface RiskResult extends RiskSubScores {
   overall: number;
@@ -79,6 +85,14 @@ const SOURCE_PRIOR: Record<string, { add: Weights; reason: string }> = {
     reason: 'public forum content is tied to your identity',
   },
   blog: { add: { reputation: 25 }, reason: 'a public post mentions you' },
+  property_record: {
+    add: { privacy: 25 },
+    reason: 'a property record links a home to you; county records like this generally stay public',
+  },
+  business_record: {
+    add: { privacy: 15 },
+    reason: 'a public business record lists details about a business you run',
+  },
 };
 const DEFAULT_PRIOR: Weights = { privacy: 15, reputation: 10 };
 
@@ -90,14 +104,33 @@ const INDICATORS: Array<{ key: RiskIndicatorKey; add: Weights; reason: string }>
     add: { security: 40 },
     reason: 'a password for this account was exposed (it is never shown here)',
   },
-  { key: 'government_id', add: { security: 35, privacy: 30 }, reason: 'it exposes a government ID number' },
+  {
+    key: 'government_id',
+    add: { security: 35, privacy: 30 },
+    reason: 'it exposes a government ID number (such as a Social Security, passport, driver’s licence or tax ID number), which can be used to open accounts in your name',
+  },
   { key: 'payment', add: { security: 30, privacy: 10 }, reason: 'it exposes payment or bank details' },
   { key: 'security_qa', add: { security: 20 }, reason: 'it exposes security questions and answers' },
+  {
+    key: 'home_address_on_business_record',
+    add: { privacy: 30, family: 10 },
+    reason: 'your home address appears on a business record, which is public and widely copied by business directories',
+  },
   { key: 'address', add: { privacy: 30, family: 10 }, reason: 'it shows a street address' },
+  {
+    key: 'property_ownership',
+    add: { privacy: 25, family: 10 },
+    reason: 'it ties your name to a property address, which shows where you live or own a home',
+  },
   { key: 'phone', add: { privacy: 25, security: 10 }, reason: 'it shows your phone number' },
   { key: 'dob', add: { privacy: 20, security: 15 }, reason: 'it exposes a date of birth' },
   { key: 'email', add: { privacy: 15, security: 10 }, reason: 'it shows your email address' },
   { key: 'relatives', add: { family: 40, privacy: 10 }, reason: 'it names relatives or household members' },
+  {
+    key: 'business_officer',
+    add: { privacy: 10, security: 10, employment: 5 },
+    reason: 'it names you as an owner, officer or registered agent of a business (useful for impersonation and social engineering)',
+  },
   {
     key: 'employer',
     add: { employment: 30, security: 10 },
@@ -153,13 +186,30 @@ const DOB_RE = new RegExp(
 );
 const AGE_RE = /\b(?:age[ds]?\s*:?\s*\d{1,3}|\d{1,3}\s*(?:years?|yrs?)[\s-]old)\b/i;
 const RELATIVES_RE = /\b(?:related to|relatives?|family members?|household members?|associated (?:persons?|people|with))\b/i;
+/**
+ * A government ID number visible in result text: a full or masked SSN pattern, or an ID
+ * keyword immediately followed by a number. The bare words ("social security") are not
+ * enough — articles about identity theft use them constantly.
+ */
+const GOV_ID_TEXT_RES = [
+  /(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])/,
+  /(?<![\w*•])(?:x{3}|\*{3}|•{3})-(?:x{2}|\*{2}|•{2})-\d{4}\b/i,
+  /\b(?:ssn|social security (?:number|no\.?|#)|tax ?payer id(?:entification)? (?:number|no\.?)|itin|driver[’']?s licen[cs]e (?:number|no\.?|#)|passport (?:number|no\.?|#))\s*[:#]?\s*(?=[A-Za-z0-9*•-]*\d)[A-Za-z0-9*•][A-Za-z0-9*•-]{3,}/i,
+];
+
 const HEATED_RE = /\b(damn|idiot|hate[sd]?|stupid|screw (?:you|them|this)|wtf|sucks|moron|scam(?:mer)?|liar)\b/i;
 
 /** Breach/paste exposed-data categories (provider labels such as HIBP data classes). */
 const BREACH_CLASS_RULES: Array<{ test: RegExp; key: RiskIndicatorKey }> = [
   { test: /passwords?|credentials?|stealer.?log/i, key: 'password' },
   { test: /security (?:questions?|answers?)|secret (?:questions?|answers?)/i, key: 'security_qa' },
-  { test: /social security|\bssn\b|passport|government.?issued|national id|driver'?s? licen[cs]e|tax (?:id|number)/i, key: 'government_id' },
+  // HIBP labels include "Social security numbers", "Government issued IDs", "Passport
+  // numbers", "Driver's licenses", "National identity numbers", "Tax file numbers" and
+  // "Taxation records"; matched case-insensitively, straight or curly apostrophe.
+  {
+    test: /social security|\bssns?\b|passports?|government.?issued|national (?:id|identity|insurance)|driver[’']?s?\s+licen[cs]es?|tax (?:ids?|file|numbers?|records?|returns?)|taxation|\bitins?\b/i,
+    key: 'government_id',
+  },
   { test: /credit ?cards?|debit ?cards?|payment|bank account|\biban\b/i, key: 'payment' },
   // The "physical" qualifier matters: a bare /address/ matches "Email addresses" and
   // "IP addresses", which nearly every breach lists.
@@ -219,6 +269,11 @@ export function ownPhoneIn(text: string, knownPhones: string[]): boolean {
   return false;
 }
 
+/** Is one of the user's own street lines present in the text (suffix/punctuation tolerant)? */
+export function ownAddressIn(text: string, knownAddresses: string[]): boolean {
+  return !!text && knownAddresses.some((a) => addressAppearsIn(a, text));
+}
+
 /** The §8 indicators detectable in this finding, in catalogue order. */
 export function detectIndicators(input: RiskInput): RiskIndicatorKey[] {
   const text = input.text ?? '';
@@ -240,7 +295,20 @@ export function detectIndicators(input: RiskInput): RiskIndicatorKey[] {
     found.add('phone_unconfirmed');
   }
 
-  if (ADDRESS_RES.some((re) => re.test(text))) found.add('address');
+  const addressInText = ADDRESS_RES.some((re) => re.test(text));
+  if (addressInText || has('address_exact')) found.add('address');
+  if (GOV_ID_TEXT_RES.some((re) => re.test(text))) found.add('government_id');
+
+  // Property / business records about the user's OWN property and business.
+  if (input.sourceType === 'property_record' && has('name_full') && (has('address_exact') || addressInText)) {
+    found.add('property_ownership');
+  }
+  if (input.sourceType === 'business_record') {
+    if (has('name_full')) found.add('business_officer');
+    if (has('address_exact') || ownAddressIn(text, input.knownAddresses ?? [])) {
+      found.add('home_address_on_business_record');
+    }
+  }
   if (DOB_RE.test(text)) found.add('dob');
   else if (AGE_RE.test(text)) found.add('age');
   if (RELATIVES_RE.test(text)) found.add('relatives');

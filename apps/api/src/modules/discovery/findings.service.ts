@@ -16,6 +16,11 @@ import * as repo from './discovery.repo.js';
 import { assembleFootprintGraph } from './footprint.js';
 import { detectIndicators } from './risk.js';
 import {
+  guidanceTopicFor,
+  isNonRemovablePublicRecord,
+  publicRecordDetail,
+} from './public-records.js';
+import {
   CLOSED_ACTION_STATUSES,
   ENTITY_LABEL,
   actionsFor,
@@ -54,7 +59,10 @@ function toListItem(r: ListRow) {
     snippet: r.snippet,
     // The user's own emails / phones masked — prefer this for display.
     maskedSnippet: maskSnippet(r.snippet, r.entities),
-    sourceType: r.sourceType,
+    // The finding's own content type (what the result IS: broker | breach | paste |
+    // property_record | business_record | …), falling back to the registry source's type.
+    // GET /findings?sourceType= filters on the same value.
+    sourceType: r.contentType ?? r.sourceType,
     sourceName: r.sourceName,
     confidenceScore: r.confidenceScore,
     confidenceBand: bandFor(r.confidenceScore),
@@ -108,6 +116,8 @@ const ENTITY_TO_SIGNAL: Record<string, MatchedSignal['type']> = {
   employer: 'employer',
   location: 'location_city',
   school: 'school',
+  address: 'address_exact',
+  business: 'business_name',
 };
 
 /** Everything the finding detail drawer needs, in one own-identity read. */
@@ -116,8 +126,21 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
   const finding = await repo.getFinding(identity.id, id);
   if (!finding) throw notFound('Finding not found.');
 
-  const [entities, source, riskRow, actions, verifications, emails, phones, aliases, employers, locations, schools] =
-    await Promise.all([
+  const [
+    entities,
+    source,
+    riskRow,
+    actions,
+    verifications,
+    emails,
+    phones,
+    aliases,
+    employers,
+    locations,
+    schools,
+    properties,
+    businesses,
+  ] = await Promise.all([
       repo.entitiesFor(id),
       repo.sourceById(finding.sourceId),
       riskRowFor(id),
@@ -129,6 +152,8 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
       identityRepo.listEmployers(identity.id),
       identityRepo.listLocations(identity.id),
       identityRepo.listSchools(identity.id),
+      identityRepo.listProperties(identity.id),
+      identityRepo.listBusinesses(identity.id),
     ]);
 
   await emitEvent(FunnelEvent.REVIEWED_FIRST_FINDING, { userId, sessionId: ctx.sessionId }, {
@@ -142,6 +167,14 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
   const matchedTypes = new Set(entities.map((e) => e.entityType));
   const openAction = actions.find((a) => !CLOSED_ACTION_STATUSES.has(a.actionStatus)) ?? null;
   const latestAction = actions[0] ?? null;
+  const nonRemovable = isNonRemovablePublicRecord(source);
+  const indicators = detectIndicators({
+    sourceType: sourceType ?? 'search_engine',
+    signals,
+    knownPhones: phones.map((p) => p.phoneNumber),
+    knownAddresses: properties.map((p) => p.addressLine1),
+    text: `${finding.title ?? ''} ${finding.snippet ?? ''}`,
+  });
   const actionView = (a: (typeof actions)[number]) => ({
     id: a.id,
     actionType: a.actionType,
@@ -172,6 +205,10 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
       employer: employers.length > 0,
       location: locations.length > 0,
       school: schools.length > 0,
+      // Record findings only: a property record is checked for the address, a business
+      // record for the business and the (home) address.
+      ...(sourceType === 'property_record' ? { address: properties.length > 0 } : {}),
+      ...(sourceType === 'business_record' ? { address: properties.length > 0, business: businesses.length > 0 } : {}),
     }),
     // The engine stores only the signals that matched; it does not record contradicting
     // evidence (e.g. a different city on the page), so this is always empty for now.
@@ -194,13 +231,16 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
           }
         : null,
       // What this finding exposes, re-derived from its stored text + matched signals.
-      indicators: detectIndicators({
-        sourceType: sourceType ?? 'search_engine',
-        signals,
-        knownPhones: phones.map((p) => p.phoneNumber),
-        text: `${finding.title ?? ''} ${finding.snippet ?? ''}`,
-      }),
+      indicators,
     },
+    // Public records (county property records, official business filings, …) whose
+    // registry entry says removal is not supported: removal requests are refused and
+    // verification answers `not_applicable`. Point the user at the guidance instead.
+    nonRemovablePublicRecord: nonRemovable,
+    publicRecordDetail: nonRemovable ? publicRecordDetail(sourceType) : null,
+    // Which /guidance/:topic page helps with this finding (records → their topic; a
+    // finding exposing a government ID → government-id), or null.
+    guidanceTopic: indicators.includes('government_id') ? 'government-id' : guidanceTopicFor(sourceType),
     riskExplanation: riskRow?.explanation ?? null,
     source: source
       ? {

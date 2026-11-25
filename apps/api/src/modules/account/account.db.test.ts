@@ -16,6 +16,7 @@ import { db, schema } from '@twinid/db';
 import { buildServer } from '../../main.js';
 import { verifyChain, type AuditPayload } from '../../shared/audit/audit-chain.js';
 import * as accountService from './account.service.js';
+import * as identityRepo from '../identity/identity.repo.js';
 
 const COOKIE = 'twinid_session';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -172,6 +173,15 @@ describe('account deletion (grace-period erasure)', () => {
       title: 'Purge Target — people search listing',
       contentHash: `purge-test-${Date.now()}`,
     });
+    // Property / business signals + guidance progress must be erased too.
+    await identityRepo.addProperty(identityId, {
+      addressLine1: '412 Oak Hollow Dr',
+      city: 'Austin',
+      relationship: 'own',
+      isPrimaryResidence: true,
+    });
+    await identityRepo.addBusiness(identityId, { legalName: 'Purge Target LLC', state: 'TX' });
+    await db.insert(schema.guidanceStepCompletions).values({ identityId, topic: 'government-id', stepId: 'credit-freeze' });
 
     // Schedule, then force the grace period to be over.
     await accountService.scheduleDeletion(userId, {});
@@ -195,6 +205,9 @@ describe('account deletion (grace-period erasure)', () => {
       .from(schema.findings)
       .where(eq(schema.findings.identityId, identityId));
     expect(findings).toHaveLength(0);
+    for (const t of [schema.identityProperties, schema.identityBusinesses, schema.guidanceStepCompletions]) {
+      expect(await db.select().from(t).where(eq(t.identityId, identityId))).toHaveLength(0);
+    }
     const events = await db
       .select()
       .from(schema.analyticsEvents)
