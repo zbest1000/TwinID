@@ -41,6 +41,9 @@ export interface MonitoringRuleView {
   enabled: boolean;
   lastRunAt: Date | null;
   nextRunAt: Date | null;
+  /** Why the last automatic run failed, if it did (cleared by the next success). */
+  lastError: string | null;
+  consecutiveFailures: number;
 }
 
 function toRuleView(rule: {
@@ -50,6 +53,8 @@ function toRuleView(rule: {
   enabled: boolean;
   lastRunAt: Date | null;
   nextRunAt: Date | null;
+  lastError?: string | null;
+  consecutiveFailures?: number | null;
 }): MonitoringRuleView {
   return {
     id: rule.id,
@@ -58,6 +63,8 @@ function toRuleView(rule: {
     enabled: rule.enabled,
     lastRunAt: rule.lastRunAt,
     nextRunAt: rule.nextRunAt,
+    lastError: rule.lastError ?? null,
+    consecutiveFailures: rule.consecutiveFailures ?? 0,
   };
 }
 

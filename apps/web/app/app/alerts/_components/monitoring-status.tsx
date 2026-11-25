@@ -8,7 +8,6 @@ import { Button } from '../../../../components/ui/button';
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, {
-  weekday: 'short',
   day: 'numeric',
   month: 'short',
   hour: 'numeric',
