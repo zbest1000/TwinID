@@ -160,6 +160,8 @@ function Cards({ cards, className }: { cards: CardSpec[]; className?: string }) 
   );
 }
 
+const READY_SCRIPT = `(function(){var d=document.documentElement,done=false;function go(){if(done)return;done=true;d.setAttribute('data-twin-ready','')}var i=document.querySelector('img[data-twin-first]');if(!i||(i.complete&&i.naturalWidth))return go();i.addEventListener('load',go);i.addEventListener('error',go);setTimeout(go,2500)})();`;
+
 export function TwinHero() {
   const rootRef = React.useRef<HTMLElement>(null);
   const [idle, setIdle] = React.useState<'off' | 'run' | 'paused'>('off');
@@ -250,6 +252,7 @@ export function TwinHero() {
                   height={942}
                   decoding="async"
                   fetchPriority={first ? 'high' : 'low'}
+                  data-twin-first={first ? '' : undefined}
                   loading={first ? 'eager' : 'lazy'}
                   onLoad={first ? undefined : () => setLoaded((l) => ({ ...l, [n]: true }))}
                   className={s.photo}
@@ -272,14 +275,17 @@ export function TwinHero() {
             Example data
           </span>
         </div>
+        {/* Holds the opening sequence until the first portrait has arrived, so the cards
+            never play over an empty space on a slow connection (gives up after 2.5s). */}
+        <script dangerouslySetInnerHTML={{ __html: READY_SCRIPT }} />
       </div>
 
       <div className="relative mx-auto -mt-16 max-w-6xl px-4 pb-14 sm:-mt-20 sm:px-6 lg:mt-0 lg:flex lg:min-h-[min(780px,calc(100svh-56px))] lg:items-center lg:py-20">
-        <div className="min-w-0 max-w-xl lg:max-w-[28rem] xl:max-w-[32rem]">
+        <div className="min-w-0 max-w-xl lg:max-w-[24.5rem] xl:max-w-[32rem]">
           <p className="label-caps">Your digital footprint, under your control</p>
           <h1
             id="hero-title"
-            className="mt-4 text-[36px] font-semibold leading-[40px] tracking-[-0.03em] text-foreground sm:text-[48px] sm:leading-[52px] xl:text-[54px] xl:leading-[58px]"
+            className="mt-4 text-[36px] font-semibold leading-[40px] tracking-[-0.03em] text-foreground sm:text-[48px] sm:leading-[52px] lg:text-[42px] lg:leading-[46px] xl:text-[54px] xl:leading-[58px]"
           >
             See what the internet knows about you.{' '}
             <span className="text-muted-foreground">Decide what is really you.</span>

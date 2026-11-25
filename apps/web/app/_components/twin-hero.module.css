@@ -61,15 +61,18 @@
     height: auto;
   }
   .stage {
-    --w: min(88vw, 1440px);
+    /* Small laptops: a slightly larger stage pushed less far off the right edge, so the
+       whole mesh side shows and the cards clear the (narrower) text column. */
+    --w: min(92vw, 1440px);
     left: auto;
-    right: calc(var(--w) * -0.14);
+    right: calc(var(--w) * -0.1);
   }
 }
 
 /* Wider screens have room to show the whole mesh side of every face. */
 @media (min-width: 1280px) {
   .stage {
+    --w: min(88vw, 1440px);
     right: calc(var(--w) * -0.11);
   }
 }
@@ -397,6 +400,18 @@
 
 :global(html[data-motion]) .glow {
   animation: twin-forms 1400ms cubic-bezier(0.45, 0, 0.55, 1) 1750ms both;
+}
+
+/* Hold every sequence animation at its first frame until the first portrait has
+   loaded (flag set by the inline script in twin-hero.tsx, with a 2.5s fallback). */
+:global(html[data-motion]:not([data-twin-ready])) .photos,
+:global(html[data-motion]:not([data-twin-ready])) .tag,
+:global(html[data-motion]:not([data-twin-ready])) .card,
+:global(html[data-motion]:not([data-twin-ready])) .line,
+:global(html[data-motion]:not([data-twin-ready])) .node,
+:global(html[data-motion]:not([data-twin-ready])) .nodeHalo,
+:global(html[data-motion]:not([data-twin-ready])) .glow {
+  animation-play-state: paused;
 }
 
 /* ── Idle (started by the client component once the sequence is over) ────── */
