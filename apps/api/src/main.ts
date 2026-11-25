@@ -21,6 +21,7 @@ import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIdentityRoutes } from './modules/identity/identity.routes.js';
 import { registerConsentRoutes } from './modules/consent/consent.routes.js';
 import { registerDiscoveryRoutes } from './modules/discovery/discovery.routes.js';
+import { reapStaleJobs } from './modules/discovery/discovery.service.js';
 import { registerPwnedRoutes } from './modules/pwned/pwned.routes.js';
 import { registerActionRoutes } from './modules/actions/actions.routes.js';
 import { registerAccountRoutes } from './modules/account/account.routes.js';
@@ -67,6 +68,8 @@ export async function buildServer() {
     // Explicitly allow every method the web client uses. The consent toggle is a PATCH and
     // the default preflight response omitted it, so the browser blocked it cross-origin.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    // Lets the web read the findings total for paging.
+    exposedHeaders: ['x-total-count'],
   });
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
@@ -192,6 +195,10 @@ async function main() {
     });
   }
 
+  // Scans left `running` by a crashed process would otherwise block new scans.
+  await reapStaleJobs({ olderThanMs: config.jobs.mode === 'inline' ? 0 : undefined }).catch((err) =>
+    app.log.error(err, 'stale job reap failed'),
+  );
   await app.listen({ port: config.port, host: '0.0.0.0' });
   scheduler = startSchedulerIfInline({
     info: (o, m) => app.log.info(o, m),

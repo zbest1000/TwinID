@@ -310,6 +310,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
     schools: schools.map((s) => s.schoolName),
   });
   const hasPhone = phones.length > 0;
+  const knownPhones = phones.map((p) => p.phoneNumber);
   const fullName = profile.fullName;
 
   const suppressions = await repo.activeSuppressions(identity.id);
@@ -404,6 +405,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               snippet: r.snippet,
               signals: q.signals,
               hasPhone,
+              knownPhones,
               suppressed,
               known,
               summary,
@@ -461,6 +463,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               snippet,
               signals: [{ type: 'email_exact', value: email }],
               hasPhone,
+              knownPhones,
               breachDataClasses: dataClasses,
               // HIBP is authoritative for the email→breach link; don't require the email
               // string to appear in our own generated snippet. Dedup on breach identity.
@@ -511,6 +514,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               snippet: `Your email appeared in a public paste${alongside}${posted}.`,
               signals: [{ type: 'email_exact', value: email }],
               hasPhone,
+              knownPhones,
               // HIBP is authoritative for the email→paste link; nothing to content-match.
               skipContentMatch: true,
               hashSeed: `paste:${email}:${p.source}:${p.id}`,
@@ -564,6 +568,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               snippet: r.snippet,
               signals,
               hasPhone,
+              knownPhones,
               suppressed,
               known,
               summary,
@@ -1054,6 +1059,8 @@ async function persistFinding(args: {
   snippet: string | null;
   signals: MatchedSignal[];
   hasPhone: boolean;
+  /** The profile's own numbers, so risk only flags a phone that is really the user's. */
+  knownPhones?: string[];
   breachDataClasses?: string[];
   /** Skip content match-verification: the signal is provider-authoritative (breach). */
   skipContentMatch?: boolean;
@@ -1116,6 +1123,7 @@ async function persistFinding(args: {
     signals,
     breachDataClasses: args.breachDataClasses,
     hasPhone: args.hasPhone && args.sourceType === 'broker',
+    knownPhones: args.knownPhones,
     text: `${args.title ?? ''} ${args.snippet ?? ''}`,
   });
 
