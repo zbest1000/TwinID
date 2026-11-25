@@ -27,7 +27,7 @@ export function actionFor(a: AlertItem): { label: string; href: string } | null 
     case 'finding_reappeared':
       return a.findingId
         ? { label: 'Open the finding', href: `/app/findings?finding=${encodeURIComponent(a.findingId)}` }
-        : { label: 'Open reappeared findings', href: '/app/findings?status=reappeared' };
+        : { label: 'Review it in Actions', href: '/app/actions' };
     case 'removal_response':
       return { label: 'See the response', href: '/app/actions' };
     case 'admin_access':

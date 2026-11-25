@@ -32,7 +32,7 @@ export class MockSearchProvider implements SearchProvider {
       const host = opts.siteFilter ?? `example-${n % 7}.com`;
       results.push({
         url: `https://${host}/result/${n}-${i}`,
-        title: `Public mention for "${query}" (#${i + 1})`,
+        title: `Public mention for "${query.replace(/"/g, '')}" (#${i + 1})`,
         snippet: `Mock snippet referencing ${query}. No real data.`,
         sourceType: opts.siteFilter ? 'forum' : 'search_engine',
       });
