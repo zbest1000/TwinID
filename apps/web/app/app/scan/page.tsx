@@ -145,7 +145,7 @@ export default function ScanPage() {
             </Alert>
           )}
           <PrereqList items={prereqs} />
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <ScanScope setup={setup} />
             <ScanHistory refreshKey={status} />
           </div>

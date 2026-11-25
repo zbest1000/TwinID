@@ -121,9 +121,10 @@ export function LabelButtons({ onLabel, disabled }: { onLabel: (l: LabelValue) =
             aria-keyshortcuts={m.key}
             className={cn(
               buttonClasses('outline', 'lg'),
-              'h-auto min-h-[64px] w-full flex-col items-start gap-0.5 whitespace-normal px-4 py-3 text-left',
+              'h-auto min-h-[64px] w-full whitespace-normal px-4 py-3',
             )}
           >
+            <span className="flex w-full flex-col gap-0.5 text-left">
             <span className="flex w-full items-center gap-2">
               <span aria-hidden className={cn('w-4 text-center text-sm', m.glyphClass)}>
                 {m.glyph}
@@ -132,6 +133,7 @@ export function LabelButtons({ onLabel, disabled }: { onLabel: (l: LabelValue) =
               <Kbd className="ml-auto">{m.key}</Kbd>
             </span>
             <span className="pl-6 text-xs font-normal text-muted-foreground">{m.detail}</span>
+            </span>
           </button>
         );
       })}
