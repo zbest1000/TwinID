@@ -11,7 +11,8 @@ import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
  *   1. Every finding that still counts (see `stateOf`) carries the per-dimension risk
  *      sub-scores stored when it was scored (§8): privacy, security, reputation,
  *      employment. Each is weighted by how sure we are the finding is the user:
- *      confirmed "mine" = 1.0; not yet reviewed = 0.5 / 0.25 / 0.1 by confidence band.
+ *      confirmed "mine" = 1.0; not yet reviewed = 0.35 / 0.15 / 0.05 by confidence band
+ *      (very high or high / medium / low).
  *   2. Per dimension the findings combine into a 0–100 "load" with diminishing returns:
  *        load = 100 × (1 − Π (1 − LOAD_SCALE × weight × subScore/100))
  *      so one severe finding matters straight away (a confirmed 100-point finding alone
@@ -72,6 +73,8 @@ export const EXPOSURE_DIMENSION_WEIGHTS: Record<ExposureDimension, number> = {
  * Further findings compound with diminishing returns (see the header).
  */
 export const LOAD_SCALE = 0.3;
+/** How much a not-yet-reviewed finding counts, by confidence band (confirmed = 1). */
+export const UNCONFIRMED_WEIGHT = { high: 0.35, medium: 0.15, low: 0.05 } as const;
 export const REMOVAL_BONUS_EACH = 2;
 export const REMOVAL_BONUS_MAX = 10;
 
@@ -102,9 +105,9 @@ export function ownershipWeight(f: ExposureFinding): number {
   if (state === 'confirmed') return 1;
   if (state !== 'unconfirmed') return 0;
   const band = bandFor(f.confidenceScore);
-  if (band === 'very_high' || band === 'high') return 0.5;
-  if (band === 'medium') return 0.25;
-  return 0.1;
+  if (band === 'very_high' || band === 'high') return UNCONFIRMED_WEIGHT.high;
+  if (band === 'medium') return UNCONFIRMED_WEIGHT.medium;
+  return UNCONFIRMED_WEIGHT.low;
 }
 
 export type ContributorSeverity = 'critical' | 'high' | 'medium' | 'low' | 'resolved';

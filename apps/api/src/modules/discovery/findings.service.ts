@@ -52,6 +52,8 @@ function toListItem(r: ListRow) {
     sourceUrl: r.sourceUrl,
     title: r.title,
     snippet: r.snippet,
+    // The user's own emails / phones masked — prefer this for display.
+    maskedSnippet: maskSnippet(r.snippet, r.entities),
     sourceType: r.sourceType,
     sourceName: r.sourceName,
     confidenceScore: r.confidenceScore,

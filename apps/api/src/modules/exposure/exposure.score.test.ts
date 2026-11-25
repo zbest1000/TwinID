@@ -112,10 +112,10 @@ describe('computeExposure — ownership and removal rules', () => {
 
   it('unreviewed findings count less than confirmed ones, scaled by confidence band', () => {
     expect(ownershipWeight(finding({ ownershipStatus: 'mine' }))).toBe(1);
-    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 96 }))).toBe(0.5);
-    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 80 }))).toBe(0.5);
-    expect(ownershipWeight(finding({ ownershipStatus: 'unsure', confidenceScore: 65 }))).toBe(0.25);
-    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 15 }))).toBe(0.1);
+    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 96 }))).toBe(0.35);
+    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 80 }))).toBe(0.35);
+    expect(ownershipWeight(finding({ ownershipStatus: 'unsure', confidenceScore: 65 }))).toBe(0.15);
+    expect(ownershipWeight(finding({ ownershipStatus: 'unreviewed', confidenceScore: 15 }))).toBe(0.05);
     expect(ownershipWeight(finding({ ownershipStatus: 'not_mine' }))).toBe(0);
   });
 
