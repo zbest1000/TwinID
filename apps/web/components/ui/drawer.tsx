@@ -13,11 +13,21 @@ export function CloseIcon() {
   );
 }
 
-/** Renders children into <body> once mounted (dialogs must escape overflow/stacking). */
+const noopSubscribe = () => () => {};
+
+/**
+ * Renders children into <body> (dialogs must escape overflow/stacking).
+ * On the client it portals in the SAME render (no mount-then-render pass), so a
+ * dialog's ref is attached by the time useDialog's effect runs and focus moves in.
+ * During SSR / hydration it renders nothing.
+ */
 export function Portal({ children }: { children: React.ReactNode }) {
-  const [mounted, setMounted] = React.useState(false);
-  React.useEffect(() => setMounted(true), []);
-  return mounted ? createPortal(children, document.body) : null;
+  const isClient = React.useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+  return isClient ? createPortal(children, document.body) : null;
 }
 
 /**

@@ -19,12 +19,21 @@ export async function downloadAccountExport(): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-export function ExportButton({ label = 'Export', className }: { label?: string; className?: string }) {
+export function ExportButton({
+  label = 'Export',
+  size = 'md',
+  className,
+}: {
+  label?: string;
+  size?: 'sm' | 'md';
+  className?: string;
+}) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   return (
     <Button
       variant="outline"
+      size={size}
       className={className}
       loading={busy}
       onClick={async () => {

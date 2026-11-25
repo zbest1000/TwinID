@@ -35,11 +35,18 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
 
   useEffect(() => {
     if (!open) return;
-    const root = ref.current;
     const previous = document.activeElement as HTMLElement | null;
 
-    const initial = root?.querySelector<HTMLElement>('[data-autofocus]') ?? (root ? focusables(root)[0] : null) ?? root;
-    initial?.focus({ preventScroll: true });
+    const focusInitial = () => {
+      const root = ref.current;
+      const initial =
+        root?.querySelector<HTMLElement>('[data-autofocus]') ?? (root ? focusables(root)[0] : null) ?? root;
+      initial?.focus({ preventScroll: true });
+      return Boolean(root);
+    };
+    // The container can attach a frame late (e.g. behind a Portal); try again once.
+    let raf = 0;
+    if (!focusInitial()) raf = requestAnimationFrame(focusInitial);
 
     const token = {};
     stack.push(token);
@@ -51,6 +58,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
         closeRef.current();
         return;
       }
+      const root = ref.current;
       if (e.key !== 'Tab' || !root) return;
       const items = focusables(root);
       const first = items[0];
@@ -74,6 +82,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
     if (lockScroll) document.body.style.overflow = 'hidden';
 
     return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener('keydown', onKey, true);
       const i = stack.indexOf(token);
       if (i >= 0) stack.splice(i, 1);

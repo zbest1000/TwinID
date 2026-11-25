@@ -7,6 +7,8 @@ import { cn } from '../../../../lib/utils';
 import { signalWord, type Model } from './model';
 import { SourceRow } from './node-detail';
 
+const LIST_CAP = 8;
+
 /**
  * The non-visual equivalent of the map: the same data as a grouped list — each detail
  * (or exposed data), then every place it shows up. Selection is shared with the map.
@@ -21,6 +23,7 @@ export function FootprintList({
   onSelect: (id: string) => void;
 }) {
   const direct = model.groups.find((g) => g.key === 'you');
+  const [open, setOpen] = React.useState<Set<string>>(() => new Set());
   return (
     <div className="space-y-3">
       {model.inner.map((id) => {
@@ -62,13 +65,36 @@ export function FootprintList({
                 {n.kind === 'signal' ? `Worst: ${SEVERITY[n.severity].label}` : `${SEVERITY[n.severity].label} risk`}
               </SeverityBadge>
             </div>
-            <ul className="grid gap-0.5 p-2 sm:grid-cols-2">
-              {sources.map((s) => (
+            <ul id={`${headId}-items`} className="grid gap-0.5 p-2 sm:grid-cols-2">
+              {(sources.length > LIST_CAP + 2 && !open.has(id) && !sources.slice(LIST_CAP).some((s) => s.id === selectedId)
+                ? sources.slice(0, LIST_CAP)
+                : sources
+              ).map((s) => (
                 <li key={s.id} className="min-w-0">
                   <SourceRow node={s} selected={selectedId === s.id} onSelect={onSelect} />
                 </li>
               ))}
             </ul>
+            {sources.length > LIST_CAP + 2 && (
+              <div className="border-t border-border px-4 py-2">
+                <button
+                  type="button"
+                  aria-expanded={open.has(id)}
+                  aria-controls={`${headId}-items`}
+                  onClick={() =>
+                    setOpen((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  className="text-13 text-primary hover:underline max-sm:min-h-11"
+                >
+                  {open.has(id) ? 'Show fewer' : `Show all ${sources.length} places`}
+                </button>
+              </div>
+            )}
           </section>
         );
       })}

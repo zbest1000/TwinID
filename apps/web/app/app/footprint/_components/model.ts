@@ -241,6 +241,8 @@ export interface MapEdge {
   from: string;
   to: string;
   d: string;
+  /** false = the place also shows this detail, but sits in another detail's sector. */
+  primary: boolean;
 }
 
 export interface Layout {
@@ -378,11 +380,11 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
     const c = pt(rOuter * 0.66, midA);
     return `M${a.x} ${a.y}Q${c.x} ${c.y} ${b.x} ${b.y}`;
   };
-  const add = (from: string, to: string, d: string) => {
+  const add = (from: string, to: string, d: string, primary = true) => {
     const id = `${from}>${to}`;
     if (edgeSeen.has(id)) return;
     edgeSeen.add(id);
-    edges.push({ id, from, to, d });
+    edges.push({ id, from, to, d, primary });
   };
   for (const id of model.inner) {
     const p = placed.get(id)!;
@@ -391,7 +393,8 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
   for (const id of model.inner) {
     for (const src of model.nodes.get(id)!.children) {
       const vis = visibleOf.get(src);
-      if (vis) add(id, vis, curve(id, vis));
+      const target = vis ? (model.nodes.get(vis) ?? clusters.get(vis)) : undefined;
+      if (vis && target) add(id, vis, curve(id, vis), target.group === id);
     }
   }
   for (const g of visible) {

@@ -57,6 +57,13 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
   const [rovingId, setRovingId] = React.useState<string | null>(layout.order[0] ?? null);
   const refs = React.useRef(new Map<string, SVGGElement>());
   const descId = React.useId();
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+
+  // On narrow screens the map scrolls inside its own box: start centred on "You".
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+  }, []);
 
   // Keep the roving stop on a node that exists (and on the selection when there is one).
   React.useEffect(() => {
@@ -116,7 +123,7 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
 
   return (
     <div className="space-y-3">
-      <div className="-mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
+      <div ref={scrollRef} className="-mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
         <svg
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           role="group"
@@ -143,7 +150,7 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
                   pathLength={1}
                   className={cn('fp-edge transition-[stroke,stroke-opacity] duration-150', on ? 'stroke-primary' : 'stroke-control')}
                   strokeWidth={on ? 1.6 : 1}
-                  strokeOpacity={lit ? (on ? 1 : 0.14) : 0.42}
+                  strokeOpacity={lit ? (on ? 1 : 0.1) : e.primary ? 0.42 : 0.12}
                 />
               );
             })}

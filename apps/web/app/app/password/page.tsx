@@ -1,14 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../../lib/auth-context';
 import { ApiError, pwnedApi } from '../../../lib/api';
-import { Button } from '../../../components/ui/button';
-import { Field } from '../../../components/ui/field';
-import { Alert } from '../../../components/ui/alert';
-import { EmptyState } from '../../../components/ui/empty-state';
-import { Card, CardContent } from '../../../components/ui/card';
+import { Alert, Button, Card, Input, PageHeader, buttonClasses } from '../../../components/ui';
+import { VerifyGate } from '../alerts/_components/verify-gate';
 
 /** SHA-1 the input in the browser (SubtleCrypto) → uppercase hex. Never sent anywhere. */
 async function sha1Upper(input: string): Promise<string> {
@@ -30,19 +27,41 @@ function countForSuffix(rangeText: string, suffix: string): number {
   return 0;
 }
 
+const STEPS = [
+  { title: 'Hashed here', body: 'Your browser turns the password into a SHA-1 hash. The password itself never leaves this page.' },
+  { title: 'Five characters sent', body: 'Only the first 5 characters of the hash are sent. Hundreds of different passwords share them.' },
+  { title: 'Matched here', body: 'We get back every breached hash that starts with those 5 characters, and your browser looks for a match.' },
+];
+
+interface Outcome {
+  count: number;
+  prefix: string;
+  candidates: number;
+}
+
 export default function PasswordCheckupPage() {
   const { user } = useAuth();
   const [password, setPassword] = useState('');
+  const [reveal, setReveal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [count, setCount] = useState<number | null>(null); // null = not checked yet
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Never keep the password around: wipe the field when leaving the page.
+  useEffect(() => {
+    const el = inputRef.current;
+    return () => {
+      if (el) el.value = '';
+    };
+  }, []);
 
   if (!user.emailVerified) {
     return (
-      <EmptyState
-        title="Verify your email first"
-        description="The password checkup is a sensitive feature, so it needs a verified account."
-      />
+      <div className="space-y-5">
+        <PageHeader title="Password checkup" description="Check whether a password appears in known breach data." />
+        <VerifyGate feature="the password checkup" reason="The checkup is a security tool, so it needs a confirmed account." />
+      </div>
     );
   }
 
@@ -51,91 +70,159 @@ export default function PasswordCheckupPage() {
     if (!password) return;
     setError(null);
     setLoading(true);
-    setCount(null);
+    setOutcome(null);
     try {
       const hash = await sha1Upper(password);
-      const { results } = await pwnedApi.checkRange(hash.slice(0, 5));
-      setCount(countForSuffix(results, hash.slice(5)));
+      const prefix = hash.slice(0, 5);
+      const { results } = await pwnedApi.checkRange(prefix);
+      const candidates = results.split(/\r?\n/).filter((l) => l.includes(':')).length;
+      setOutcome({ count: countForSuffix(results, hash.slice(5)), prefix, candidates });
+      // Done with it: clear the field so the password does not sit on screen.
+      setPassword('');
+      setReveal(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Check failed. Please try again.');
+      setError(err instanceof ApiError ? err.message : 'The check did not complete. Nothing was stored. Try again.');
     } finally {
       setLoading(false);
     }
   }
 
-  function clear() {
-    setPassword('');
-    setCount(null);
-    setError(null);
-  }
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold">Password checkup</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Check whether a password has appeared in a known data breach.{' '}
-          <span className="font-medium">Your password never leaves this browser</span> — we compute
-          its hash here and send only a short, irreversible prefix (k-anonymity). Nothing is stored.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Password checkup"
+        description="Check whether a password appears in known breach data, without sending the password anywhere."
+      />
 
-      <Card>
-        <CardContent className="pt-6">
-          <form onSubmit={onCheck} className="flex flex-wrap items-end gap-3" autoComplete="off">
-            <Field
-              label="Password to check"
-              id="pw-check"
-              type="password"
-              placeholder="Type or paste a password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password"
-              className="min-w-[18rem] flex-1"
-            />
-            <Button type="submit" loading={loading} disabled={!password}>
-              Check password
-            </Button>
-            {(password || count !== null) && (
-              <Button type="button" variant="secondary" onClick={clear} disabled={loading}>
-                Clear
-              </Button>
+      <section aria-labelledby="privacy-title" className="rounded-lg border border-border bg-surface-1 px-4 py-4 sm:px-5">
+        <h2 id="privacy-title" className="text-sm font-semibold text-foreground">
+          How your password stays private
+        </h2>
+        <ol className="mt-3 grid gap-4 sm:grid-cols-3">
+          {STEPS.map((s, i) => (
+            <li key={s.title} className="flex gap-3">
+              <span
+                aria-hidden
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border font-mono text-xs tabular-nums text-muted-foreground"
+              >
+                {i + 1}
+              </span>
+              <div className="min-w-0">
+                <p className="text-13 font-medium text-foreground">{s.title}</p>
+                <p className="mt-0.5 text-13 text-muted-foreground">{s.body}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3 border-t border-border pt-3 text-xs text-subtle-foreground">
+          Nothing is stored or logged. The breach data comes from Have I Been Pwned&apos;s Pwned Passwords, using
+          k-anonymity.
+        </p>
+      </section>
+
+      <Card className="p-4 sm:p-5">
+        <form onSubmit={onCheck} className="flex flex-wrap items-end gap-3" autoComplete="off">
+          <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+            <label htmlFor="pw-check" className="block text-13 font-medium text-foreground">
+              Password to check
+            </label>
+            <div className="relative">
+              <Input
+                ref={inputRef}
+                id="pw-check"
+                name="pw-check"
+                type={reveal ? 'text' : 'password'}
+                placeholder="Type or paste a password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (outcome) setOutcome(null);
+                }}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                className="pr-16"
+              />
+              <button
+                type="button"
+                onClick={() => setReveal((v) => !v)}
+                aria-pressed={reveal}
+                aria-controls="pw-check"
+                className="hit-44 absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                {reveal ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+          <Button type="submit" loading={loading} disabled={!password || loading}>
+            Check password
+          </Button>
+        </form>
+
+        {error && (
+          <Alert tone="error" className="mt-4">
+            {error}
+          </Alert>
+        )}
+
+        {outcome && (
+          <div aria-live="polite" className="mt-4 space-y-3">
+            {outcome.count > 0 ? (
+              <Alert tone="warning" title="Found in breach data" label="Password found in breach data">
+                This password appears{' '}
+                <span className="font-mono font-semibold tabular-nums text-foreground">{outcome.count.toLocaleString()}</span>{' '}
+                {outcome.count === 1 ? 'time' : 'times'} in known breach data. That counts how often it shows up in leaked
+                password lists, not the number of breaches.
+              </Alert>
+            ) : (
+              <Alert tone="success" title="Not found in known breach data">
+                This password does not appear in the breach data we check. That does not make it safe: it only means it
+                has not shown up in a public leak.
+              </Alert>
             )}
-          </form>
-          {error && (
-            <div className="mt-3">
-              <Alert tone="error">{error}</Alert>
+
+            <div className="rounded-md border border-border px-3.5 py-3">
+              <p className="text-13 font-medium text-foreground">What to do</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-13 text-muted-foreground">
+                {outcome.count > 0 ? (
+                  <>
+                    <li>
+                      Stop using it, however strong it looks. Leaked passwords are the first ones attackers try.
+                    </li>
+                    <li>Change it everywhere you use it, starting with your email and bank accounts.</li>
+                  </>
+                ) : (
+                  <li>Use it on one site only. Reusing a password is what turns one leak into many.</li>
+                )}
+                <li>Let a password manager create a different password for every site.</li>
+                <li>
+                  Turn on two-factor sign-in where you can, starting with your{' '}
+                  <Link href="/app/security" className="font-medium text-primary hover:underline">
+                    TwinID account
+                  </Link>
+                  .
+                </li>
+              </ul>
             </div>
-          )}
-          {count !== null && count > 0 && (
-            <div className="mt-3">
-              <Alert tone="error" label="Compromised password">
-                This password has appeared in{' '}
-                <span className="font-semibold">{count.toLocaleString()}</span> known breaches. Don&apos;t
-                use it anywhere — if you already do, change it and turn on{' '}
-                <Link href="/app/security" className="underline">
-                  two-factor authentication
-                </Link>
-                .
-              </Alert>
-            </div>
-          )}
-          {count === 0 && (
-            <div className="mt-3">
-              <Alert tone="success">
-                Good news — this password wasn&apos;t found in any known breach. That isn&apos;t proof
-                it&apos;s strong, but it hasn&apos;t leaked publicly.
-              </Alert>
-            </div>
-          )}
-        </CardContent>
+
+            <p className="text-xs text-subtle-foreground">
+              Sent: only the hash prefix <span className="font-mono text-muted-foreground">{outcome.prefix}</span>, which
+              matched <span className="font-mono tabular-nums">{outcome.candidates.toLocaleString()}</span> breached hashes.
+              We cleared the field.
+            </p>
+          </div>
+        )}
       </Card>
 
-      <p className="text-muted-foreground text-xs">
-        Powered by Have I Been Pwned&apos;s Pwned Passwords range API using k-anonymity. We only ever
-        transmit the first 5 characters of your password&apos;s SHA-1 hash, which matches hundreds of
-        candidate hashes and can&apos;t be reversed.
-      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-13 text-muted-foreground">
+        <span>Want to know where your email is registered?</span>
+        <Link href="/app/email-accounts" className={buttonClasses('link')}>
+          Check email accounts
+        </Link>
+      </div>
     </div>
   );
 }

@@ -153,8 +153,22 @@ function SidebarNav({
 
   return (
     <div className="flex h-full flex-col gap-3 px-2.5 py-3.5">
-      <div className="flex min-h-8 items-center justify-between px-2">
+      <div className="flex min-h-8 items-center justify-between gap-2 px-2">
         <Brand href="/app" />
+        {/* As in the mockup: the ⌘K hint next to the brand opens search + commands. */}
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          aria-label="Search and commands"
+          title={`Search and commands (${keyHint})`}
+          className={cn(
+            'hit-44 ml-auto flex h-7 items-center gap-1.5 rounded-md px-1.5 text-subtle-foreground hover:bg-surface-2 hover:text-foreground',
+            onClose && 'hidden',
+          )}
+        >
+          <SearchIcon size={13} />
+          <Kbd aria-hidden>{keyHint}</Kbd>
+        </button>
         {onClose && (
           <button
             type="button"
@@ -166,19 +180,20 @@ function SidebarNav({
           </button>
         )}
       </div>
-      <button
-        type="button"
-        onClick={onOpenPalette}
-        className="flex h-8 w-full items-center gap-2 rounded-md border border-border px-2 text-13 text-subtle-foreground hover:bg-surface-2 hover:text-foreground max-lg:h-11"
-      >
-        <SearchIcon size={14} />
-        <span className="flex-1 text-left">Search or jump to…</span>
-        <Kbd aria-hidden>{keyHint}</Kbd>
-      </button>
-      <nav aria-label="Main" className="-mx-1 flex-1 space-y-1 overflow-y-auto px-1">
+      {onClose && (
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          className="flex h-11 w-full items-center gap-2 rounded-md border border-border px-2.5 text-13 text-subtle-foreground hover:bg-surface-2 hover:text-foreground"
+        >
+          <SearchIcon size={14} />
+          <span className="flex-1 text-left">Search or jump to…</span>
+        </button>
+      )}
+      <nav aria-label="Main" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         {groups.map((g, gi) => (
           <div key={g.label}>
-            <p id={`nav-g-${gi}`} className="label-caps px-2 pb-1 pt-2">
+            <p id={`nav-g-${gi}`} className="label-caps px-2 pb-1 pt-2.5">
               {g.label}
             </p>
             <ul aria-labelledby={`nav-g-${gi}`} className="space-y-0.5">
@@ -191,7 +206,7 @@ function SidebarNav({
                       onClick={onNavigate}
                       aria-current={active ? 'page' : undefined}
                       className={cn(
-                        'flex min-h-8 items-center gap-2.5 whitespace-nowrap rounded-md px-2 py-1.5 text-sm transition-colors duration-150 ease-out max-lg:min-h-11',
+                        'flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-md px-2 text-sm transition-colors duration-150 ease-out max-lg:h-11',
                         active
                           ? 'bg-surface-2 font-medium text-foreground'
                           : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
@@ -242,7 +257,7 @@ function MonitoringStatus() {
   return (
     <Link
       href="/app/alerts"
-      className="block rounded-lg border border-border px-3 py-2.5 text-xs text-muted-foreground transition-colors duration-150 ease-out hover:border-control"
+      className="block rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground transition-colors duration-150 ease-out hover:border-control"
     >
       <span className="flex items-center gap-1.5 text-13 font-medium text-foreground">
         <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', rule.enabled ? 'bg-resolved' : 'bg-subtle-foreground')} />
@@ -254,7 +269,6 @@ function MonitoringStatus() {
           <time dateTime={rule.nextRunAt!} className="font-mono text-foreground">
             {shortDate.format(next)}
           </time>
-          . We email you only when something changes.
         </span>
       ) : (
         <span className="mt-0.5 block">{rule.enabled ? 'The next scan is being scheduled.' : 'Turn it on to hear when something new appears.'}</span>

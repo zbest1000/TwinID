@@ -79,7 +79,7 @@ export default function SecurityPage() {
           <SettingRow
             title="Download your data"
             description="A JSON file with your details, consent choices, findings, score history and scans."
-            actions={<ExportButton label="Download JSON" className="h-7 px-2.5 text-13" />}
+            actions={<ExportButton label="Download JSON" size="sm" />}
           />
           <SettingRow
             title="What we scan and search for"

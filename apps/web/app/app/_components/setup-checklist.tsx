@@ -120,11 +120,11 @@ export function SetupStrip({ steps }: { steps: SetupStep[] }) {
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-        <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
-          <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span className="font-mono text-xs tabular-nums text-subtle-foreground">
             {done}/{steps.length}
           </span>
-          <div className="w-16 shrink-0">
+          <div className="w-16">
             <ProgressBar
               value={done}
               max={steps.length}
@@ -133,11 +133,11 @@ export function SetupStrip({ steps }: { steps: SetupStep[] }) {
               valueText={`${done} of ${steps.length} setup steps done`}
             />
           </div>
-          <p className="min-w-0 text-13">
-            <span className="font-medium text-foreground">{next.label}.</span>{' '}
-            <span className="text-muted-foreground">{next.detail}</span>
-          </p>
         </div>
+        <p className="min-w-0 flex-1 basis-64 text-13">
+          <span className="font-medium text-foreground">{next.label}.</span>{' '}
+          <span className="text-muted-foreground">{next.detail}</span>
+        </p>
         {next.href && (
           <Link href={next.href} className={buttonClasses('outline', 'sm')}>
             {next.cta}

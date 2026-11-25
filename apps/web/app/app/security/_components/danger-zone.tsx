@@ -124,7 +124,7 @@ export function DangerZone({ email, mfaEnabled }: { email: string; mfaEnabled: b
         title="Delete your account"
         description={`We schedule your profile, findings and evidence for permanent deletion after a ${GRACE_DAYS}-day grace period. You can cancel before then.`}
         actions={
-          <Button variant="outline" size="sm" className="text-critical" onClick={() => setOpen(true)}>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             Delete account
           </Button>
         }
