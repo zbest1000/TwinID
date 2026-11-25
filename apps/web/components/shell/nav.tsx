@@ -18,6 +18,7 @@ export const NAV_ICONS = {
       <path d="M12 3v6.5M12 14.5V21" />
     </>
   ),
+  scan: <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" />,
   actions: <path d="M5 12l4.5 4.5L19 7" />,
   alerts: <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9M10.3 20a2 2 0 0 0 3.4 0" />,
   reports: <path d="M7 3h7l4 4v14H7zM14 3v4h4M10 13h5M10 17h5" />,
@@ -99,6 +100,7 @@ export function navGroupsFor(role: string): NavGroup[] {
         { href: '/app', label: 'Dashboard', icon: 'dashboard', keywords: 'overview home score' },
         { href: '/app/findings', label: 'Findings', icon: 'findings', keywords: 'matches results exposures' },
         { href: '/app/footprint', label: 'Footprint', icon: 'footprint', keywords: 'graph map' },
+        { href: '/app/scan', label: 'Scan', icon: 'scan', keywords: 'run scan check progress history' },
       ],
     },
     {

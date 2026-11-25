@@ -180,13 +180,6 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-5 print:space-y-4 print:text-[12px]">
-      {/* Print: drop the app shell and print dark-on-white whatever the theme. */}
-      <style>{`@media print {
-        aside, body header, [role="region"][aria-label="Notifications"] { display: none !important; }
-        html, body, main { background: white !important; }
-        .report-print, .report-print * { color: black !important; background: transparent !important; box-shadow: none !important; }
-        .report-print svg path, .report-print svg circle { stroke: currentColor; }
-      }`}</style>
 
       <PageHeader
         title="Weekly report"
@@ -442,16 +435,16 @@ export default function ReportsPage() {
                 <Table>
                   <THead>
                     <TR>
-                      <TH className="w-10">#</TH>
+                      <TH className="hidden w-10 sm:table-cell">#</TH>
                       <TH>Result</TH>
                       <TH>Risk</TH>
-                      <TH numeric>Score</TH>
+                      <TH numeric className="hidden sm:table-cell">Score</TH>
                     </TR>
                   </THead>
                   <TBody>
                     {report.topRisks.map((r, i) => (
                       <TR key={r.id}>
-                        <TD className="font-mono text-xs tabular-nums text-subtle-foreground">{i + 1}</TD>
+                        <TD className="hidden font-mono text-xs tabular-nums text-subtle-foreground sm:table-cell">{i + 1}</TD>
                         <TD className="max-w-0">
                           <Link
                             href={`/app/findings?finding=${encodeURIComponent(r.id)}`}
@@ -471,7 +464,7 @@ export default function ReportsPage() {
                         <TD>
                           <SeverityBadge level={severityForRisk(r.riskScore)} />
                         </TD>
-                        <TD numeric className="text-muted-foreground">
+                        <TD numeric className="hidden text-muted-foreground sm:table-cell">
                           {r.riskScore}
                         </TD>
                       </TR>
@@ -488,6 +481,13 @@ export default function ReportsPage() {
           </p>
         </div>
       )}
+      {/* Print: drop the app shell and print dark-on-white whatever the theme. */}
+      <style>{`@media print {
+        aside, body header, [role="region"][aria-label="Notifications"] { display: none !important; }
+        html, body, main { background: white !important; }
+        .report-print, .report-print * { color: black !important; background: transparent !important; box-shadow: none !important; }
+        .report-print svg path, .report-print svg circle { stroke: currentColor; }
+      }`}</style>
     </div>
   );
 }

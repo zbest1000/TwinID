@@ -83,7 +83,7 @@ export function MonitoringStatus({
             <Skeleton className="h-9 w-28" />
           </div>
         ) : (
-          <dl className="ml-auto grid min-w-0 grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:flex-wrap">
+          <dl className="grid min-w-0 sm:ml-auto grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:flex-wrap">
             <Fact
               label="Next automatic scan"
               value={rule.enabled ? (fmt(rule.nextRunAt) ?? 'Not scheduled') : 'Paused'}
