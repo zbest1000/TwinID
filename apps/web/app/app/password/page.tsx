@@ -75,13 +75,18 @@ export default function PasswordCheckupPage() {
       const hash = await sha1Upper(password);
       const prefix = hash.slice(0, 5);
       const { results } = await pwnedApi.checkRange(prefix);
-      const candidates = results.split(/\r?\n/).filter((l) => l.includes(':')).length;
+      const candidates = results.split(/\r?\n/).filter((l) => l.includes(':') && !/:\s*0\s*$/.test(l)).length;
       setOutcome({ count: countForSuffix(results, hash.slice(5)), prefix, candidates });
       // Done with it: clear the field so the password does not sit on screen.
       setPassword('');
       setReveal(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'The check did not complete. Nothing was stored. Try again.');
+      const unreachable = !(err instanceof ApiError) || err.code === 'internal_error' || err.code === 'network_error';
+      setError(
+        unreachable
+          ? 'We could not reach the breach-data service, so there is no result. Your password was not sent; only the 5-character prefix was. Try again later.'
+          : err.message,
+      );
     } finally {
       setLoading(false);
     }

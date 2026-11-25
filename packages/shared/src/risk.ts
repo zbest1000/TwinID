@@ -33,6 +33,9 @@ export interface RiskSubScores {
   executive: number;
 }
 
+/** Share of the worst sub-score that the composite can never fall below. */
+export const DOMINANT_RISK_SHARE = 0.85;
+
 export function compositeRisk(
   sub: RiskSubScores,
   weights: RiskWeights = DEFAULT_RISK_WEIGHTS,
@@ -44,7 +47,13 @@ export function compositeRisk(
     sub.employment * weights.employment +
     sub.family * weights.family +
     sub.executive * weights.executive;
-  return Math.max(0, Math.min(100, Math.round(raw)));
+  // A weighted sum alone caps a one-dimensional problem far below "High": a leaked
+  // password (security 90, everything else 0) scored 23, i.e. Low. One severe dimension
+  // is what actually hurts people, so the composite never falls below a fixed share of
+  // the worst sub-score; breadth across dimensions can still push it higher.
+  const dominant = Math.max(sub.privacy, sub.security, sub.reputation, sub.employment, sub.family, sub.executive);
+  const floored = Math.max(raw, dominant * DOMINANT_RISK_SHARE);
+  return Math.max(0, Math.min(100, Math.round(floored)));
 }
 
 // Single source of truth for the §8 High/Moderate/Low cutoffs lives in ./bands.ts

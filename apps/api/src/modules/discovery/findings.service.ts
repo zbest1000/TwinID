@@ -234,7 +234,7 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
 export async function setOwnership(
   userId: string,
   id: string,
-  ownership: 'mine' | 'not_mine' | 'unsure',
+  ownership: 'mine' | 'not_mine' | 'unsure' | 'unreviewed',
   ctx: ReqCtx,
   /** Which page of findings to return afterwards (defaults to the first page). */
   listFilter: repo.FindingFilter = {},

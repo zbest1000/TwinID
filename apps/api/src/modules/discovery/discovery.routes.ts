@@ -11,7 +11,7 @@ import * as repo from './discovery.repo.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import { badRequest, notFound } from '../../shared/http/errors.js';
 
-const ownershipSchema = z.object({ ownership: z.enum(['mine', 'not_mine', 'unsure']) });
+const ownershipSchema = z.object({ ownership: z.enum(['mine', 'not_mine', 'unsure', 'unreviewed']) });
 const phoneLookupSchema = z.object({
   phone: z.string().min(7).max(20),
   // "This is my number" — required (true) only when the number is not on the profile yet.

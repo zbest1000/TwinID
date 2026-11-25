@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../../lib/auth-context';
 import { useScan } from '../../../lib/use-scan';
-import { Alert, Button, ConfirmDialog, PageHeader, Skeleton, buttonClasses, useToast } from '../../../components/ui';
+import { Alert, Button, ConfirmDialog, PageHeader, Skeleton, buttonClasses } from '../../../components/ui';
 import { fmtTime, plural } from '../_components/format';
 import { useSetup } from '../_components/use-setup';
 import { PrereqList, ScanScope, scanPrereqs } from './_components/scan-idle';
@@ -16,7 +16,6 @@ export default function ScanPage() {
   const { user } = useAuth();
   const scan = useScan({ discover: true });
   const setup = useSetup(user.emailVerified);
-  const { toast } = useToast();
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   const { status, progress, summary, job } = scan;
@@ -26,13 +25,9 @@ export default function ScanPage() {
   const total = progress?.total ?? 0;
   const checked = progress?.checked ?? 0;
 
+  // Feedback is the inline "Scan cancelled" Alert that replaces the progress view.
   async function doCancel() {
     await scan.cancel();
-    toast({
-      tone: 'success',
-      title: 'Scan cancelled',
-      description: 'Findings saved before you cancelled are kept. You can start a new scan any time.',
-    });
   }
 
   const startButton = (label = 'Start scan') => (
