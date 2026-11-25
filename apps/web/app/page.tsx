@@ -290,7 +290,7 @@ export default function Home() {
       <main id="main" className="flex-1">
         {/* Hero: the "digital twin" portrait. The band stays dark in both themes. */}
         <section aria-labelledby="hero-title" className={`relative overflow-hidden border-b border-border ${styles.heroDark}`}>
-          {/* Decorative: an illustration of a person and the data trail that describes them. */}
+          {/* Decorative: a person and their digital twin, the copy of them assembled from data online. */}
           <picture aria-hidden="true">
             <source media="(max-width: 700px)" srcSet="/hero-twin-960.webp" type="image/webp" />
             <img
@@ -338,7 +338,7 @@ export default function Home() {
                 </span>
               </p>
               <p className="mt-4 text-xs text-subtle-foreground">
-                Illustration. TwinID searches by the details you give it and never uses face recognition.
+                Your digital twin: the version of you the internet has pieced together from scattered data.
               </p>
             </div>
           </div>
