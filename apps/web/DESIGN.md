@@ -94,11 +94,14 @@ Import from the barrel: `import { PageHeader, Kpi, Button } from '@/…/componen
 Logic helpers (no JSX):
 - `lib/severity.ts` — `SEVERITY[level]` (label, description, classes), `severityForRisk(score)`,
   `severityForRiskBand(band, score?)`, `severityForFinding(f)`, `confidenceFor(score)`,
-  `confidenceWord(score)`, `confidenceWordForBand(band)`, `scoreBandFor(score)`, plus the
+  `confidenceWord(score)`, `confidenceWordForBand(band)`, `scoreBandFor(score)`,
+  `severityForExposureBand(band)`, `RISK_BAND_LABEL`, plus the
   canonical bands re-exported from `@twinid/shared` (`EXPOSURE_BANDS`, `RISK_BANDS`,
   `CONFIDENCE_BANDS`, `exposureBandFor`, `riskBandInfo`, `confidenceBandInfo`,
   `confidenceLabelFor`, `riskLabelFor`). Import band logic from here — never re-type a cutoff.
-- `lib/removal-status.ts` — `describe(status)`, `normalizeRemovalStatus(s)`, `REMOVAL_STATUS`.
+- `lib/removal-status.ts` — `describe(status)`, `normalizeRemovalStatus(s)`, `REMOVAL_STATUS`, and
+  `RemovalStatusView` (the API's `displayStatus/displayLabel/displayDetail/deadlineAt/dayOfDeadline/overdue…`
+  fields). Render with `<StatusPill status={v.displayStatus} label={v.displayLabel} detail={v.displayDetail} />`.
 - `lib/use-dialog.ts` — `useDialog(open, onClose)` for any custom modal (focus trap, Escape,
   scroll lock, focus return). Mark the first field with `data-autofocus`.
 - `lib/theme.ts` — `useTheme()`, `setThemePreference()`.
@@ -106,8 +109,10 @@ Logic helpers (no JSX):
 
 ## Page skeleton
 
-The shell (`app/app/layout.tsx`) already provides the sidebar, top bar, `<main id="main">`,
-max width (1240px), page padding, the unverified-email banner and toasts. A page renders
+The shell (`app/app/layout.tsx`) already provides the sidebar (with monitoring status),
+the mobile top bar + drawer, the ⌘K / Ctrl+K command palette, skip link, `<main id="main">`,
+max width (1240px), page padding, the unverified-email banner and toasts. Do not add your
+own page-level max-width or outer padding. A page renders
 only its content:
 
 ```tsx
