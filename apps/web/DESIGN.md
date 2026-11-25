@@ -187,10 +187,69 @@ Rows: `flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-0`
   tone="error" does).
 - Charts: `Sparkline` needs `ariaLabel` that states the trend in words.
 
+## Imagery
+
+The digital-twin artwork is **generated artwork** of a person whose far side becomes a glowing
+blue data mesh, with data streams flowing into it. It represents a *digital twin* — the copy of
+you the internet has pieced together from scattered data. It is not a scan and not face
+recognition; never caption, alt-text or animate it as one (no scan lines, no "analysing face").
+
+**Where it may be used:** marketing pages and the auth pages only.
+- Landing (`app/page.tsx`): hero (`app/_components/twin-hero.tsx`), "Meet your digital twin",
+  final CTA band.
+- Auth (`components/auth-shell.tsx`): the right-hand pane, lg and up only. Phones get the form
+  alone and download no image (the `<picture>` falls back to a 1px data URI).
+- Social preview: `og.jpg` via the Open Graph / Twitter metadata in `app/layout.tsx`.
+- **Never inside the signed-in app (`/app/**`).** It is a working tool; the imagery would
+  compete with the user's own data.
+
+**Dark-band rule.** The art is rendered on pure black (`#000001`), so any band that shows it
+stays dark in both themes: use `components/dark-band.module.css` (`.darkBand`), which
+re-declares the dark tokens locally so text, buttons and pills keep dark-theme contrast.
+Text never sits on busy image areas: a black gradient shade sits between the art and the copy,
+and text tiers on it are the normal dark tokens (all ≥ 4.5:1 on black). These bands are the
+one place where gradients, glows and blur are allowed — and only as part of the artwork.
+
+**Animation rules** (hero only; every other band is static):
+- One orchestrated entrance, ≤ ~3s, then a very quiet idle. Timeline in
+  `twin-hero.module.css`: portrait fades in → six example data cards stagger in → a line draws
+  from each card into the hair → the mesh side glows up once.
+- The resting frame is the finished picture and is what the server renders. The entrance runs
+  only under `html[data-motion]`, set by an inline `<head>` script before first paint when the
+  visitor does not prefer reduced motion — so no JS or reduced motion means a static final
+  frame, and there is never a flash of the final frame before the sequence.
+- Idle: a slow pulse along each line and a crossfade between the four portraits every 8s.
+  Paused when the hero is off-screen (IntersectionObserver) or the tab is hidden; off entirely
+  with `prefers-reduced-motion`. Portraits 2–4 are only fetched once the entrance is over.
+- Animate opacity, transform and stroke-dashoffset only (the glow layer's filter is static;
+  only its opacity moves).
+- Cards and their numbers are example data: always keep the visible "Example data" tag, keep
+  them `aria-hidden`, and keep the copy calm (counts, not scores; no "risk 89", no red).
+- All artwork is decorative: `alt=""` / `aria-hidden`.
+
+**Files** (`public/twin/`, all on `#000001`). Use the 960 file under ~700px of rendered width
+(`srcSet`/`sizes` or `<picture>`).
+
+| File | Size | Bytes | Use |
+| --- | --- | --- | --- |
+| `portrait-1-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 106 / 36 KB | Hero, first frame (`fetchPriority="high"`) |
+| `portrait-2-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 83 / 27 KB | Hero crossfade (lazy) |
+| `portrait-3-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 100 / 33 KB | Hero crossfade (lazy); auth pane |
+| `portrait-4-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 85 / 29 KB | Hero crossfade (lazy) |
+| `twin-mesh-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 111 / 40 KB | "Meet your digital twin", below lg |
+| `twin-mesh-tall-1024.webp` | 1024×1280 | 149 KB | "Meet your digital twin", lg and up |
+| `streams-converge-1672.webp` / `-960.webp` | 1672×942 / 960×540 | 95 / 40 KB | Final CTA band |
+| `og.jpg` | 1200×630 | 140 KB | Open Graph / Twitter card only (clean portrait, no baked-in text) |
+
+All four portraits share one composition (face ~70–85% across, looking up-right, streams
+trailing left), so the hero's cards and lines register with each of them. `twin-mesh` is a
+different render and does not line up with the portraits — do not overlay the two.
+
 ## Do not
 
 - Hard-code colours (`#…`, `text-red-500`, `bg-slate-900`), add shadows to cards,
-  gradients, glows, blur, or looping animations.
+  gradients, glows, blur, or looping animations (the only exception is the digital-twin
+  artwork bands described under Imagery).
 - Re-create Kpi tiles, page headers, badges, band thresholds or dialog focus logic locally.
 - Use severity colours for chrome (buttons, headings, borders of non-data elements).
 - Use more than one primary button per view.

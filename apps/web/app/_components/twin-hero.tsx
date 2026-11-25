@@ -23,20 +23,20 @@ const s = styles as Record<string, string>;
  */
 
 const PORTRAITS = [1, 2, 3, 4] as const;
-const SIZES = '(min-width: 1024px) min(88vw, 1320px), min(calc(100vw + 280px), 1180px)';
+const SIZES = '(min-width: 1024px) min(88vw, 1440px), min(calc(100vw + 280px), 1180px)';
 const srcSet = (n: number) => `/twin/portrait-${n}-960.webp 960w, /twin/portrait-${n}-1672.webp 1672w`;
 
 /** When the CSS sequence is over (last glow ends at 3150ms). */
 const SEQUENCE_MS = 3300;
 const CROSSFADE_EVERY_MS = 8000;
 
-type IconName = 'mail' | 'search' | 'home' | 'key' | 'list' | 'people';
+type IconName = 'mail' | 'phone' | 'search' | 'home' | 'key' | 'list' | 'people';
 
 interface CardSpec {
   label: string;
   detail: string;
   icon: IconName;
-  /** Card position: left/top edge in % of the stage. */
+  /** The card's port (right edge, vertical centre), in % of the stage. */
   x: number;
   y: number;
   /** Where its line lands, in % of the stage (the hair, where the art's streams enter). */
@@ -44,28 +44,27 @@ interface CardSpec {
   ty: number;
 }
 
-/* Desktop (≥1024px): six cards on a gentle arc echoing the converging streams. */
+/* Desktop (≥1024px): six cards on a gentle arc echoing the converging streams.
+   x/y = the card's port (right edge, vertical centre); tx/ty = where its line lands,
+   in the hair where the artwork's own streams enter — never on the face. */
 const WIDE: CardSpec[] = [
-  { label: 'Email addresses', detail: '3 found', icon: 'mail', x: 38, y: 19, tx: 58.5, ty: 25 },
-  { label: 'People-search sites', detail: 'Listed on 12 sites', icon: 'search', x: 35, y: 30.5, tx: 56.5, ty: 33.5 },
-  { label: 'Home addresses', detail: '1 current, 2 past', icon: 'home', x: 33.5, y: 42, tx: 55.5, ty: 42.5 },
-  { label: 'Passwords in breaches', detail: 'Seen in 2 breaches', icon: 'key', x: 34, y: 53.5, tx: 56, ty: 51.5 },
-  { label: 'Data broker listings', detail: 'On 9 broker sites', icon: 'list', x: 36, y: 65, tx: 57.5, ty: 60.5 },
-  { label: 'Relatives', detail: '4 names linked to you', icon: 'people', x: 39, y: 76.5, tx: 60, ty: 69 },
+  { label: 'Email addresses', detail: '3 found', icon: 'mail', x: 51, y: 22, tx: 58.5, ty: 21.5 },
+  { label: 'People-search sites', detail: 'Listed on 12 sites', icon: 'search', x: 48.5, y: 32.5, tx: 56.5, ty: 31 },
+  { label: 'Home addresses', detail: '1 current, 2 past', icon: 'home', x: 47.5, y: 43, tx: 55.5, ty: 40 },
+  { label: 'Passwords in breaches', detail: 'Seen in 2 breaches', icon: 'key', x: 47.5, y: 53.5, tx: 55, ty: 55.5 },
+  { label: 'Data broker listings', detail: 'On 9 broker sites', icon: 'list', x: 48.5, y: 64, tx: 56.5, ty: 64 },
+  { label: 'Relatives', detail: '4 names linked to you', icon: 'people', x: 51, y: 74.5, tx: 59, ty: 72 },
 ];
-/** Lines start this far into each card (in % of stage width) — just under its right edge. */
-const WIDE_ANCHOR = 12.6;
 
-/* Below 1024px: three cards over the lower-left of the portrait band. */
+/* Below 1024px: three cards (short labels) over the lower-left of the portrait band. */
 const NARROW: CardSpec[] = [
-  { label: 'Email addresses', detail: '3 found', icon: 'mail', x: 31, y: 33, tx: 55, ty: 36 },
-  { label: 'People-search sites', detail: 'Listed on 12 sites', icon: 'search', x: 29.5, y: 47, tx: 54.5, ty: 46 },
-  { label: 'Home addresses', detail: '1 current, 2 past', icon: 'home', x: 31, y: 61, tx: 56, ty: 56 },
+  { label: 'Email addresses', detail: '3 found', icon: 'mail', x: 53, y: 30, tx: 58.5, ty: 25 },
+  { label: 'Phone numbers', detail: '2 found', icon: 'phone', x: 52, y: 46, tx: 56.5, ty: 36 },
+  { label: 'Home addresses', detail: '1 current, 2 past', icon: 'home', x: 53, y: 62, tx: 57.5, ty: 64 },
 ];
-const NARROW_ANCHOR = 15.5;
 
 const VB_W = 1672;
-const VB_H = 941;
+const VB_H = 942;
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -82,6 +81,9 @@ function Icon({ name }: { name: IconName }) {
         <circle cx="10.5" cy="9" r="1.8" />
         <path d="M7.4 13.4a3.6 3.6 0 0 1 6.2 0" />
       </>
+    ),
+    phone: (
+      <path d="M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2 2A16 16 0 0 1 4.5 5.5a2 2 0 0 1 2-2z" />
     ),
     home: <path d="M4 11l8-6.5 8 6.5M6 9.5V19h12V9.5M10 19v-5h4v5" />,
     key: (
@@ -112,21 +114,20 @@ function Icon({ name }: { name: IconName }) {
   );
 }
 
-function curve(c: CardSpec, anchor: number) {
-  const x0 = ((c.x + anchor) / 100) * VB_W;
-  // Card centre: its top plus about half a card (≈3.3% of the stage height on desktop).
-  const y0 = ((c.y + 3.4) / 100) * VB_H;
+function curve(c: CardSpec) {
+  const x0 = (c.x / 100) * VB_W;
+  const y0 = (c.y / 100) * VB_H;
   const x1 = (c.tx / 100) * VB_W;
   const y1 = (c.ty / 100) * VB_H;
   const mx = x0 + (x1 - x0) * 0.55;
   return { d: `M${x0.toFixed(1)} ${y0.toFixed(1)} C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`, x1, y1 };
 }
 
-function Lines({ cards, anchor, className }: { cards: CardSpec[]; anchor: number; className?: string }) {
+function Lines({ cards, className }: { cards: CardSpec[]; className?: string }) {
   return (
     <svg className={cn(s.lines, className)} viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="none">
       {cards.map((c, i) => {
-        const { d, x1, y1 } = curve(c, anchor);
+        const { d, x1, y1 } = curve(c);
         const style = { '--i': i } as React.CSSProperties;
         return (
           <g key={c.label} style={style}>
@@ -246,7 +247,7 @@ export function TwinHero() {
                   sizes={SIZES}
                   alt=""
                   width={1672}
-                  height={941}
+                  height={942}
                   decoding="async"
                   fetchPriority={first ? 'high' : 'low'}
                   loading={first ? 'eager' : 'lazy'}
@@ -257,24 +258,24 @@ export function TwinHero() {
               );
             })}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/twin/portrait-1-960.webp" srcSet={srcSet(1)} sizes={SIZES} alt="" width={1672} height={941} decoding="async" className={s.glow} />
+            <img src="/twin/portrait-1-960.webp" srcSet={srcSet(1)} sizes={SIZES} alt="" width={1672} height={942} decoding="async" className={s.glow} />
           </div>
           <div className={s.shade} />
-          <Lines cards={WIDE} anchor={WIDE_ANCHOR} className={s.linesWide} />
-          <Lines cards={NARROW} anchor={NARROW_ANCHOR} className={s.linesNarrow} />
+          <Lines cards={WIDE} className={s.linesWide} />
+          <Lines cards={NARROW} className={s.linesNarrow} />
           <Cards cards={WIDE} className={s.cardWide} />
           <Cards cards={NARROW} className={s.cardNarrow} />
-          <span className={cn(s.tag, s.tagWide)} style={{ '--x': 38, '--y': 12.5 } as React.CSSProperties}>
+          <span className={cn(s.tag, s.tagWide)} style={{ '--x': WIDE[0]!.x, '--y': WIDE[0]!.y } as React.CSSProperties}>
             Example data
           </span>
-          <span className={cn(s.tag, s.tagNarrow)} style={{ '--x': 31, '--y': 25 } as React.CSSProperties}>
+          <span className={cn(s.tag, s.tagNarrow)} style={{ '--x': NARROW[0]!.x, '--y': NARROW[0]!.y } as React.CSSProperties}>
             Example data
           </span>
         </div>
       </div>
 
       <div className="relative mx-auto -mt-16 max-w-6xl px-4 pb-14 sm:-mt-20 sm:px-6 lg:mt-0 lg:flex lg:min-h-[min(780px,calc(100svh-56px))] lg:items-center lg:py-20">
-        <div className="min-w-0 max-w-xl lg:max-w-[30rem] xl:max-w-[33rem]">
+        <div className="min-w-0 max-w-xl lg:max-w-[28rem] xl:max-w-[32rem]">
           <p className="label-caps">Your digital footprint, under your control</p>
           <h1
             id="hero-title"

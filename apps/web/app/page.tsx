@@ -306,8 +306,9 @@ function MeetYourTwin() {
               src="/twin/twin-mesh-960.webp"
               alt=""
               width={1672}
-              height={941}
+              height={942}
               loading="lazy"
+              fetchPriority="low"
               decoding="async"
               className="absolute inset-0 h-full w-full object-cover object-[72%_35%] lg:object-[50%_30%]"
             />
@@ -563,14 +564,14 @@ export default function Home() {
               src="/twin/streams-converge-1672.webp"
               alt=""
               width={1672}
-              height={941}
+              height={942}
               loading="lazy"
               decoding="async"
-              className="absolute inset-0 h-full w-full object-cover object-[70%_center] opacity-80 md:object-center md:opacity-100"
+              className="absolute inset-x-0 top-0 h-[260px] w-full object-cover object-[78%_center] md:inset-0 md:h-full md:object-center"
             />
           </picture>
           <div aria-hidden="true" className={cn('absolute inset-0', styles.ctaShade)} />
-          <div className="relative mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-28">
+          <div className="relative mx-auto max-w-6xl px-4 pb-20 pt-[200px] sm:px-6 md:py-28">
             <div className="max-w-xl">
               <h2
                 id="cta-title"

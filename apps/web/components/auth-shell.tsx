@@ -52,31 +52,25 @@ export function AuthShell({
       <aside
         aria-label="About TwinID"
         className={cn(
-          'relative hidden min-w-0 flex-col justify-between overflow-hidden px-12 py-12 lg:flex xl:px-16',
+          'relative hidden min-w-0 flex-col overflow-hidden px-12 py-12 lg:flex xl:px-16',
           band.darkBand,
         )}
       >
-        {/* Decorative: a person and their digital twin. Only fetched at lg and up. */}
-        <picture aria-hidden="true">
-          <source media="(min-width: 1024px)" srcSet="/twin/portrait-3-960.webp 960w, /twin/portrait-3-1672.webp 1672w" sizes="60vw" type="image/webp" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={BLANK}
-            alt=""
-            width={1672}
-            height={941}
-            decoding="async"
-            className="absolute inset-x-0 top-0 h-[64%] w-full object-cover object-[74%_32%]"
-          />
-        </picture>
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-[linear-gradient(180deg,#000001_0%,rgba(0,0,1,0)_16%,rgba(0,0,1,0)_34%,rgba(0,0,1,0.85)_56%,#000001_66%)]"
-        />
+        {/* Decorative: a person and their digital twin, across the top of the pane.
+            Only fetched at lg and up (below that the <img> keeps a 1px blank). */}
+        <div aria-hidden="true" className="absolute inset-x-0 top-0 aspect-[1672/942] max-h-[52%]">
+          <picture>
+            <source media="(min-width: 1024px)" srcSet="/twin/portrait-3-960.webp 960w, /twin/portrait-3-1672.webp 1672w" sizes="50vw" type="image/webp" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={BLANK} alt="" width={1672} height={942} decoding="async" className="h-full w-full object-cover object-[78%_30%]" />
+          </picture>
+          <div className="absolute inset-0 bg-[linear-gradient(90deg,#000001_0%,rgba(0,0,1,0.6)_30%,rgba(0,0,1,0)_55%)]" />
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,1,0)_50%,rgba(0,0,1,0.85)_80%,#000001_100%)]" />
+        </div>
 
         <p className="label-caps relative">How TwinID reports results</p>
 
-        <div className="relative max-w-md">
+        <div className="relative mt-auto max-w-md">
           <p className="text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground">
             See what the internet knows about you, and what changed after you asked.
           </p>
@@ -98,7 +92,7 @@ export function AuthShell({
           </ul>
         </div>
 
-        <p className="relative max-w-md text-13 text-muted-foreground">
+        <p className="relative mt-10 max-w-md text-13 text-muted-foreground">
           We don&rsquo;t promise to make you vanish from the internet. We promise visibility,
           control, evidence, and verification.
         </p>
