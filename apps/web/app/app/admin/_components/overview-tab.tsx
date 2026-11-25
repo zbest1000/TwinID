@@ -163,13 +163,13 @@ function FunnelCard({ funnel }: { funnel: AdminMetrics['funnel'] }) {
                   key={s.event}
                   className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-1 sm:grid-cols-[13rem_minmax(0,1fr)_7.5rem]"
                 >
-                  <div className="min-w-0">
+                  <div className="col-start-1 row-start-1 min-w-0 sm:col-start-auto sm:row-start-auto">
                     <p className="truncate text-13 text-foreground">
                       <span className="mr-2 font-mono text-xs text-subtle-foreground">{i + 1}</span>
                       {s.label}
                     </p>
                   </div>
-                  <div className="col-span-2 row-start-2 flex items-center gap-2 sm:col-span-1 sm:row-start-auto">
+                  <div className="col-span-2 col-start-1 row-start-2 flex items-center gap-2 sm:col-span-1 sm:col-start-auto sm:row-start-auto">
                     <div className="h-5 flex-1 overflow-hidden rounded-[3px] bg-surface-2" aria-hidden>
                       <div
                         className={cn('h-full rounded-[3px] bg-subtle-foreground/70', s.count === 0 && 'bg-transparent')}
@@ -178,7 +178,7 @@ function FunnelCard({ funnel }: { funnel: AdminMetrics['funnel'] }) {
                     </div>
                     <span className="w-10 text-right font-mono text-13 tabular-nums text-foreground">{s.count.toLocaleString()}</span>
                   </div>
-                  <p className="row-start-1 text-right font-mono text-xs tabular-nums text-muted-foreground sm:row-start-auto">
+                  <p className="col-start-2 row-start-1 text-right font-mono text-xs tabular-nums text-muted-foreground sm:col-start-auto sm:row-start-auto">
                     {s.stepRate === null ? (
                       <span className="text-subtle-foreground">{i === 0 ? 'start' : '—'}</span>
                     ) : (

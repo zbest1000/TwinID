@@ -6,7 +6,7 @@ import { Card } from '../../../../components/ui/card';
 import { Input } from '../../../../components/ui/input';
 import { Select } from '../../../../components/ui/select';
 import { Switch } from '../../../../components/ui/switch';
-import { SeverityBadge, SeverityGlyph } from '../../../../components/ui/severity-badge';
+import { SeverityGlyph } from '../../../../components/ui/severity-badge';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { EmptyState } from '../../../../components/ui/empty-state';
 import { LoadingRows } from '../../../../components/ui/skeleton';
@@ -59,11 +59,6 @@ function HealthSelect({
       </Select>
     </div>
   );
-}
-
-export function HealthBadge({ health }: { health: SourceHealth }) {
-  const h = HEALTH[health];
-  return <SeverityBadge level={h.level}>{h.label}</SeverityBadge>;
 }
 
 interface PendingChange {
@@ -226,21 +221,8 @@ export function SourcesTab({ sources }: { sources: Resource<AdminSource[]> }) {
                         className="-my-2 -mr-2"
                       />
                     </div>
-                    <div className="mt-2 flex items-center justify-between gap-3">
-                      <HealthBadge health={healthOf(s)} />
-                      <Select
-                        aria-label={`Set health for ${s.sourceName}`}
-                        value={healthOf(s)}
-                        disabled={busyId === s.id}
-                        onChange={(e) => request(s, e.target.value as SourceHealth)}
-                        className="h-9 text-13"
-                      >
-                        {HEALTH_VALUES.map((h) => (
-                          <option key={h} value={h}>
-                            Set {HEALTH[h].label.toLowerCase()}
-                          </option>
-                        ))}
-                      </Select>
+                    <div className="mt-1 -ml-0.5">
+                      <HealthSelect source={s} health={healthOf(s)} disabled={busyId === s.id} onChange={(v) => request(s, v)} />
                     </div>
                   </li>
                 ))}

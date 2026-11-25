@@ -328,13 +328,13 @@ function LabelingTool() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle-foreground">
-                <span>
+                <span className="max-sm:hidden">
                   <Kbd>1</Kbd> <Kbd>2</Kbd> <Kbd>3</Kbd> label
                 </span>
-                <span>
+                <span className="max-sm:hidden">
                   <Kbd>U</Kbd> undo
                 </span>
-                <span>
+                <span className="max-sm:hidden">
                   <Kbd>S</Kbd> skip
                 </span>
                 <Button size="sm" variant="ghost" onClick={skip} disabled={items.length < 2} className="ml-auto">

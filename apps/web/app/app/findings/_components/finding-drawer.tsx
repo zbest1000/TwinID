@@ -354,7 +354,7 @@ function DetailBody({
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge level={level} suffix={level === 'resolved' ? undefined : 'risk'} variant="soft" />
         {d.ownershipStatus !== 'unreviewed' && (
-          <Badge tone="neutral" glyph={false}>
+          <Badge tone="neutral" glyph={false} className="border border-border bg-transparent">
             {d.ownershipStatus === 'mine' ? 'You said this is you' : d.ownershipStatus === 'not_mine' ? 'You said this is not you' : 'You are not sure'}
           </Badge>
         )}
@@ -432,7 +432,7 @@ function DetailBody({
           <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Details this page exposes">
             {d.risk.indicators.map((k) => (
               <li key={k}>
-                <Badge tone="neutral" glyph={false}>
+                <Badge tone="neutral" glyph={false} className="border border-border bg-transparent">
                   {indicatorLabel(k)}
                 </Badge>
               </li>
@@ -552,7 +552,10 @@ function Progress({ d, actionState }: { d: FindingDetail; actionState: ActionDis
   const action = d.openAction ?? d.latestAction;
   const verifications = [...d.verifications].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
   if (!action && verifications.length === 0) return null;
-  const known = actionState && actionState.displayStatus in REMOVAL_STATUS;
+  // A finding that came back outranks an older "verified gone" on its request.
+  const reappeared = d.findingStatus === 'reappeared';
+  const known = reappeared || (actionState && actionState.displayStatus in REMOVAL_STATUS);
+  const shownStatus = reappeared ? 'reappeared' : actionState?.displayStatus ?? '';
   return (
     <Section title="What we have done" id="finding-progress">
       {action && (
@@ -560,7 +563,7 @@ function Progress({ d, actionState }: { d: FindingDetail; actionState: ActionDis
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-13 font-medium text-foreground">{ACTION_NAME[action.actionType] ?? action.actionType}</p>
             {known ? (
-              <StatusPill status={actionState!.displayStatus} />
+              <StatusPill status={shownStatus} />
             ) : (
               <span className="text-xs text-muted-foreground">
                 {ACTION_STATUS_WORD[action.actionStatus] ?? action.actionStatus.replace(/_/g, ' ')}
@@ -568,8 +571,10 @@ function Progress({ d, actionState }: { d: FindingDetail; actionState: ActionDis
             )}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {known
-              ? actionState!.displayDetail ?? describe(actionState!.displayStatus).explanation
+            {reappeared
+              ? 'It was verified gone earlier, and a later check found it again.'
+              : known
+              ? actionState!.displayDetail ?? describe(shownStatus).explanation
               : action.actionStatus === 'drafted'
                 ? 'Nothing has been sent yet. Review and approve the request on Actions.'
                 : `Started ${formatDate(action.createdAt)}.`}
@@ -656,6 +661,17 @@ function Footer({
 
   if (d.ownershipStatus === 'not_mine') {
     note = 'Marked as not you. It no longer counts toward your score.';
+  } else if (removalOpen && s === 'reappeared' && canRemove) {
+    actions = (
+      <>
+        <Button variant="primary" disabled={disabled} onClick={onRequestRemoval}>
+          Request removal again
+        </Button>
+        <Link href="/app/actions" className={buttonClasses('outline', 'md')}>
+          View request on Actions
+        </Link>
+      </>
+    );
   } else if (removalOpen) {
     actions = (
       <Link href="/app/actions" className={buttonClasses('outline', 'md')}>
@@ -704,7 +720,7 @@ function Footer({
     <div className="flex w-full flex-wrap items-center gap-2">
       {actions}
       {note && <p className="text-13 text-muted-foreground">{note}</p>}
-      {canRemove && !removalOpen && s !== 'removed' && d.ownershipStatus !== 'not_mine' && (
+      {canRemove && (!removalOpen || s === 'reappeared') && s !== 'removed' && d.ownershipStatus !== 'not_mine' && (
         <p className="basis-full text-xs text-subtle-foreground">
           A request shares only what the broker needs to find the listing. We cannot promise they comply; we
           re-check and show you the result.

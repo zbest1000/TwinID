@@ -87,6 +87,28 @@ export async function register(
   return { user: toPublicUser(user), session };
 }
 
+/** Sends a fresh verification link to a signed-in user who has not verified yet. */
+export async function resendVerification(userId: string, ctx: ReqCtx): Promise<{ sent: boolean }> {
+  const user = await repo.findUserById(userId);
+  if (!user) throw badRequest('Sign in again to request a new link.');
+  // Already verified: nothing to send, and not an error from the user's point of view.
+  if (user.emailVerifiedAt !== null) return { sent: false };
+  const rawToken = generateToken();
+  const expiresAt = new Date(Date.now() + config.tokenTtl.emailVerificationSeconds * 1000);
+  await repo.createEmailVerificationToken(user.id, rawToken, expiresAt);
+  await getEmailProvider().send(verificationEmail(user.email, rawToken));
+  await writeAudit({
+    userId: user.id,
+    actor: 'user',
+    action: 'auth.email_verification_resent',
+    targetType: 'user',
+    targetId: user.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  return { sent: true };
+}
+
 export async function verifyEmail(token: string, ctx: ReqCtx): Promise<PublicUser> {
   const userId = await repo.consumeEmailVerificationToken(token);
   if (!userId) throw badRequest('This verification link is invalid or has expired.');

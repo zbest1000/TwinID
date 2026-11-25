@@ -41,7 +41,10 @@ const SOURCE_TYPE: Record<string, string> = {
   broker: 'Data broker',
   people_search: 'People-search site',
   search: 'Search result',
+  search_engine: 'Search engine',
 };
+
+const PAGE = 10;
 
 export default function PhoneLookupPage() {
   const { user } = useAuth();
@@ -52,6 +55,7 @@ export default function PhoneLookupPage() {
   const [profilePhones, setProfilePhones] = useState<string[] | null>(null);
   const [removal, setRemoval] = useState<Record<string, RemovalState>>({});
   const [confirming, setConfirming] = useState<PhoneLookupSource | null>(null);
+  const [showAll, setShowAll] = useState(false);
 
   const lookup = useBackgroundLookup<PhoneLookupResult>({
     storageKey: 'twinid.lookup.phone',
@@ -101,6 +105,7 @@ export default function PhoneLookupPage() {
     setTouched(true);
     if (!digits || (needsAttest && !attest)) return;
     setRemoval({});
+    setShowAll(false);
     void lookup.run(`+1${digits}`);
   }
 
@@ -269,7 +274,7 @@ export default function PhoneLookupPage() {
                   </TR>
                 </THead>
                 <TBody>
-                  {sources.map((s) => {
+                  {(showAll ? sources : sources.slice(0, PAGE)).map((s) => {
                     const state = removal[s.findingId];
                     const name = s.sourceName ?? 'Unknown site';
                     return (
@@ -313,6 +318,17 @@ export default function PhoneLookupPage() {
                   })}
                 </TBody>
               </Table>
+              {sources.length > PAGE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2.5 text-13 text-muted-foreground">
+                  <span>
+                    Showing <span className="font-mono tabular-nums">{showAll ? sources.length : PAGE}</span> of{' '}
+                    <span className="font-mono tabular-nums">{sources.length}</span>, highest risk first
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+                    {showAll ? 'Show fewer' : `Show all ${sources.length}`}
+                  </Button>
+                </div>
+              )}
             </Card>
           )}
         </section>

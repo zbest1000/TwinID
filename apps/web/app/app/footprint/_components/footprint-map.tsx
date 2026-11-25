@@ -232,9 +232,10 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
                       <path d={offsetPath(label.leader, p.x, p.y)} className="fill-none stroke-border" strokeWidth={1} />
                     )}
                     <text
-                      x={label.x - p.x}
-                      y={label.y - p.y}
+                      x={round(label.x - p.x)}
+                      y={round(label.y - p.y)}
                       textAnchor={label.anchor}
+                      transform={label.rotate !== undefined ? `rotate(${label.rotate} ${round(label.x - p.x)} ${round(label.y - p.y)})` : undefined}
                       dominantBaseline="central"
                       className={cn(
                         node.kind === 'cluster' ? 'fill-foreground' : 'fill-muted-foreground',

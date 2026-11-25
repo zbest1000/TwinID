@@ -232,6 +232,8 @@ export interface LabelPos {
   text: string;
   truncated: boolean;
   leader: string | null;
+  /** Degrees; set when labels run along the radius (dense maps). */
+  rotate?: number;
 }
 
 export interface MapEdge {
@@ -330,7 +332,7 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
   const innerCount = visible.filter((g) => g.key !== YOU).length;
   const outerCount = visible.reduce((s, g) => s + g.ids.length, 0);
   const rInner = Math.max(R_INNER, (innerCount * (2 * R_SIGNAL + 22)) / (2 * Math.PI) / 0.82);
-  const rOuter = Math.max(R_OUTER, rInner + 130, (outerCount * 20) / (2 * Math.PI));
+  const rOuter = Math.max(R_OUTER, rInner + 130, (outerCount * 22) / (2 * Math.PI) / 0.8);
 
   // Angular allocation: one slot per outer node, a gap between sectors, and every sector at
   // least wide enough that neighbouring inner circles keep clear of each other.
@@ -400,11 +402,45 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
     }
   }
 
-  // Outer labels: side from angle, then relax vertically per side so none overlap.
+  // Outer labels. Nodes on the sides get horizontal labels (side from angle, relaxed
+  // vertically so none overlap); nodes near the top/bottom, where neighbours sit side by
+  // side, get labels along the radius. If anything still collides, every label goes radial,
+  // which cannot overlap: rOuter guarantees each node at least a line-height of arc.
   const outer = visible.flatMap((g) => g.ids);
+  const textW = (t: string) => t.length * 6.3 + 4;
+  const radialLabel = (id: string): LabelPos => {
+    const p = placed.get(id)!;
+    const node = model.nodes.get(id) ?? clusters.get(id)!;
+    const right = Math.cos(p.angle) >= -1e-6;
+    const at = pt(rOuter + 15, p.angle);
+    const deg = (p.angle * 180) / Math.PI;
+    const { text, truncated } = truncate(node.label);
+    return { x: at.x, y: at.y, anchor: right ? 'start' : 'end', text, truncated, leader: null, rotate: round(right ? deg : deg + 180) };
+  };
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  const boxesOf = (id: string, l: LabelPos): Box[] => {
+    if (l.rotate === undefined) {
+      const w = textW(l.text);
+      const x0 = l.anchor === 'start' ? l.x : l.x - w;
+      return [{ x0, x1: x0 + w, y0: l.y - 7, y1: l.y + 7 }];
+    }
+    const p = placed.get(id)!;
+    const out: Box[] = [];
+    for (let d = 0; d <= textW(l.text); d += 6) {
+      const c = pt(rOuter + 15 + d, p.angle);
+      out.push({ x0: c.x - 4, x1: c.x + 4, y0: c.y - 4, y1: c.y + 4 });
+    }
+    return out;
+  };
+  const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
   const sides: Record<'start' | 'end', Array<{ id: string; ny: number; y: number }>> = { start: [], end: [] };
   for (const id of outer) {
     const p = placed.get(id)!;
+    if (Math.abs(Math.sin(p.angle)) > 0.8) {
+      labels.set(id, radialLabel(id));
+      continue;
+    }
     const side = Math.cos(p.angle) >= -1e-6 ? 'start' : 'end';
     sides[side].push({ id, ny: p.y, y: p.y });
   }
@@ -440,18 +476,33 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
     }
   }
 
+  const collides = () => {
+    const all = outer.map((id) => ({ id, bs: boxesOf(id, labels.get(id)!) }));
+    for (let i = 0; i < all.length; i++) {
+      for (let j = 0; j < all.length; j++) {
+        if (i === j) continue;
+        const q = placed.get(all[j]!.id)!;
+        const nodeBox = { x0: q.x - 10, x1: q.x + 10, y0: q.y - 10, y1: q.y + 10 };
+        if (all[i]!.bs.some((b) => hit(b, nodeBox))) return true;
+        if (j > i && all[i]!.bs.some((a) => all[j]!.bs.some((b) => hit(a, b)))) return true;
+      }
+    }
+    return false;
+  };
+  if (collides()) for (const id of outer) labels.set(id, radialLabel(id));
+
   // viewBox: every node and every (estimated) label box, plus a margin, so nothing clips.
   let minX = -rOuter - 12;
   let maxX = rOuter + 12;
   let minY = -rOuter - 12;
   let maxY = rOuter + 12;
-  for (const l of labels.values()) {
-    const w = l.text.length * 6.3 + 4;
-    const x0 = l.anchor === 'start' ? l.x : l.x - w;
-    minX = Math.min(minX, x0);
-    maxX = Math.max(maxX, x0 + w);
-    minY = Math.min(minY, l.y - 9);
-    maxY = Math.max(maxY, l.y + 9);
+  for (const [id, l] of labels) {
+    for (const b of boxesOf(id, l)) {
+      minX = Math.min(minX, b.x0 - 2);
+      maxX = Math.max(maxX, b.x1 + 2);
+      minY = Math.min(minY, b.y0 - 2);
+      maxY = Math.max(maxY, b.y1 + 2);
+    }
   }
   const M = 20;
   const viewBox = { x: Math.floor(minX - M), y: Math.floor(minY - M), w: Math.ceil(maxX - minX + 2 * M), h: Math.ceil(maxY - minY + 2 * M) };

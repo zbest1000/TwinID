@@ -193,6 +193,8 @@ export default function FootprintPage() {
   const select = (id: string | null) => setSelectedId(id);
   const expand = (group: string) => {
     setExpanded((prev) => new Set(prev).add(group));
+    // The cluster node goes away; keep the panel on the detail it belonged to.
+    setSelectedId(group === 'you' ? null : group);
   };
 
   const detail =
