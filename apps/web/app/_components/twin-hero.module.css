@@ -1,0 +1,428 @@
+/*
+ * Landing hero: "your digital twin".
+ *
+ * Resting state = the finished picture. Every sequence rule below animates FROM a
+ * hidden state TO the element's normal styles and only applies under
+ * html[data-motion] — a flag set by an inline <head> script BEFORE first paint
+ * (app/layout.tsx), and only when the visitor does not prefer reduced motion. So:
+ *   - no JS / reduced motion  → the final frame, nothing moves;
+ *   - JS + motion             → the sequence plays from the first paint, so there
+ *                               is never a flash of the final frame before it.
+ * The quiet idle (line shimmer, portrait crossfade) is started by the client
+ * component once mounted (data-idle="run") and paused off-screen/tab hidden.
+ *
+ * Timeline (ms from first paint):
+ *   0–800      portrait fades in (opacity + a 3% settle in scale)
+ *   500        "Example data" tag
+ *   550–1650   six cards stagger in (110ms apart, 450ms each)
+ *   950–2150   a line draws from each card into the hair, where the art's streams enter
+ *   1750–3150  the twin forms: the mesh side of the face glows up once and settles
+ *   after      idle — a pulse travels along each line now and then; portraits
+ *              crossfade every 8s.
+ * Properties animated: opacity, transform, stroke-dashoffset (no layout, no filter
+ * animation — the glow layer's filter is static, only its opacity moves).
+ */
+
+.hero {
+  --twin-blue: 214 100% 62%;
+  --twin-blue-soft: 214 90% 72%;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* ── The stage: a box with the artwork's exact aspect ratio, so cards, lines and
+      the image share one coordinate system (percentages of the stage). ───────── */
+
+.band {
+  position: relative;
+  /* Mobile/tablet: the portrait is a band on top. */
+  height: min(calc((100vw + 280px) * 0.5628), 590px);
+  overflow: hidden;
+}
+
+.stage {
+  --w: min(calc(100vw + 280px), 1180px);
+  position: absolute;
+  width: var(--w);
+  aspect-ratio: 1672 / 941;
+  /* Put the far edge of the face (≈84% across the art) near the right edge. */
+  left: calc(96vw - var(--w) * 0.84);
+  top: 50%;
+  transform: translateY(-50%);
+  container-type: inline-size;
+}
+
+@media (min-width: 1024px) {
+  .band {
+    position: absolute;
+    inset: 0;
+    height: auto;
+  }
+  .stage {
+    --w: min(88vw, 1320px);
+    left: auto;
+    right: calc(var(--w) * -0.14);
+  }
+}
+
+.photos {
+  position: absolute;
+  inset: 0;
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 1800ms cubic-bezier(0.45, 0, 0.55, 1);
+}
+
+.photo[data-active='true'] {
+  opacity: 1;
+}
+
+/* The twin forming: the same portrait, screened onto itself and masked to the
+   mesh side of the face, so only the glowing half brightens. */
+.glow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  mix-blend-mode: screen;
+  filter: saturate(1.35) brightness(1.15);
+  -webkit-mask-image: radial-gradient(ellipse 15% 42% at 78% 42%, #000 35%, transparent 100%);
+  mask-image: radial-gradient(ellipse 15% 42% at 78% 42%, #000 35%, transparent 100%);
+  pointer-events: none;
+}
+
+/* Desktop: solid black behind the headline, fading out before the streams. */
+.shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 1, 0) 0%,
+    rgba(0, 0, 1, 0) 52%,
+    rgba(0, 0, 1, 0.7) 78%,
+    #000001 100%
+  );
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .shade {
+    background:
+      linear-gradient(90deg, #000001 0%, #000001 22%, rgba(0, 0, 1, 0.75) 31%, rgba(0, 0, 1, 0) 44%),
+      linear-gradient(180deg, #000001 0%, rgba(0, 0, 1, 0) 12%, rgba(0, 0, 1, 0) 88%, #000001 100%);
+  }
+}
+
+/* ── Lines ─────────────────────────────────────────────────────────────────── */
+
+.lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.linesWide {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .linesWide {
+    display: block;
+  }
+  .linesNarrow {
+    display: none;
+  }
+}
+
+.line {
+  fill: none;
+  stroke: hsl(var(--twin-blue) / 0.55);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.pulse {
+  fill: none;
+  stroke: hsl(var(--twin-blue-soft));
+  stroke-width: 2;
+  stroke-linecap: round;
+  /* One short dash per line; the long gap keeps the next repeat off the line. */
+  stroke-dasharray: 0.07 2;
+  stroke-dashoffset: 0.07;
+  opacity: 0;
+  vector-effect: non-scaling-stroke;
+}
+
+.node {
+  fill: hsl(var(--twin-blue-soft));
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.nodeHalo {
+  fill: hsl(var(--twin-blue) / 0.25);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ── Cards ─────────────────────────────────────────────────────────────────── */
+
+.card {
+  position: absolute;
+  left: calc(var(--x) * 1%);
+  top: calc(var(--y) * 1%);
+  width: max(var(--min-w), calc(var(--cw) * 1cqw));
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px 7px 7px;
+  border-radius: 8px;
+  border: 1px solid hsl(var(--twin-blue) / 0.42);
+  background: rgba(4, 12, 26, 0.82);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 1, 0.4), 0 8px 24px -10px rgba(0, 0, 1, 0.9);
+}
+
+/* The "port" the line leaves from (the line itself starts just under the card). */
+.card::after {
+  content: '';
+  position: absolute;
+  right: -3.5px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 9999px;
+  background: hsl(var(--twin-blue-soft));
+  box-shadow: 0 0 0 3px hsl(var(--twin-blue) / 0.18);
+}
+
+.cardIcon {
+  display: flex;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: hsl(var(--twin-blue) / 0.14);
+  color: hsl(var(--twin-blue-soft));
+}
+
+.cardText {
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.cardLabel {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+.cardDetail {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cardWide {
+  --cw: 13.6;
+  --min-w: 150px;
+  display: none;
+}
+
+.cardNarrow {
+  --cw: 17;
+  --min-w: 138px;
+}
+
+@media (min-width: 1024px) {
+  .cardWide {
+    display: flex;
+  }
+  .cardNarrow {
+    display: none;
+  }
+}
+
+/* Under 400px the portrait band is too narrow for cards beside the face. */
+@media (max-width: 399px) {
+  .cardNarrow,
+  .linesNarrow,
+  .tagNarrow {
+    display: none;
+  }
+}
+
+.tag {
+  position: absolute;
+  left: calc(var(--x) * 1%);
+  top: calc(var(--y) * 1%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px dashed hsl(var(--twin-blue) / 0.5);
+  background: rgba(0, 0, 1, 0.7);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.tagWide {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .tagWide {
+    display: inline-flex;
+  }
+  .tagNarrow {
+    display: none;
+  }
+}
+
+/* ── Sequence (only with html[data-motion], set before first paint) ──────── */
+
+:global(html[data-motion]) .photos {
+  animation: photo-in 800ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+:global(html[data-motion]) .tag {
+  animation: fade-in 400ms ease-out 500ms both;
+}
+
+:global(html[data-motion]) .card {
+  animation: card-in 450ms cubic-bezier(0.23, 1, 0.32, 1) calc(550ms + var(--i) * 110ms) both;
+}
+
+:global(html[data-motion]) .line {
+  animation: draw 650ms cubic-bezier(0.65, 0, 0.35, 1) calc(950ms + var(--i) * 110ms) both;
+}
+
+:global(html[data-motion]) .node,
+:global(html[data-motion]) .nodeHalo {
+  animation: node-in 300ms cubic-bezier(0.23, 1, 0.32, 1) calc(1500ms + var(--i) * 110ms) both;
+}
+
+:global(html[data-motion]) .glow {
+  animation: twin-forms 1400ms cubic-bezier(0.45, 0, 0.55, 1) 1750ms both;
+}
+
+/* ── Idle (started by the client component once the sequence is over) ────── */
+
+.hero[data-idle='run'] .pulse,
+.hero[data-idle='paused'] .pulse {
+  opacity: 0.9;
+  animation: pulse 7.5s linear calc(var(--i) * -1.3s) infinite;
+}
+
+.hero[data-idle='paused'] .pulse {
+  animation-play-state: paused;
+}
+
+@keyframes photo-in {
+  from {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes node-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+@keyframes twin-forms {
+  0% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The dash travels the whole line in the first 45% of the cycle, then rests
+   past the end (invisible) until the next pass. */
+@keyframes pulse {
+  0% {
+    stroke-dashoffset: 0.07;
+  }
+  45%,
+  100% {
+    stroke-dashoffset: -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photos,
+  .tag,
+  .card,
+  .line,
+  .node,
+  .nodeHalo,
+  .glow,
+  .pulse {
+    animation: none !important;
+  }
+  .pulse {
+    opacity: 0 !important;
+  }
+  .photo {
+    transition: none;
+  }
+}

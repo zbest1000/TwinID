@@ -7,6 +7,8 @@ import { ThemeToggle } from '../components/ui/theme-toggle';
 import { SiteHeader } from '../components/site-header';
 import { VisitPing } from '../components/visit-ping';
 import { FootprintHero } from './_components/footprint-hero';
+import { TwinHero } from './_components/twin-hero';
+import band from '../components/dark-band.module.css';
 import styles from './_components/landing.module.css';
 import { EvidenceIllustration } from './_components/evidence-illustration';
 import { cn } from '../lib/utils';
@@ -273,6 +275,75 @@ function Check({ className }: { className?: string }) {
   );
 }
 
+/* ── Meet your digital twin ───────────────────────────────────────────────── */
+
+const TWIN_POINTS: Array<{ title: string; body: string }> = [
+  {
+    title: 'See it',
+    body: 'Every piece we find, where it lives, and how sure we are that it is really you.',
+  },
+  {
+    title: 'Correct it',
+    body: 'Mark what is not you, so nothing is ever sent about a stranger who shares your name.',
+  },
+  {
+    title: 'Take pieces back',
+    body: 'Approve removal requests one by one. We re-check each page and keep the evidence of what changed.',
+  },
+];
+
+function MeetYourTwin() {
+  return (
+    <section aria-labelledby="twin-title" className={cn('relative overflow-hidden border-b border-border', band.darkBand)}>
+      <div className="mx-auto grid max-w-6xl items-center lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-12 lg:px-6">
+        {/* Decorative: the twin alone, the same pose rendered entirely as data mesh. */}
+        <div aria-hidden="true" className={cn('relative h-[280px] sm:h-[360px] lg:h-[620px]', styles.twinArt)}>
+          <picture>
+            <source media="(min-width: 1024px)" srcSet="/twin/twin-mesh-tall-1024.webp" type="image/webp" />
+            <source media="(min-width: 600px)" srcSet="/twin/twin-mesh-1672.webp" type="image/webp" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/twin/twin-mesh-960.webp"
+              alt=""
+              width={1672}
+              height={941}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover object-[72%_35%] lg:object-[50%_30%]"
+            />
+          </picture>
+        </div>
+        <div className="relative min-w-0 px-4 pb-16 pt-2 sm:px-6 lg:px-0 lg:py-20">
+          <p className="label-caps">Meet your digital twin</p>
+          <h2 id="twin-title" className="mt-3 text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground md:text-[36px] md:leading-[42px]">
+            The internet has pieced together a version of you.
+          </h2>
+          <p className="mt-4 max-w-xl text-base leading-7 text-muted-foreground">
+            Every broker listing, breach record and old profile is one piece. Put together, they form a
+            version of you that other people can look up, buy and act on, whether or not it is
+            accurate. TwinID shows you that twin, lets you correct what is not really you, and helps
+            you take pieces back, with evidence.
+          </p>
+          <ol className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3">
+            {TWIN_POINTS.map((p, i) => (
+              <li key={p.title} className="bg-background p-4">
+                <span className="font-mono text-xs text-subtle-foreground">0{i + 1}</span>
+                <h3 className="mt-2 text-sm font-semibold text-foreground">{p.title}</h3>
+                <p className="mt-1.5 text-13 text-muted-foreground">{p.body}</p>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-8">
+            <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
+              See your twin
+            </Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────────── */
 
 export default function Home() {
@@ -288,61 +359,9 @@ export default function Home() {
       <SiteHeader />
 
       <main id="main" className="flex-1">
-        {/* Hero: the "digital twin" portrait. The band stays dark in both themes. */}
-        <section aria-labelledby="hero-title" className={`relative overflow-hidden border-b border-border ${styles.heroDark}`}>
-          {/* Decorative: a person and their digital twin, the copy of them assembled from data online. */}
-          <picture aria-hidden="true">
-            <source media="(max-width: 700px)" srcSet="/hero-twin-960.webp" type="image/webp" />
-            <img
-              src="/hero-twin-1672.webp"
-              alt=""
-              width={1672}
-              height={941}
-              fetchPriority="high"
-              decoding="async"
-              className={`absolute inset-x-0 top-0 h-[300px] w-full object-cover object-[78%_30%] sm:h-[380px] lg:inset-y-0 lg:left-auto lg:right-0 lg:h-full lg:w-[66%] lg:object-[70%_center] ${styles.heroPhoto}`}
-            />
-          </picture>
-          <div aria-hidden="true" className={`absolute inset-x-0 top-0 h-[300px] sm:h-[380px] lg:inset-0 lg:h-auto ${styles.heroShade}`} />
-          <div className="relative mx-auto max-w-6xl px-4 pb-14 pt-[236px] sm:px-6 sm:pt-[300px] lg:pb-24 lg:pt-24">
-            <div className="min-w-0 max-w-xl">
-              <Eyebrow>Your digital footprint, under your control</Eyebrow>
-              <h1
-                id="hero-title"
-                className="mt-4 text-[36px] font-semibold leading-[40px] tracking-[-0.03em] text-foreground sm:text-[48px] sm:leading-[52px] lg:text-[54px] lg:leading-[58px]"
-              >
-                See what the internet knows about you.{' '}
-                <span className="text-muted-foreground">Decide what is really you.</span>
-              </h1>
-              <p className="mt-6 max-w-xl text-base leading-7 text-muted-foreground">
-                TwinID finds where your details show up, tells you how sure it is that each result is
-                you, sends removal requests you approve, and re-checks every page so you have proof of
-                what changed.
-              </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
-                  Start with a free scan
-                </Link>
-                <Link href="/login" className={buttonClasses('outline', 'lg', 'px-5')}>
-                  Explore the demo
-                </Link>
-              </div>
-              <p className="mt-3 text-xs text-subtle-foreground">
-                Free to look. No card needed. Available to US residents.
-              </p>
+        <TwinHero />
 
-              <p className="mt-10 max-w-xl border-l-2 border-primary pl-4 text-sm leading-6 text-foreground">
-                We don&rsquo;t promise to make you vanish from the internet.{' '}
-                <span className="text-muted-foreground">
-                  We promise visibility, control, evidence, and verification.
-                </span>
-              </p>
-              <p className="mt-4 text-xs text-subtle-foreground">
-                Your digital twin: the version of you the internet has pieced together from scattered data.
-              </p>
-            </div>
-          </div>
-        </section>
+        <MeetYourTwin />
 
         {/* Facts */}
         <section aria-label="Product facts" className="border-b border-border bg-surface-1">
@@ -535,10 +554,24 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Final CTA */}
-        <section aria-labelledby="cta-title">
-          <div className="mx-auto flex max-w-6xl flex-col items-start gap-8 px-4 py-20 sm:px-6 md:py-24 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-2xl">
+        {/* Final CTA: the streams converging, on a band that stays dark in both themes. */}
+        <section aria-labelledby="cta-title" className={cn('relative overflow-hidden', band.darkBand)}>
+          <picture aria-hidden="true">
+            <source media="(max-width: 767px)" srcSet="/twin/streams-converge-960.webp" type="image/webp" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/twin/streams-converge-1672.webp"
+              alt=""
+              width={1672}
+              height={941}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover object-[70%_center] opacity-80 md:object-center md:opacity-100"
+            />
+          </picture>
+          <div aria-hidden="true" className={cn('absolute inset-0', styles.ctaShade)} />
+          <div className="relative mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-28">
+            <div className="max-w-xl">
               <h2
                 id="cta-title"
                 className="text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground md:text-[40px] md:leading-[46px]"
@@ -549,14 +582,14 @@ export default function Home() {
                 A first scan takes a few minutes. You choose what we search for, and nothing is sent
                 anywhere until you approve it.
               </p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
-                Start with a free scan
-              </Link>
-              <Link href="/login" className={buttonClasses('outline', 'lg', 'px-5')}>
-                Sign in
-              </Link>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
+                  Start with a free scan
+                </Link>
+                <Link href="/login" className={buttonClasses('outline', 'lg', 'px-5')}>
+                  Sign in
+                </Link>
+              </div>
             </div>
           </div>
         </section>
