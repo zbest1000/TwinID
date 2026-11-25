@@ -93,61 +93,30 @@
 }
 
 /*
- * Photographic hero. The portrait sits on pure black, so this band stays dark in
- * both themes: it re-declares the dark colour tokens locally (copied from
- * globals.css :root) so buttons and text inside keep their dark-theme contrast.
+ * Artwork bands (the band itself is components/dark-band.module.css, which keeps it
+ * dark in both themes). These only fade the artwork into the band's black.
  */
-.heroDark {
-  color-scheme: dark;
-  --background: 200 12% 4.9%;
-  --surface-1: 204 13% 7.6%;
-  --surface-2: 206 13% 10.4%;
-  --surface-3: 207 13% 13.9%;
-  --border: 207 13% 16.7%;
-  --control: 208 8% 44.5%;
-  --foreground: 200 9% 93.1%;
-  --muted-foreground: 210 8% 67.5%;
-  --subtle-foreground: 210 7% 57.6%;
-  --primary: 174 55% 52.9%;
-  --primary-foreground: 176 69% 7.6%;
-  --primary-soft: 180 30% 13.6%;
-  --ring: 174 55% 52.9%;
-  --critical: 5 100% 68.4%;
-  --critical-soft: 0 22% 16.1%;
-  --high: 34 88% 58.8%;
-  --high-soft: 36 29% 14.8%;
-  --medium: 50 63% 60.2%;
-  --medium-soft: 58 18% 15%;
-  --low: 218 10% 58.8%;
-  --low-soft: 210 10% 14.8%;
-  --resolved: 99 55% 62.4%;
-  --resolved-soft: 116 16% 15.8%;
-  --overlay: 200 12% 2%;
-  --destructive-foreground: 5 60% 8%;
-  --success-foreground: 99 50% 8%;
-  --shadow-lg: 0 16px 48px -12px rgb(0 0 0 / 0.6);
-  --background: 240 100% 0.2%;
-  background: #000001;
-  color: hsl(var(--foreground));
+
+/* "Meet your digital twin": the mesh portrait melts into the band. */
+.twinArt {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
 }
 
-/* Fades the photo into the black band so the headline always sits on solid black. */
-.heroShade {
-  background: linear-gradient(90deg, #000001 0%, #000001 30%, rgba(0, 0, 1, 0.82) 46%, rgba(0, 0, 1, 0) 68%);
-}
-
-.heroPhoto {
-  animation: fade-in 700ms cubic-bezier(0.23, 1, 0.32, 1) both;
-}
-
-@media (max-width: 1023px) {
-  .heroShade {
-    background: linear-gradient(0deg, #000001 0%, rgba(0, 0, 1, 0.55) 34%, rgba(0, 0, 1, 0) 62%);
+@media (min-width: 1024px) {
+  .twinArt {
+    -webkit-mask-image: radial-gradient(ellipse 62% 58% at 50% 46%, #000 55%, transparent 100%);
+    mask-image: radial-gradient(ellipse 62% 58% at 50% 46%, #000 55%, transparent 100%);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .heroPhoto {
-    animation: none;
+/* Final CTA: solid black under the copy, the streams converging on the right. */
+.ctaShade {
+  background: linear-gradient(90deg, #000001 0%, rgba(0, 0, 1, 0.92) 30%, rgba(0, 0, 1, 0.55) 55%, rgba(0, 0, 1, 0) 80%);
+}
+
+@media (max-width: 767px) {
+  .ctaShade {
+    background: linear-gradient(90deg, rgba(0, 0, 1, 0.9) 0%, rgba(0, 0, 1, 0.78) 100%);
   }
 }

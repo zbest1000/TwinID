@@ -4,10 +4,16 @@ import { Brand } from './brand';
 import { PageHeader } from './ui/page-header';
 import { StatusPill } from './ui/status-pill';
 import { ThemeToggle } from './ui/theme-toggle';
+import { cn } from '../lib/utils';
+import band from './dark-band.module.css';
+
+/** 1×1 transparent GIF: what the pane's <picture> loads below lg, where the pane is hidden. */
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 /**
  * Two-pane auth layout: the form on the left, a quiet product statement on the
- * right (lg and up). On small screens it is the form alone.
+ * right (lg and up), set over the digital-twin artwork on a band that stays dark in
+ * both themes. On small screens it is the form alone, and no image is loaded.
  */
 export function AuthShell({
   title,
@@ -45,11 +51,32 @@ export function AuthShell({
 
       <aside
         aria-label="About TwinID"
-        className="hidden min-w-0 flex-col justify-between border-l border-border bg-surface-1 px-12 py-12 lg:flex xl:px-16"
+        className={cn(
+          'relative hidden min-w-0 flex-col justify-between overflow-hidden px-12 py-12 lg:flex xl:px-16',
+          band.darkBand,
+        )}
       >
-        <p className="label-caps">How TwinID reports results</p>
+        {/* Decorative: a person and their digital twin. Only fetched at lg and up. */}
+        <picture aria-hidden="true">
+          <source media="(min-width: 1024px)" srcSet="/twin/portrait-3-960.webp 960w, /twin/portrait-3-1672.webp 1672w" sizes="60vw" type="image/webp" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={BLANK}
+            alt=""
+            width={1672}
+            height={941}
+            decoding="async"
+            className="absolute inset-x-0 top-0 h-[64%] w-full object-cover object-[74%_32%]"
+          />
+        </picture>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[linear-gradient(180deg,#000001_0%,rgba(0,0,1,0)_16%,rgba(0,0,1,0)_34%,rgba(0,0,1,0.85)_56%,#000001_66%)]"
+        />
 
-        <div className="max-w-md">
+        <p className="label-caps relative">How TwinID reports results</p>
+
+        <div className="relative max-w-md">
           <p className="text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground">
             See what the internet knows about you, and what changed after you asked.
           </p>
@@ -71,7 +98,7 @@ export function AuthShell({
           </ul>
         </div>
 
-        <p className="max-w-md text-13 text-muted-foreground">
+        <p className="relative max-w-md text-13 text-muted-foreground">
           We don&rsquo;t promise to make you vanish from the internet. We promise visibility,
           control, evidence, and verification.
         </p>

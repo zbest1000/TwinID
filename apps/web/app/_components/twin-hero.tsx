@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { buttonClasses } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import band from '../../components/dark-band.module.css';
-import s from './twin-hero.module.css';
+import styles from './twin-hero.module.css';
+
+const s = styles as Record<string, string>;
 
 /*
  * Landing hero: a person and their digital twin — the copy of them the internet has
@@ -28,7 +30,7 @@ const srcSet = (n: number) => `/twin/portrait-${n}-960.webp 960w, /twin/portrait
 const SEQUENCE_MS = 3300;
 const CROSSFADE_EVERY_MS = 8000;
 
-type IconName = 'mail' | 'search' | 'home' | 'key' | 'list' | 'people' | 'at';
+type IconName = 'mail' | 'search' | 'home' | 'key' | 'list' | 'people';
 
 interface CardSpec {
   label: string;
@@ -102,12 +104,6 @@ function Icon({ name }: { name: IconName }) {
         <path d="M15.5 13.2a4.6 4.6 0 0 1 5.5 4.8" />
       </>
     ),
-    at: (
-      <>
-        <circle cx="12" cy="12" r="3.5" />
-        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
-      </>
-    ),
   };
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -126,7 +122,7 @@ function curve(c: CardSpec, anchor: number) {
   return { d: `M${x0.toFixed(1)} ${y0.toFixed(1)} C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`, x1, y1 };
 }
 
-function Lines({ cards, anchor, className }: { cards: CardSpec[]; anchor: number; className: string }) {
+function Lines({ cards, anchor, className }: { cards: CardSpec[]; anchor: number; className?: string }) {
   return (
     <svg className={cn(s.lines, className)} viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="none">
       {cards.map((c, i) => {
@@ -145,7 +141,7 @@ function Lines({ cards, anchor, className }: { cards: CardSpec[]; anchor: number
   );
 }
 
-function Cards({ cards, className }: { cards: CardSpec[]; className: string }) {
+function Cards({ cards, className }: { cards: CardSpec[]; className?: string }) {
   return (
     <>
       {cards.map((c, i) => (
@@ -220,7 +216,7 @@ export function TwinHero() {
       setActive((cur) => {
         for (let step = 1; step < PORTRAITS.length; step++) {
           const next = (cur + step) % PORTRAITS.length;
-          if (loaded[PORTRAITS[next]]) return next;
+          if (loaded[next + 1]) return next;
         }
         return cur;
       });
