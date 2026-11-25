@@ -73,7 +73,14 @@ export async function buildServer() {
   });
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
-  await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
+  // Global per-IP ceiling. A single dashboard load makes several calls and a running scan
+  // polls every ~1.5s, so 100/min locked real users out; auth routes keep their own tight
+  // per-route limits. Health probes are exempt so a busy client cannot fail readiness.
+  await app.register(rateLimit, {
+    max: Number(process.env.RATE_LIMIT_MAX) || (config.isProd ? 300 : 2000),
+    timeWindow: '1 minute',
+    allowList: (req) => req.url === '/health' || req.url === '/ready',
+  });
   // Résumé/evidence file uploads (multipart); 8 MB cap matches the service checks.
   await app.register(multipart, { limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 

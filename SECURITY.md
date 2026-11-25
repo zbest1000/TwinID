@@ -15,16 +15,17 @@ Do not access, modify, or exfiltrate data belonging to other users. Do not run a
 ## Security controls enforced in code
 
 - **Field-level encryption:** AES-256-GCM on all `[ENC]` columns (`apps/api/src/shared/crypto/field-encryption.ts`). The key (`FIELD_ENCRYPTION_KEY`) must decode to exactly 32 bytes; the placeholder value is refused. Encrypt on write / decrypt on read, in the repository layer only.
-- **Authentication:** Argon2id password hashing, TOTP MFA, WebAuthn passkeys; sessions are opaque tokens, stored server-side as hashes, and revocable (DB-backed).
+- **Authentication:** Argon2id password hashing, TOTP MFA, WebAuthn passkeys; sessions are opaque tokens, stored server-side as hashes, and revocable (DB-backed). TOTP codes are single-use: the last accepted time step is persisted (`users.mfa_last_step`) and a code at or before it is refused, closing the in-window replay gap.
 - **Authorization:** RBAC (`owner`, `support_agent`, `admin`). Support agents have **no** access to personal content without break-glass.
 - **Break-glass:** admin access to a user's personal content requires a documented justification, is written to the tamper-evident audit log, and notifies the affected user.
 - **Audit log:** append-only and **HMAC-chained** (`apps/api/src/shared/audit/audit-chain.ts`). Each row's hash is `HMAC-SHA256(AUDIT_HMAC_KEY, prevHash + payload)`; the key is held by the app process and never by the database role, so a DB-only compromise cannot forge or rewrite history. Never `UPDATE` or `DELETE` audit rows. (Residual: tail-truncation detection needs an external high-water-mark anchor — tracked for the ops layer.)
 - **Rate limiting:** global 100 req/min per IP, tightened per route — auth endpoints (login, MFA verify, passkey, reset) 5/min, account export 5/min, discovery start 10/min, monitoring 10/min, removal submit 20/min.
 - **Proxy trust:** the API trusts a fixed number of proxy hops (`TRUST_PROXY`; default 1 in production, none in dev) — never a blanket "trust all" — so client IPs, and therefore IP-keyed rate limits, cannot be spoofed via `X-Forwarded-For`.
-- **Cookies:** the session cookie is `Secure` by default in production; any internet-facing non-prod env sets `COOKIE_SECURE=true` explicitly.
+- **Cookies:** the session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default in production; any internet-facing non-prod env sets `COOKIE_SECURE=true` explicitly.
+- **CSRF (defence in depth):** every non-GET/HEAD/OPTIONS request must carry an `Origin` (or, failing that, `Referer`) equal to `WEB_BASE_URL` or a `CSRF_TRUSTED_ORIGINS` entry; `Origin: null` is refused. In production (`CSRF_REQUIRE_ORIGIN`) a cookie-bearing request with neither header is refused too; requests without a session cookie and without origin headers (non-browser clients) are allowed because they carry no ambient authority. The two machine webhooks (`/webhooks/email/inbound`, secret-verified; `/billing/webhook`, a stub) are exempt (`apps/api/src/shared/authz/csrf.ts`).
 - **Security headers:** helmet on the API; the web app ships CSP (with `frame-ancestors 'none'`), `X-Frame-Options: DENY`, HSTS, `nosniff`, Referrer-Policy, and Permissions-Policy on every response (`apps/web/next.config.js`).
-- **SSRF guard:** verification re-checks only fetch public http(s) URLs — the host is DNS-resolved and private/loopback/link-local/unique-local addresses are refused, and redirects are not followed automatically (`apps/api/src/modules/verification/verification.service.ts`).
-- **Fail-fast configuration:** in production the API refuses to boot without `SESSION_SECRET`, `INBOUND_WEBHOOK_SECRET`, and `AUDIT_HMAC_KEY`; the provider factory throws when config names a provider with no real adapter instead of silently serving mock data; outbound provider calls carry timeouts (`PROVIDER_TIMEOUT_MS`).
+- **SSRF guard:** verification re-checks and page snapshots fetch untrusted URLs only through `apps/api/src/shared/providers/safe-fetch.ts`: http(s) only, no URL credentials, the host is resolved once and every address must be public (private, loopback, link-local/metadata, CGNAT, reserved ranges refused), the socket is pinned to the vetted address (no DNS rebinding), redirects are never followed, and the body is streamed under a byte cap and one overall deadline (`VERIFY_MAX_BYTES`, `VERIFY_TIMEOUT_MS`).
+- **Fail-fast configuration:** in production the API and worker refuse to boot without `SESSION_SECRET`, `INBOUND_WEBHOOK_SECRET`, and `AUDIT_HMAC_KEY`, and refuse any mock provider (mock search/breach/account data is fabricated, mock email silently drops mail), any provider name without an adapter or its key, and a missing `S3_ENDPOINT` (`apps/api/src/shared/providers/production-guard.ts`); the factory independently refuses to construct a mock in production. Verification has no simulated path in production. Outbound provider calls carry timeouts (`PROVIDER_TIMEOUT_MS`).
 - **Logging hygiene:** cookies, authorization headers, and API keys are redacted from logs; 4xx rejections are logged with request IDs for correlation.
 - **Consent:** enforced server-side before any discovery in a category; revocable; every change is audited.
 
@@ -35,11 +36,21 @@ These are required posture, not (yet) all enforced by code in this repo:
 - **Encryption in transit:** TLS 1.3 at the edge. **At rest:** provider-managed AES-256 in addition to the application field-level encryption above.
 - **Secrets:** stored in a managed secret store. Never commit secrets. `.env` is git-ignored; only `.env.example` is tracked.
 - **MFA** required for admin accounts and evidence access.
-- **Supply chain:** dependencies are locked via the pnpm lockfile. Automated dependency scanning / SBOM generation in CI is **not yet wired** — there is currently no CI pipeline, and the dependency tree carries known advisories; both are tracked in the audit (F19, F21) and must be closed before production.
+- **Supply chain:** dependencies are locked via the pnpm lockfile. CI (`.github/workflows/ci.yml`) runs `pnpm audit --prod` but report-only: on 2026-11-25 it reported 3 critical / 36 high advisories (audit F19), which must be closed — and the job made blocking — before production. No SBOM generation yet.
 
 ## Current posture — audit
 
-The full adversarial audit of this codebase is **`analysis/AUDIT_2026-08-08.md`**: a findings register (F01–F62) with severity, evidence, and fixes, plus a prioritized roadmap. Consult it before making any production-readiness claim. The 2026-08 hardening pass closed the audit's surgical security items (HMAC audit chain F18, auth rate limits F17, proxy trust F16, CSP/security headers F45, SSRF guard F41, fail-fast providers F09, production entrypoint F20, log redaction F50, health/readiness + graceful shutdown F49). Notable items still open there include dependency advisories (F19), CI (F21), CSRF defense-in-depth (F46), TOTP single-use (F42), and the async worker layer.
+The full adversarial audit is **`analysis/AUDIT_2026-08-08.md`** (findings F01–F62).
+Status as of 2026-11-25: closed since the audit — HMAC audit chain (F18), auth rate
+limits (F17), proxy trust (F16), CSP/security headers (F45), SSRF + unbounded fetch
+(F41), fail-fast and no-mock-in-production providers (F09), production entrypoint
+(F20), log redaction (F50), health/readiness + graceful shutdown (F49), CI (F21),
+TOTP single use (F42), CSRF defence in depth (F46), crash-safe removal submission
+(F07), async jobs + scheduler (F02/F03/F04/F24), reachable `reappeared` state (F13).
+Still open: dependency advisories (F19), billing webhook signature verification
+(F26/F58 — billing is a stub), audit-chain tail-truncation anchor, and the single
+global audit advisory lock (F08 — kept on purpose: it is what gives the chain one total
+order; the reasoning is in `apps/api/src/shared/audit/audit-service.ts`).
 
 ## Hard product guardrails (see `apps/api/src/shared/guardrails.ts`)
 
@@ -78,4 +89,9 @@ Keep contact details for legal counsel, cyber-insurance carrier, and any data-pr
 
 ## Data retention & user controls
 
-Users can delete identity attributes, reference data, and findings state; export all account data as JSON (`GET /account/export`, audited and rate-limited); and import it back. **Account deletion self-service (with a grace-period purge) is not built yet** — it is tracked as deferred work in `BUILD_PLAN.md` and the audit roadmap, and must exist before production launch.
+Users can delete identity attributes, reference data, uploaded résumés, and findings
+state; export all account data as JSON (`GET /account/export`, audited and
+rate-limited) and import it back; and delete their account themselves
+(`POST /account/delete`): sessions are revoked at once, the request can be cancelled
+by signing in during the 7-day grace period (`POST /account/delete/cancel`), and a
+scheduled purge then erases the account.

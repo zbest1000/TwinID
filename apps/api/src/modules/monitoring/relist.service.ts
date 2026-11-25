@@ -59,7 +59,9 @@ export async function sweepRelistings(now: Date = new Date()): Promise<RelistSwe
 
   for (const finding of candidates) {
     try {
-      const outcome = await verificationService.start(finding.userId, finding.findingId, SYSTEM_CTX);
+      const outcome = await verificationService.start(finding.userId, finding.findingId, SYSTEM_CTX, {
+        triggeredBy: 'system',
+      });
       result.checked++;
       if (outcome.status !== 'reappeared') continue;
       result.reappeared++;

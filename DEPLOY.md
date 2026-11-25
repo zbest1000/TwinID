@@ -13,10 +13,10 @@ Docker containers on a managed platform — **AWS ECS/Fargate or Render** — in
 | API (`apps/api`) | ECS Fargate service / Render web service — image from `apps/api/Dockerfile` |
 | Web (`apps/web`) | ECS Fargate service / Render web service — image from `apps/web/Dockerfile` |
 | Postgres | Managed Postgres 16 **with pgvector** (RDS PG16 supports it; `db:migrate` runs `CREATE EXTENSION vector` and `uuid-ossp`, which the default RDS master user may run) |
-| Redis | Managed Redis 7 (ElastiCache / Render Redis). Required only when `JOBS_MODE=redis`: the API enqueues to BullMQ and the worker (`apps/api/src/worker.ts`) consumes the queues and schedules the recurring sweeps. With the default `JOBS_MODE=inline` the API runs jobs and sweeps in-process and Redis is unused. |
-| Object storage | S3 (screenshots + evidence; server-side encryption). Not yet wired — MinIO in local compose is a placeholder for later milestones. |
-| Search index | OpenSearch — later milestone; not required to run M1. |
-| Email | Transactional ESP (Postmark/SES). **No real adapter exists yet** — see Launch blockers. |
+| Redis | Managed Redis 7 (ElastiCache / Render Redis). Required only when `JOBS_MODE=redis`: the API enqueues to BullMQ and a separate worker service (same image, command `node dist/worker.js`) consumes the queues and schedules the recurring sweeps. With the default `JOBS_MODE=inline` the API runs scans and sweeps in-process and Redis is unused — fine for a single API instance; sweeps are advisory-locked, but run more than one instance only with `JOBS_MODE=redis` (the boot-time stale-scan reap assumes a sole runner in inline mode). |
+| Object storage | S3 (page snapshots, evidence uploads, résumé files; enable server-side encryption). **Required** — production refuses to start without `S3_ENDPOINT`. MinIO locally. |
+| Search index | OpenSearch — not used by any code; do not provision. |
+| Email | Postmark or Resend (HTTPS adapters in `providers/email-http.ts`). Required — production refuses the mock. Authenticate the sending domain (SPF/DKIM/DMARC). |
 | Secrets | AWS Secrets Manager / Render env groups. Never env files baked into images (`.dockerignore` enforces this). |
 
 ## Building the images
@@ -52,7 +52,8 @@ docker run --rm -p 3000:3000 twinid-web
 ## API environment variables
 
 Every `process.env` read in `apps/api/src` + `packages/db`, cross-checked
-2026-08. Source of truth: `apps/api/src/config.ts`.
+2026-11-25. Source of truth: `apps/api/src/config.ts`; `.env.example` documents every
+variable including the tuning knobs not listed here.
 
 **Dev note:** locally the API loads `apps/api/.env` (cwd-relative dotenv), *not*
 a repo-root `.env`. In containers there is no `.env` — everything comes from the
@@ -88,18 +89,35 @@ environment.
 | `SESSION_TTL_SECONDS` | 14 days | |
 | `EMAIL_VERIFY_TTL_SECONDS` / `PASSWORD_RESET_TTL_SECONDS` / `WEBAUTHN_CHALLENGE_TTL_SECONDS` | 24 h / 1 h / 5 m | |
 | `ALLOWED_SIGNUP_COUNTRIES` | `US` | Comma-separated ISO codes |
-| `PROVIDER_TIMEOUT_MS` | provider default | Outbound provider HTTP timeout (HIBP) |
+| `PROVIDER_TIMEOUT_MS` | 10000 | Outbound provider HTTP timeout (HIBP, LeakCheck, EmailRep, Shodan, email, snapshot) |
+| `CSRF_TRUSTED_ORIGINS` | — | Extra web origins allowed to make non-GET requests (comma-separated; `WEB_BASE_URL` is always trusted) |
+| `CSRF_REQUIRE_ORIGIN` | `true` in prod | Refuse cookie-bearing non-GET requests with neither Origin nor Referer |
+| `JOBS_MODE` / `REDIS_URL` | `inline` | See Redis above |
+| `VERIFY_TIMEOUT_MS` / `VERIFY_MAX_BYTES` | 8000 / 2000000 | Verification re-check fetch caps |
+| `REMOVAL_RESPONSE_WINDOW_DAYS` | 45 | Broker response window before a request shows overdue |
+| `REMOVAL_STUCK_SUBMISSION_MINUTES` / `REMOVAL_REAP_SWEEP_MS` | 10 / 300000 | Stuck-submission reaper threshold and cadence |
 
 ### Providers and integrations
 
-| Var | Default | Notes |
+**Production refuses to start** (API and worker, at config load —
+`providers/production-guard.ts`) if any provider resolves to `mock`, names an adapter
+that does not exist, lacks its key, or if `S3_ENDPOINT` is unset. The error lists every
+offending variable.
+
+| Var | Production values | Notes |
 |---|---|---|
-| `SEARCH_PROVIDER` / `SCREENSHOT_PROVIDER` / `EMAIL_PROVIDER` / `BREACH_PROVIDER` | `mock` | Naming an **unimplemented** non-mock provider fail-fasts in prod (F09). But see Launch blockers: `mock` itself is currently allowed in prod. |
-| `EMAIL_FROM` | `alerts@twinid.example` | |
-| `HIBP_API_KEY` / `HIBP_USER_AGENT` | — | `BREACH_PROVIDER=hibp` without a key fail-fasts in prod |
-| `SHODAN_API_KEY` | — | Unset → no-op infrastructure provider |
-| `STRIPE_SECRET_KEY` | — | Billing module |
-| `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN` | `.example` placeholders | Agent-removal sending identity + reply-alias domain — see Launch blockers before setting real values |
+| `SEARCH_PROVIDER` | `serpapi` (+`SERPAPI_KEY`) · `brave` (+`BRAVE_API_KEY`) · `duckduckgo` | Blank auto-selects by key |
+| `BREACH_PROVIDER` | `hibp` (+`HIBP_API_KEY`) · `leakcheck` | Blank auto-selects `hibp` when keyed. Real sources also use the keyless HIBP catalogue |
+| `PASTE_PROVIDER` | `hibp` (+`HIBP_API_KEY`) or unset | Unset/`mock` is a no-op (no findings), allowed |
+| `EMAIL_PROVIDER` | `postmark` (+`POSTMARK_SERVER_TOKEN`, optional `POSTMARK_MESSAGE_STREAM`) · `resend` (+`RESEND_API_KEY`) | Blank auto-selects by key. `EMAIL_FROM` sets the sender |
+| `ACCOUNT_PROVIDER` | `emailrep` (optional `EMAILREP_API_KEY`) · `holehe` (CLI on host) · `none` | |
+| `SCREENSHOT_PROVIDER` | `html-snapshot` · `none` | |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | required | Bucket auto-created on first use |
+| `HIBP_USER_AGENT` | — | Sent to HIBP |
+| `SHODAN_API_KEY` | optional | Unset → no-op; staff-only OSINT route |
+| `STRIPE_SECRET_KEY` | leave unset | Billing is a stub — see Launch blockers |
+| `REMOVAL_AGENT_SUBMISSION_ENABLED` | `false` | Defaults off in production; see Launch blockers |
+| `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN` | `.example` placeholders | Agent-removal sending identity + reply-alias domain |
 
 (`SHOTS_API`/`SHOTS_WEB`/`SHOTS_DIR` are a local screenshot dev script only —
 not deployment config.)
@@ -123,33 +141,36 @@ DATABASE_URL=postgres://... pnpm --filter @twinid/db exec tsx src/seed/brokers.t
 ```
 
 (`pnpm db:generate` is a development step — it compiles the schema and writes
-new migration SQL; CI runs it to catch schema/migration drift.)
+new migration SQL. CI runs it and fails if it produces a migration that is not
+committed.)
 
 ## Release sequence
 
 1. Provision Postgres (PG16 + pgvector available), create the `twinid` database and app role.
-2. Put all fail-fast + required vars in the secret store; wire them to the services.
+2. Put all fail-fast + required vars (secrets, real providers, S3) in the secret store; wire them to the services. A missing one stops the API at boot with a list of what to fix.
 3. Run migrations + broker seed (above) against the new database.
-4. Deploy `twinid-api`. LB target health check: **`/ready`** (probes the DB). The container's own HEALTHCHECK uses `/health` (liveness, no DB).
+4. Deploy `twinid-api`. LB target health check: **`/ready`** (probes the DB). The container's own HEALTHCHECK uses `/health` (liveness, no DB). With `JOBS_MODE=redis`, also deploy the worker (same image, `node dist/worker.js`).
 5. Deploy `twinid-web` built with the real `NEXT_PUBLIC_API_URL`.
-6. Smoke: register → verify → MFA → identity → consent (mirrors `pnpm --filter @twinid/api smoke`, which CI runs against a throwaway DB on every push).
+6. Manual smoke: register → verify email (real delivery) → MFA → identity → consent → scan → finding → action. (`pnpm --filter @twinid/api smoke` forces mock providers, so it runs in CI against a throwaway DB, not against production.)
 
 Rolling deploys are safe: the API traps SIGTERM and drains in-flight requests.
 
 ## Launch blockers (deploy honesty — do not skip)
 
-1. **Agent-removal submission MUST stay disabled until legal sign-off.**
-   `analysis/DECISION_auto_submission.md` lists mandatory pre-production work
-   (authorized-agent compliance records, validated per-broker contact map, real
-   ESP with SPF/DKIM/DMARC + inbound parse, legal sign-off). Until then: do not
-   point `REMOVAL_AGENT_FROM`/`REMOVAL_REPLY_DOMAIN` at a real sending domain,
-   and leave `EMAIL_PROVIDER` unset/mock so no agent mail can leave.
-2. **No real email adapter exists yet** (Postmark/SES are commented out in
-   `providers/factory.ts`), and `EMAIL_PROVIDER=mock` is currently *permitted*
-   in production — meaning verification and reset emails would silently go into
-   an in-memory buffer. Implement a real adapter (and consider making prod
-   reject `mock` email) before any real-user deployment.
-3. Search/screenshot providers are mock-only today — discovery results in prod
-   would be fabricated. Same treatment as email before exposing discovery.
-4. Redis/BullMQ workers, OpenSearch, and S3 evidence storage are future
-   milestones; provision them when the code that uses them lands.
+_As of 2026-11-25._
+
+1. **Billing is a stub.** `POST /billing/checkout` upgrades the plan with no payment
+   and `/billing/webhook` is an unauthenticated no-op. Build the Stripe adapter (with
+   webhook signature verification) or hide paid plans before launch.
+2. **Agent-removal submission must stay disabled until legal sign-off**
+   (`REMOVAL_AGENT_SUBMISSION_ENABLED` defaults to off in production).
+   `analysis/DECISION_auto_submission.md` lists the pre-production work
+   (authorized-agent records, validated per-broker contacts, authenticated sending
+   domain + inbound parse, legal review). Until then do not point
+   `REMOVAL_AGENT_FROM`/`REMOVAL_REPLY_DOMAIN` at a real domain.
+3. **Dependency advisories** (audit F19): `pnpm audit --prod` reported 3 critical /
+   36 high on 2026-11-25. The CI audit job is report-only.
+4. **Redis mode** has not been exercised against a live queue in automated tests —
+   run a staging soak with `JOBS_MODE=redis` and the worker before relying on it.
+5. **Audit-chain tail truncation** needs an external high-water-mark anchor (ops
+   layer, not built).

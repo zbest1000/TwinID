@@ -4,17 +4,12 @@
 > file records *how* the scaffold is being filled in, in what order, and the
 > deviations (with justification) from the scaffold's stated dependency choices.
 
-## Current scaffold state (verified by reading every file)
+## Current state (as of 2026-11-25, verified against the code)
 
-**Done (load-bearing):** full Drizzle schema (§6), confidence engine + tests (§7),
-risk engine (§8), AES-256-GCM field encryption, hash-chained audit helper,
-provider interfaces (search/screenshot/breach/email), guardrails (§3), API envelope
-+ funnel event names, Fastify bootstrap with helmet/cookie/rate-limit, web placeholder,
-docker-compose, broker seed.
-
-**Missing:** repository layer, every domain module, route wiring, session/authz/
-analytics services, provider implementations, BullMQ workers, DB migrations, the
-entire UI, tests beyond confidence.
+M1–M4 are built and exercised end to end by `pnpm --filter @twinid/api smoke`, plus 385
+API unit tests and DB-backed integration tests (`test:db`). The per-milestone notes
+below are the original build record; where they say "synchronous", "mock-only" or
+"deferred", the **Since then** section supersedes them.
 
 ## Deviations from scaffold deps (justified)
 
@@ -114,12 +109,41 @@ Smoke now covers monitoring + report + billing upgrade + RBAC; **the full §2.2 
 fires end-to-end** (visited → upgraded_to_paid). Deferred: real Stripe keys, scheduled (cron)
 monitoring + auto digest send, BullMQ async workers, real S3 binary evidence, account-delete.
 
-> Setup note: run `pnpm --filter @twinid/db exec tsx src/seed/brokers.ts` to populate the
-> source registry (15 brokers + 4 anchors) — required for broker findings + the admin source view.
+> Setup: see README "Getting started" (broker seed: 35 curated brokers + source-type rows).
 
-## Status summary
-M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ (core) · import/export ✅. Full typecheck green (6 pkgs),
-27 unit tests, end-to-end smoke covers M1–M4 with an intact tamper-evident audit chain.
+## Since then (hardening, 2026-08 → 2026-11)
 
-## Definition of done tracking
-See brief §15. M1 covers DoD items 1–2 (partial) and the audit/funnel infra for 12–13.
+- **Async jobs:** scans always run off the request (`POST /discover/start` → 202 +
+  jobId, polled progress, cancel, per-identity lock, daily cap, stale-job reaper).
+  `JOBS_MODE=inline` runs them in-process with an in-process scheduler; `redis` uses
+  BullMQ and `src/worker.ts`. Sweeps: monitoring, weekly digest, re-listing
+  re-verification (30 days), stuck removal-submission reaper, account purge, source
+  health — defined once in `shared/jobs/processors.ts`.
+- **Real providers:** SerpAPI / Brave / DuckDuckGo search; HIBP breaches + pastes +
+  catalogue, LeakCheck; EmailRep, Holehe; Shodan; Postmark / Resend email; HTML page
+  snapshot. Production refuses to boot on any mock provider or without S3.
+- **Matching + scoring:** result-level match verification (word-boundary names, US-only
+  phones), indicator-driven risk sub-scores, exposure score from per-finding sub-scores
+  with `GET /exposure/summary`; only verified removals count. Reappearance detection.
+- **Removal + verification:** honest derived status (`displayStatus`, deadline day
+  counter), broker-reply classification, crash-safe agent submission (`submitting`
+  claim + reaper, never auto-resent), breach/paste findings `not_applicable`,
+  SSRF-safe streamed capped re-checks, explicit simulated mode for mock data only,
+  `triggeredBy: 'system'` for scheduled/webhook re-checks (audited as system, no
+  funnel events).
+- **Security:** HMAC audit chain, single-use TOTP, Origin/Referer CSRF check, auth
+  rate limits, strict proxy trust, CSP. CI runs typecheck, tests, web build, migrate,
+  DB tests and the smoke.
+- **Storage + account:** S3/MinIO evidence and résumé uploads (PDF/DOCX, text-only),
+  self-service deletion with 7-day grace and purge.
+- **Web:** dark/light design system (`apps/web/DESIGN.md`), app shell with command
+  palette, pages being rebuilt on it.
+
+## Still open
+
+- Billing is a Stripe stub (checkout upgrades without payment; webhook unverified).
+- Dependency advisories (audit F19); CI audit is report-only.
+- Redis mode has no test against a live queue.
+- High risk band is rarely reachable with the §8 weights on self profiles.
+- Agent-assisted submission stays gated off pending legal sign-off.
+- OpenSearch unused; tail-truncation anchor for the audit chain not built.

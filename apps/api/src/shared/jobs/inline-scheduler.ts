@@ -3,7 +3,8 @@ import { db } from '@twinid/db';
 /**
  * In-process scheduler for JOBS_MODE=inline. In that mode there is no worker process
  * and no BullMQ repeatable jobs, so without this nothing recurring ever runs: no
- * monitoring sweep, no weekly digest, no re-listing check, no account purge.
+ * monitoring sweep, no weekly digest, no re-listing check, no account purge, no
+ * stuck-submission reaper.
  *
  * It ticks the SAME sweeps the redis worker schedules (processors.scheduledSweeps),
  * through the same dispatcher processors. Design:

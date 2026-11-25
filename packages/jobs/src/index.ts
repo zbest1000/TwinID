@@ -20,6 +20,8 @@ export const QUEUE = {
   purge: 'purge',
   /** Sweep: source-registry health checks. */
   health: 'health',
+  /** Sweep: resolve removal submissions left in 'submitting' by a crashed process. */
+  removalReap: 'removal-reap',
 } as const;
 
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];

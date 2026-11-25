@@ -419,7 +419,12 @@ export async function handleInbound(payload: {
   // Re-check the live listing only when the broker made a claim worth checking.
   if (kind === 'removed' || kind === 'no_record') {
     await verificationService
-      .start(owner.userId, action.findingId, { ipAddress: null, userAgent: null, sessionId: null })
+      .start(
+        owner.userId,
+        action.findingId,
+        { ipAddress: null, userAgent: null, sessionId: null },
+        { triggeredBy: 'system' },
+      )
       // Best-effort re-check; log rather than swallow so a broken audit/verify is visible.
       .catch((err: unknown) => {
         // eslint-disable-next-line no-console

@@ -7,12 +7,13 @@ import { Brand } from '../../components/brand';
 import { Alert } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Kbd } from '../../components/ui/kbd';
+import { CloseIcon } from '../../components/ui/drawer';
 import { ThemeToggle } from '../../components/ui/theme-toggle';
 import { useToast } from '../../components/ui/toast';
 import { CommandPalette, type Command } from '../../components/shell/command-palette';
 import { NavIcon, isNavActive, navGroupsFor } from '../../components/shell/nav';
 import { AuthProvider, useAuth } from '../../lib/auth-context';
-import { ApiError, DATA_CHANGED_EVENT, authApi, scanApi } from '../../lib/api';
+import { ApiError, authApi, monitoringApi, type MonitoringRule } from '../../lib/api';
 import { setThemePreference, useTheme } from '../../lib/theme';
 import { useDialog } from '../../lib/use-dialog';
 import { cn } from '../../lib/utils';
@@ -56,6 +57,7 @@ function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const initials = user.email.slice(0, 2).toUpperCase();
+  const menuId = `account-menu-${placement}`;
 
   useEffect(() => {
     if (!open) return;
@@ -84,8 +86,8 @@ function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
       <button
         ref={btnRef}
         type="button"
-        aria-haspopup="true"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         aria-label={`Account menu for ${user.email}`}
         onClick={() => setOpen((v) => !v)}
         className={cn(
@@ -107,6 +109,7 @@ function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
       </button>
       {open && (
         <div
+          id={menuId}
           className={cn(
             'absolute z-40 w-60 animate-pop-in rounded-lg border border-border bg-surface-2 p-1.5 shadow-overlay',
             placement === 'top' ? 'bottom-full left-0 mb-1.5' : 'right-0 top-full mt-1.5',
@@ -132,15 +135,36 @@ function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
   );
 }
 
-function SidebarNav({ onNavigate, onOpenPalette, keyHint }: { onNavigate?: () => void; onOpenPalette: () => void; keyHint: string }) {
+function SidebarNav({
+  onNavigate,
+  onOpenPalette,
+  onClose,
+  keyHint,
+}: {
+  onNavigate?: () => void;
+  onOpenPalette: () => void;
+  /** Mobile drawer only: renders a Close button next to the brand. */
+  onClose?: () => void;
+  keyHint: string;
+}) {
   const { user } = useAuth();
   const pathname = usePathname();
   const groups = navGroupsFor(user.role);
 
   return (
     <div className="flex h-full flex-col gap-3 px-2.5 py-3.5">
-      <div className="flex items-center justify-between px-2">
+      <div className="flex min-h-8 items-center justify-between px-2">
         <Brand href="/app" />
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close menu"
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <CloseIcon />
+          </button>
+        )}
       </div>
       <button
         type="button"
@@ -185,10 +209,57 @@ function SidebarNav({ onNavigate, onOpenPalette, keyHint }: { onNavigate?: () =>
           </div>
         ))}
       </nav>
+      <MonitoringStatus />
       <div className="border-t border-border pt-2">
         <AccountMenu placement="top" />
       </div>
     </div>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/**
+ * Sidebar footer: is weekly monitoring on, and when is the next automatic scan.
+ * Reads GET /monitoring once per mount; renders nothing if it fails (unverified
+ * users get a 403 there) — chrome must never show an error for a nice-to-have.
+ */
+function MonitoringStatus() {
+  const [rule, setRule] = useState<MonitoringRule | null>(null);
+  useEffect(() => {
+    let alive = true;
+    monitoringApi
+      .rule()
+      .then((r) => alive && setRule(r))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!rule) return null;
+  const next = rule.nextRunAt ? new Date(rule.nextRunAt) : null;
+  const cadence = rule.frequency === 'daily' ? 'Daily' : rule.frequency === 'monthly' ? 'Monthly' : 'Weekly';
+  return (
+    <Link
+      href="/app/alerts"
+      className="block rounded-lg border border-border px-3 py-2.5 text-xs text-muted-foreground transition-colors duration-150 ease-out hover:border-control"
+    >
+      <span className="flex items-center gap-1.5 text-13 font-medium text-foreground">
+        <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', rule.enabled ? 'bg-resolved' : 'bg-subtle-foreground')} />
+        {cadence} monitoring is {rule.enabled ? 'on' : 'off'}
+      </span>
+      {rule.enabled && next && !Number.isNaN(next.getTime()) ? (
+        <span className="mt-0.5 block">
+          Next automatic scan{' '}
+          <time dateTime={rule.nextRunAt!} className="font-mono text-foreground">
+            {shortDate.format(next)}
+          </time>
+          . We email you only when something changes.
+        </span>
+      ) : (
+        <span className="mt-0.5 block">{rule.enabled ? 'The next scan is being scheduled.' : 'Turn it on to hear when something new appears.'}</span>
+      )}
+    </Link>
   );
 }
 
@@ -245,7 +316,6 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const { toast } = useToast();
   const { preference } = useTheme();
   const { signOut } = useSignOut();
   const [drawer, setDrawer] = useState(false);
@@ -278,26 +348,6 @@ function Shell({ children }: { children: React.ReactNode }) {
     setPalette(true);
   }, []);
 
-  const runScan = useCallback(async () => {
-    try {
-      await scanApi.start();
-      toast({
-        tone: 'success',
-        title: 'Scan started',
-        description: 'It keeps running if you leave this page. New findings appear as sources answer.',
-        action: { label: 'Open dashboard', onClick: () => router.push('/app') },
-      });
-      window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail: 'scan-started' }));
-    } catch (e) {
-      const running = e instanceof ApiError && e.code === 'scan_in_progress';
-      toast({
-        tone: running ? 'info' : 'error',
-        title: running ? 'A scan is already running' : 'The scan did not start',
-        description: e instanceof ApiError ? e.message : 'We could not reach TwinID. Check your connection.',
-      });
-    }
-  }, [router, toast]);
-
   const commands = useMemo<Command[]>(() => {
     const nav: Command[] = navGroupsFor(user.role).flatMap((g) =>
       g.items.map((item) => ({
@@ -320,11 +370,12 @@ function Shell({ children }: { children: React.ReactNode }) {
     }));
     return [
       ...nav,
-      { id: 'act:scan', group: 'Actions', label: 'Run scan', keywords: 'start discover check sources rescan', icon: <NavIcon name="footprint" />, run: () => void runScan() },
+      // The scan page owns starting, attaching to a running job and showing real progress.
+      { id: 'act:scan', group: 'Actions', label: 'Run a scan', keywords: 'start discover check sources rescan', icon: <NavIcon name="footprint" />, run: () => router.push('/app/scan') },
       ...themes,
       { id: 'act:signout', group: 'Account', label: 'Sign out', keywords: 'log out logout', run: () => void signOut() },
     ];
-  }, [user.role, pathname, preference, router, runScan, signOut]);
+  }, [user.role, pathname, preference, router, signOut]);
 
   const dynamicCommands = useCallback(
     (q: string): Command[] => [
@@ -396,7 +447,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               className="absolute inset-y-0 left-0 w-[min(288px,86vw)] animate-slide-in-left border-r border-border bg-background outline-none"
             >
               <aside className="h-full">
-                <SidebarNav onNavigate={closeDrawer} onOpenPalette={openPalette} keyHint={keyHint} />
+                <SidebarNav onNavigate={closeDrawer} onClose={closeDrawer} onOpenPalette={openPalette} keyHint={keyHint} />
               </aside>
             </div>
           </div>

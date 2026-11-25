@@ -210,6 +210,8 @@ export const config = {
     healthSweepMs: num('HEALTH_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
     digestSweepMs: num('DIGEST_SWEEP_MS', 60 * 60 * 1000), // hourly; sends at most 1/user/week
     relistSweepMs: num('RELIST_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
+    // Stuck 'submitting' removal claims (removal.service.reapStuckSubmissions).
+    removalReapSweepMs: num('REMOVAL_REAP_SWEEP_MS', 5 * 60 * 1000), // every 5 min
     // Re-listing detector: re-verify each removed finding this often.
     relistCheckIntervalDays: num('RELIST_CHECK_INTERVAL_DAYS', 30),
     // Max rules / findings one sweep tick handles (inline mode runs them sequentially

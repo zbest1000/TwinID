@@ -1,339 +1,359 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../../lib/auth-context';
-import { api, ApiError } from '../../../lib/api';
-import { Button } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
-import { Alert } from '../../../components/ui/alert';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
-import { Select } from '../../../components/ui/select';
-import { EmptyState } from '../../../components/ui/empty-state';
-import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn } from '../../../lib/utils';
+import {
+  ApiError,
+  DATA_CHANGED_EVENT,
+  monitoringApi,
+  scanApi,
+  type AlertItem,
+  type MonitoringRuleView,
+  type ScanJobView,
+} from '../../../lib/api';
+import {
+  Alert,
+  Button,
+  EmptyState,
+  LoadingRows,
+  PageHeader,
+  Segmented,
+  useToast,
+} from '../../../components/ui';
+import { AlertRow, groupByDay } from './_components/alert-feed';
+import { MonitoringStatus } from './_components/monitoring-status';
+import { VerifyGate } from './_components/verify-gate';
 
-interface AlertView {
-  id: string;
-  alertType: string;
-  severity: string;
-  title: string;
-  message: string | null;
-  readAt: string | null;
-  createdAt: string;
-}
+type Filter = 'unread' | 'all';
 
-interface MonitoringRunResult {
-  newFindings: number;
-  alertCreated: boolean;
-  nextRunAt: string;
-}
+const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
-type SeverityTone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger';
-
-const SEVERITY_TONE: Record<string, SeverityTone> = {
-  info: 'primary',
-  warning: 'warning',
-  critical: 'danger',
-};
-
-const SEVERITY_LABEL: Record<string, string> = {
-  info: 'Info',
-  warning: 'Warning',
-  critical: 'Critical',
-};
-
-type FilterMode = 'all' | 'unread';
-
-function severityTone(severity: string): SeverityTone {
-  return SEVERITY_TONE[severity] ?? 'neutral';
-}
-
-function severityLabel(severity: string): string {
-  return SEVERITY_LABEL[severity] ?? severity;
-}
-
-function formatWhen(value: string): string {
-  const d = new Date(value);
-  return Number.isNaN(d.getTime())
-    ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+function errText(e: unknown, fallback: string) {
+  return e instanceof ApiError ? e.message : fallback;
 }
 
 export default function AlertsPage() {
   const { user } = useAuth();
-  const [alerts, setAlerts] = useState<AlertView[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { toast } = useToast();
+  const [alerts, setAlerts] = useState<AlertItem[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [rule, setRule] = useState<MonitoringRuleView | null>(null);
+  const [ruleError, setRuleError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>('unread');
+  const [filterTouched, setFilterTouched] = useState(false);
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  const [markingAll, setMarkingAll] = useState(false);
   const [running, setRunning] = useState(false);
-  const [runResult, setRunResult] = useState<MonitoringRunResult | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FilterMode>('all');
+  const [job, setJob] = useState<ScanJobView | null>(null);
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
 
-  const load = useCallback(async () => {
-    if (!user.emailVerified) {
-      setLoading(false);
-      return;
-    }
+  const loadAlerts = useCallback(async () => {
     try {
-      setAlerts(await api.get<AlertView[]>('/alerts'));
-      setError(null);
+      const list = await monitoringApi.alerts();
+      if (!mounted.current) return;
+      setAlerts(list);
+      setLoadError(null);
     } catch (e) {
-      setAlerts([]);
-      setError(e instanceof ApiError ? e.message : 'Failed to load alerts.');
-    } finally {
-      setLoading(false);
+      if (!mounted.current) return;
+      setLoadError(errText(e, 'We could not load your alerts.'));
     }
-  }, [user.emailVerified]);
+  }, []);
+
+  const loadRule = useCallback(async () => {
+    setRuleError(null);
+    try {
+      const r = await monitoringApi.rule();
+      if (mounted.current) setRule(r);
+    } catch (e) {
+      if (mounted.current) setRuleError(errText(e, 'Check your connection.'));
+    }
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function runCheck() {
-    setRunning(true);
-    setError(null);
-    setRunResult(null);
-    try {
-      const result = await api.post<MonitoringRunResult>('/monitoring/run');
-      setRunResult(result);
-      await load();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not run the weekly check.');
-    } finally {
-      setRunning(false);
+    mounted.current = true;
+    if (user.emailVerified) {
+      void loadAlerts();
+      void loadRule();
     }
-  }
+    const onChanged = () => {
+      if (user.emailVerified) void loadAlerts();
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
+      if (pollRef.current) clearTimeout(pollRef.current);
+    };
+  }, [user.emailVerified, loadAlerts, loadRule]);
 
-  async function markRead(id: string) {
-    setPending(id);
-    try {
-      const updated = await api.post<AlertView>(`/alerts/${id}/read`);
-      setAlerts((prev) => prev.map((a) => (a.id === id ? updated : a)));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not mark the alert read.');
-    } finally {
-      setPending(null);
-    }
-  }
-
-  const unreadCount = useMemo(() => alerts.filter((a) => !a.readAt).length, [alerts]);
-  const severityCounts = useMemo(() => {
-    const counts: { critical: number; warning: number; info: number } = { critical: 0, warning: 0, info: 0 };
-    for (const a of alerts) {
-      if (a.severity === 'critical' || a.severity === 'warning' || a.severity === 'info') {
-        counts[a.severity] += 1;
-      }
-    }
-    return counts;
-  }, [alerts]);
+  // Default to "Unread" only when there is something unread; otherwise show everything.
+  const unreadCount = useMemo(() => (alerts ?? []).filter((a) => !a.readAt).length, [alerts]);
+  useEffect(() => {
+    if (alerts && !filterTouched) setFilter(unreadCount > 0 ? 'unread' : 'all');
+  }, [alerts, unreadCount, filterTouched]);
 
   const visible = useMemo(
-    () => (filter === 'unread' ? alerts.filter((a) => !a.readAt) : alerts),
+    () => (alerts ?? []).filter((a) => (filter === 'unread' ? !a.readAt : true)),
     [alerts, filter],
   );
+  const groups = useMemo(() => groupByDay(visible), [visible]);
+
+  function setBusy(id: string, on: boolean) {
+    setPending((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  }
+
+  async function markRead(a: AlertItem, quiet = false) {
+    if (a.readAt) return;
+    setBusy(a.id, true);
+    try {
+      const updated = await monitoringApi.markRead(a.id);
+      setAlerts((prev) => prev?.map((x) => (x.id === a.id ? { ...x, ...updated } : x)) ?? prev);
+    } catch (e) {
+      if (!quiet) toast({ tone: 'error', title: 'Could not mark that alert read', description: errText(e, 'Try again.') });
+    } finally {
+      setBusy(a.id, false);
+    }
+  }
+
+  // No bulk endpoint: loop the per-alert one, then report what actually changed.
+  async function markAllRead() {
+    const unread = (alerts ?? []).filter((a) => !a.readAt);
+    if (unread.length === 0) return;
+    setMarkingAll(true);
+    const results = await Promise.allSettled(unread.map((a) => monitoringApi.markRead(a.id)));
+    const updated = new Map<string, AlertItem>();
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') updated.set(unread[i]!.id, r.value);
+    });
+    setAlerts((prev) => prev?.map((x) => (updated.has(x.id) ? { ...x, ...updated.get(x.id)! } : x)) ?? prev);
+    setMarkingAll(false);
+    const failed = unread.length - updated.size;
+    if (failed === 0) {
+      toast({ tone: 'success', title: `Marked ${updated.size} ${updated.size === 1 ? 'alert' : 'alerts'} read` });
+    } else {
+      toast({
+        tone: 'error',
+        title: `${failed} of ${unread.length} alerts are still unread`,
+        description: 'We could not reach TwinID for those. Try again.',
+      });
+    }
+  }
+
+  // Follow a scan job's real progress until it ends.
+  const followJob = useCallback(async (id: string): Promise<ScanJobView | null> => {
+    for (;;) {
+      if (!mounted.current) return null;
+      try {
+        const v = await scanApi.status(id);
+        if (!mounted.current) return null;
+        setJob(v);
+        if (TERMINAL.has(v.status)) return v;
+      } catch {
+        return null;
+      }
+      await new Promise<void>((r) => {
+        pollRef.current = setTimeout(r, 1500);
+      });
+    }
+  }, []);
+
+  async function checkNow() {
+    setRunning(true);
+    setJob(null);
+    let done = false;
+    // POST /monitoring/run is synchronous; while it runs, find its job row and show progress.
+    const watcher = (async () => {
+      for (let i = 0; i < 20 && !done && mounted.current; i++) {
+        await new Promise<void>((r) => {
+          pollRef.current = setTimeout(r, i === 0 ? 400 : 1000);
+        });
+        if (done) return;
+        try {
+          const jobs = await monitoringApi.jobs();
+          const live = jobs.find((j) => j.jobType === 'discovery' && !TERMINAL.has(j.status));
+          if (live) {
+            while (!done && mounted.current) {
+              const v = await scanApi.status(live.id).catch(() => null);
+              if (!v || done) return;
+              setJob(v);
+              if (TERMINAL.has(v.status)) return;
+              await new Promise<void>((r) => {
+                pollRef.current = setTimeout(r, 1000);
+              });
+            }
+            return;
+          }
+        } catch {
+          /* progress is a nicety; the run result still arrives */
+        }
+      }
+    })();
+
+    try {
+      const result = await monitoringApi.run();
+      done = true;
+      const n = result.newFindings;
+      toast(
+        n > 0
+          ? {
+              tone: 'info',
+              title: `${n} new ${n === 1 ? 'result' : 'results'} found`,
+              description: 'Review them to decide which are you. We added an alert below.',
+            }
+          : { tone: 'success', title: 'Check finished. Nothing new.', description: 'We will check again automatically.' },
+      );
+    } catch (e) {
+      done = true;
+      if (e instanceof ApiError && e.code === 'scan_in_progress') {
+        const details = e.details as { jobId?: string } | undefined;
+        toast({ tone: 'info', title: 'A scan is already running', description: 'We are showing its progress. Alerts update when it finishes.' });
+        if (details?.jobId) {
+          await followJob(details.jobId);
+        }
+      } else {
+        toast({ tone: 'error', title: 'The check did not run', description: errText(e, 'Try again in a minute.') });
+      }
+    } finally {
+      await watcher.catch(() => undefined);
+      if (mounted.current) {
+        setRunning(false);
+        setJob(null);
+        void loadAlerts();
+        void loadRule();
+      }
+    }
+  }
 
   if (!user.emailVerified) {
     return (
-      <Alert tone="warning" title="Verify your email first">
-        Monitoring alerts unlock once your email is confirmed.
-      </Alert>
+      <div className="space-y-5">
+        <PageHeader title="Alerts" description="What changed since we last checked your sources." />
+        <VerifyGate feature="alerts" reason="Alerts come from scans of your profile, which need a confirmed email." />
+      </div>
     );
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Alerts</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            TwinID checks for new exposures every week. Run a check now, or review what it has found.
-          </p>
-        </div>
-        <Button loading={running} onClick={runCheck}>
-          Run weekly check now
-        </Button>
-      </div>
-
-      {error && <Alert tone="error">{error}</Alert>}
-
-      {runResult && (
-        <Alert tone={runResult.newFindings > 0 ? 'warning' : 'success'}>
-          {runResult.newFindings > 0
-            ? `Found ${runResult.newFindings} new ${runResult.newFindings === 1 ? 'exposure' : 'exposures'}.`
-            : 'No new exposures this time.'}{' '}
-          Next automatic check: {formatWhen(runResult.nextRunAt)}.
-        </Alert>
-      )}
-
-      {/* KPI row */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Total alerts" value={alerts.length} />
-        <Kpi label="Unread" value={unreadCount} accent={unreadCount > 0 ? 'primary' : undefined} />
-        <Kpi label="Critical" value={severityCounts.critical} accent={severityCounts.critical > 0 ? 'danger' : undefined} />
-        <Kpi label="Warning" value={severityCounts.warning} accent={severityCounts.warning > 0 ? 'warning' : undefined} />
-      </div>
-
-      {/* Main grid */}
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Card className="min-w-0 xl:col-span-2">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle>Alert feed</CardTitle>
-              <Select
-                aria-label="Filter alerts"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value as FilterMode)}
-              >
-                <option value="all">All ({alerts.length})</option>
-                <option value="unread">Unread ({unreadCount})</option>
-              </Select>
-            </div>
-            <CardDescription>Most recent first. Severity is colour-coded.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            {loading ? (
-              <div className="px-4 pb-4">
-                <LoadingRows variant="list" />
-              </div>
-            ) : visible.length === 0 ? (
-              <div className="px-4 pb-4">
-                <EmptyState
-                  title={
-                    filter === 'unread' && alerts.length > 0
-                      ? 'You are all caught up'
-                      : 'No alerts yet'
-                  }
-                  description={
-                    filter === 'unread' && alerts.length > 0
-                      ? 'Every alert has been read. New exposures will appear here as soon as they turn up.'
-                      : 'TwinID checks weekly for new exposures. When something new turns up, it shows up here.'
-                  }
-                  action={
-                    filter === 'unread' && alerts.length > 0 ? (
-                      <Button size="sm" variant="outline" onClick={() => setFilter('all')}>
-                        Show all alerts
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              </div>
-            ) : (
-              <ul className="divide-y divide-border border-t border-border">
-                {visible.map((a) => {
-                  const unread = !a.readAt;
-                  return (
-                    <li
-                      key={a.id}
-                      className={cn(
-                        'row-hover flex items-start gap-3 px-4 py-3 hover:bg-muted/60',
-                        unread && 'bg-primary/5',
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
-                          unread ? 'bg-primary' : 'bg-transparent',
-                        )}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge tone={severityTone(a.severity)}>{severityLabel(a.severity)}</Badge>
-                          {unread && (
-                            <Badge tone="primary" glyph={false}>
-                              New
-                            </Badge>
-                          )}
-                          <p className="min-w-0 truncate text-sm font-medium">{a.title}</p>
-                        </div>
-                        {a.message && (
-                          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{a.message}</p>
-                        )}
-                        <p className="mt-1 text-xs text-muted-foreground">{formatWhen(a.createdAt)}</p>
-                      </div>
-                      {unread && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          loading={pending === a.id}
-                          onClick={() => markRead(a.id)}
-                        >
-                          Mark read
-                        </Button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+      <PageHeader
+        title="Alerts"
+        description="What changed since we last checked your sources. Newest first."
+        actions={
+          <>
+            {unreadCount > 0 && (
+              <Button variant="outline" onClick={markAllRead} loading={markingAll} disabled={running}>
+                Mark all read
+              </Button>
             )}
-          </CardContent>
-        </Card>
+            <Button onClick={checkNow} loading={running}>
+              {running ? 'Checking…' : 'Check now'}
+            </Button>
+          </>
+        }
+      />
 
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>By severity</CardTitle>
-            <CardDescription>How your alerts break down.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <ul className="divide-y divide-border border-t border-border">
-              <SeverityRow label="Critical" tone="danger" count={severityCounts.critical} />
-              <SeverityRow label="Warning" tone="warning" count={severityCounts.warning} />
-              <SeverityRow label="Info" tone="primary" count={severityCounts.info} />
-            </ul>
-            <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
-              <span className="text-sm text-muted-foreground">Unread</span>
-              <Badge tone={unreadCount > 0 ? 'primary' : 'neutral'} glyph={false}>
-                {unreadCount}
-              </Badge>
+      <MonitoringStatus rule={rule} ruleError={ruleError} onRetryRule={loadRule} running={running} job={job} />
+
+      {loadError && alerts === null ? (
+        <Alert
+          tone="error"
+          title="We could not load your alerts"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void loadAlerts()}>
+              Try again
+            </Button>
+          }
+        >
+          {loadError}
+        </Alert>
+      ) : alerts === null ? (
+        <div className="rounded-lg border border-border bg-surface-1 p-4">
+          <LoadingRows variant="list" rows={4} />
+        </div>
+      ) : (
+        <section aria-labelledby="feed-title" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="feed-title" className="text-13 text-muted-foreground">
+              <span className="sr-only">Alert feed: </span>
+              {unreadCount > 0 ? (
+                <>
+                  <span className="font-mono tabular-nums text-foreground">{unreadCount}</span> unread of{' '}
+                  <span className="font-mono tabular-nums">{alerts.length}</span>
+                </>
+              ) : (
+                'Everything is read'
+              )}
+            </h2>
+            <Segmented<Filter>
+              label="Show alerts"
+              value={filter}
+              onChange={(v) => {
+                setFilter(v);
+                setFilterTouched(true);
+              }}
+              items={[
+                { value: 'unread', label: 'Unread', count: unreadCount },
+                { value: 'all', label: 'All', count: alerts.length },
+              ]}
+            />
+          </div>
+
+          {loadError && (
+            <Alert tone="warning" action={<Button size="sm" variant="outline" onClick={() => void loadAlerts()}>Refresh</Button>}>
+              This list may be out of date. {loadError}
+            </Alert>
+          )}
+
+          {visible.length === 0 ? (
+            alerts.length > 0 ? (
+              <EmptyState
+                title="You are all caught up"
+                description="Every alert has been read. We check weekly and email you only when something changes."
+                action={
+                  <Button size="sm" variant="outline" onClick={() => setFilter('all')}>
+                    Show all {alerts.length} alerts
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="Nothing new"
+                description="We check weekly and email you only when something changes."
+              />
+            )
+          ) : (
+            <div className="space-y-4">
+              {groups.map((g) => (
+                <section key={g.key} aria-labelledby={`day-${g.key}`}>
+                  <h3
+                    id={`day-${g.key}`}
+                    className="mb-1.5 text-2xs font-medium uppercase tracking-[0.06em] text-subtle-foreground"
+                  >
+                    {g.label}
+                  </h3>
+                  <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-1">
+                    {g.items.map((a) => (
+                      <AlertRow
+                        key={a.id}
+                        alert={a}
+                        busy={pending.has(a.id) || markingAll}
+                        onMarkRead={(x) => void markRead(x)}
+                        onOpen={(x) => void markRead(x, true)}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
             </div>
-            <p className="px-4 pb-4 pt-2 text-xs text-muted-foreground">
-              TwinID runs an automatic check every week. Run one manually anytime with the button above.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+          )}
+        </section>
+      )}
     </div>
-  );
-}
-
-function Kpi({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: number | string;
-  accent?: 'primary' | 'danger' | 'warning';
-}) {
-  const accentColor =
-    accent === 'danger'
-      ? 'text-destructive'
-      : accent === 'warning'
-        ? 'text-warning-foreground'
-        : accent === 'primary'
-          ? 'text-primary'
-          : '';
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 text-2xl font-bold tabular-nums tracking-tight', accentColor)}>{value}</p>
-    </div>
-  );
-}
-
-function SeverityRow({
-  label,
-  tone,
-  count,
-}: {
-  label: string;
-  tone: SeverityTone;
-  count: number;
-}) {
-  return (
-    <li className="flex items-center justify-between gap-2 px-4 py-3">
-      <Badge tone={tone}>{label}</Badge>
-      <span className="text-sm font-medium tabular-nums">{count}</span>
-    </li>
   );
 }

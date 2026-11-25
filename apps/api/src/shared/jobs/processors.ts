@@ -11,6 +11,7 @@ import { sweepRelistings } from '../../modules/monitoring/relist.service.js';
 import { sweepWeeklyDigests } from '../../modules/reporting/reporting.service.js';
 import { purgeExpiredAccounts } from '../../modules/account/account.service.js';
 import { checkAllSources } from '../../modules/discovery/source-health.service.js';
+import { reapStuckSubmissions } from '../../modules/removal/removal.service.js';
 
 /**
  * Wires domain processors to the dispatcher. Imported at API boot (so inline mode can
@@ -30,6 +31,7 @@ export function registerJobProcessors(): void {
   dispatcher.register(QUEUE.relist, () => sweepRelistings());
   dispatcher.register(QUEUE.purge, () => purgeExpiredAccounts());
   dispatcher.register(QUEUE.health, () => checkAllSources());
+  dispatcher.register(QUEUE.removalReap, () => reapStuckSubmissions());
 }
 
 export interface ScheduledSweep {
@@ -50,5 +52,6 @@ export function scheduledSweeps(): ScheduledSweep[] {
     { queue: QUEUE.relist, everyMs: config.jobs.relistSweepMs }, // re-listing detector
     { queue: QUEUE.purge, everyMs: config.jobs.purgeSweepMs }, // erasure past grace period
     { queue: QUEUE.health, everyMs: config.jobs.healthSweepMs }, // source-registry health
+    { queue: QUEUE.removalReap, everyMs: config.jobs.removalReapSweepMs }, // interrupted removal sends
   ];
 }

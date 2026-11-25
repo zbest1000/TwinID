@@ -1,423 +1,186 @@
 'use client';
 
 /*
- * Dashboard — FOUNDATION PASS ONLY. This page was converted just far enough to prove
- * the design system (PageHeader, ScoreRing, Kpi, SeverityBadge, ConfidenceMeter,
- * ProgressBar, Sparkline, Card tones). The page engineer owns the full rebuild.
+ * Dashboard (/app) — the Overview. Summary before detail: one score hero, one next
+ * action, then three small tiles. Every tile loads (and fails) on its own, so one bad
+ * request never blanks the page or shows a pretend zero.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth-context';
-import {
-  api,
-  ApiError,
-  DATA_CHANGED_EVENT,
-  scanApi,
-  type ConsentState,
-  type ExposureScore,
-  type Finding,
-  type IdentitySnapshot,
-  type ScanProgress,
-  type ScanSummary,
-} from '../../lib/api';
-import { scoreBandFor, severityForFinding } from '../../lib/severity';
-import { Alert } from '../../components/ui/alert';
-import { Button, buttonClasses } from '../../components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
-import { ConfidenceMeter } from '../../components/ui/confidence-meter';
-import { EmptyState } from '../../components/ui/empty-state';
-import { Kpi } from '../../components/ui/kpi';
-import { PageHeader } from '../../components/ui/page-header';
-import { ProgressBar } from '../../components/ui/progress-bar';
-import { ScoreRing } from '../../components/ui/score-ring';
-import { SeverityBadge } from '../../components/ui/severity-badge';
-import { LoadingRows } from '../../components/ui/skeleton';
-import { Sparkline } from '../../components/ui/sparkline';
+import { api, DATA_CHANGED_EVENT, type ActionListItem, type ExposureSummary, type FindingListItem } from '../../lib/api';
+import { useScan, type UseScan } from '../../lib/use-scan';
+import { PageHeader, ProgressBar, buttonClasses } from '../../components/ui';
+import { fmtAgo } from './_components/format';
+import { ScoreHero } from './_components/score-hero';
+import { SetupChecklist, SetupStrip, buildSteps } from './_components/setup-checklist';
+import { NextActionTile, RemovalsTile, ReviewTile, TrendTile } from './_components/tiles-bento';
+import { useResource } from './_components/tiles';
+import { SIGNALS_NEEDED, useSetup } from './_components/use-setup';
 
-interface Step {
-  label: string;
-  done: boolean;
-  href: string;
-  cta: string;
-  detail: string;
+function greeting(d = new Date()): string {
+  const h = d.getHours();
+  if (h < 5) return 'Good evening';
+  if (h < 12) return 'Good morning';
+  if (h < 18) return 'Good afternoon';
+  return 'Good evening';
 }
 
-interface HistoryPoint {
-  score: number;
-  computedAt: string;
+/** Header chip while a scan runs: real counts, links to the progress screen. */
+function ScanChip({ scan }: { scan: UseScan }) {
+  const p = scan.progress;
+  const known = p && p.total > 0;
+  return (
+    <Link
+      href="/app/scan"
+      className="flex h-8 min-w-[200px] items-center gap-3 rounded-md border border-control px-3 text-13 text-foreground hover:bg-surface-2 [@media(pointer:coarse)]:min-h-11"
+    >
+      <span className="whitespace-nowrap font-medium">Scanning</span>
+      {known ? (
+        <>
+          <span className="block w-16">
+            <ProgressBar
+              value={p.checked}
+              max={p.total}
+              size="sm"
+              label="Scan progress"
+              valueText={`${p.checked} of ${p.total} sources checked`}
+            />
+          </span>
+          <span className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+            {p.checked}/{p.total}
+          </span>
+        </>
+      ) : (
+        <span className="text-xs text-muted-foreground">starting</span>
+      )}
+    </Link>
+  );
 }
-
-const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const [signals, setSignals] = useState(0);
-  const [consentCount, setConsentCount] = useState(0);
-  const [firstName, setFirstName] = useState<string | null>(null);
-  const [exposure, setExposure] = useState<ExposureScore | null>(null);
-  const [history, setHistory] = useState<HistoryPoint[]>([]);
-  const [recent, setRecent] = useState<Finding[]>([]);
-  const [scanning, setScanning] = useState(false);
-  const [progress, setProgress] = useState<ScanProgress | null>(null);
-  const [scanResult, setScanResult] = useState<ScanSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const alive = useRef(true);
+  const verified = user.emailVerified;
+  const setup = useSetup(verified);
+  const scan = useScan({ discover: verified });
 
-  // Fetch failures surface as an error Alert instead of pristine-looking zeros.
-  const refresh = useCallback(async () => {
-    if (!user.emailVerified) {
-      setLoading(false);
-      return;
-    }
-    const [identities, consents, exposureScore, findings, hist] = await Promise.allSettled([
-      api.get<IdentitySnapshot[]>('/identities'),
-      api.get<ConsentState[]>('/consent'),
-      api.get<ExposureScore>('/exposure/score'),
-      api.get<Finding[]>('/findings'),
-      api.get<HistoryPoint[]>('/exposure/history'),
-    ]);
-    if (identities.status === 'fulfilled') {
-      setSignals(identities.value[0]?.signalCount ?? 0);
-      setFirstName(
-        identities.value[0]?.identity?.preferredName || identities.value[0]?.identity?.legalFirstName || null,
+  const summary = useResource<ExposureSummary>(
+    useCallback(() => api.get<ExposureSummary>('/exposure/summary'), []),
+    verified,
+    'Your score did not load.',
+  );
+  const actions = useResource<ActionListItem[]>(
+    useCallback(() => api.get<ActionListItem[]>('/actions'), []),
+    verified,
+    'Removals did not load.',
+  );
+  const review = useResource<FindingListItem[]>(
+    useCallback(() => api.get<FindingListItem[]>('/findings?ownership=unreviewed&limit=3&sort=risk'), []),
+    verified,
+    'Findings did not load.',
+  );
+
+  const { reload: reloadSummary } = summary;
+  const { reload: reloadActions } = actions;
+  const { reload: reloadReview } = review;
+  const { reload: reloadSetup } = setup;
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d === 'scan-started' || d === 'scan-started-here') return; // nothing new yet
+      void reloadSummary();
+      void reloadActions();
+      void reloadReview();
+      void reloadSetup();
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
+  }, [reloadSummary, reloadActions, reloadReview, reloadSetup]);
+
+  const consentGranted = setup.consents ? setup.consents.filter((c) => c.granted).length : null;
+  const steps = buildSteps({
+    emailVerified: verified,
+    mfaEnabled: user.mfaEnabled,
+    signals: verified ? setup.signals : null,
+    consentGranted: verified ? consentGranted : null,
+  });
+  const setupDone = steps.every((s) => s.done);
+
+  const s = summary.data;
+  const hasFindings = (s?.totals.total ?? 0) > 0;
+  const hasScore = s?.score !== null && s?.score !== undefined;
+  // Show the checklist INSTEAD of empty tiles until there is something to show.
+  const showChecklistInsteadOfTiles = !verified || (!setupDone && !!s && !hasFindings && !hasScore);
+  const canScan = verified && (setup.signals ?? 0) >= SIGNALS_NEEDED && (consentGranted ?? 0) > 0;
+
+  const description = useMemo(() => {
+    if (!verified) return 'Confirm your email to start. Your profile is ready to fill in now.';
+    if (s?.coverage?.lastScanAt) {
+      const c = s.coverage;
+      const unreached = Math.max(0, c.sourcesTotal - c.sourcesChecked);
+      return (
+        <>
+          Last scan {fmtAgo(c.lastScanAt)}.{' '}
+          <span className="font-mono tabular-nums">{c.sourcesChecked}</span> of{' '}
+          <span className="font-mono tabular-nums">{c.sourcesTotal}</span> sources answered
+          {unreached > 0 ? `; ${unreached} will be tried again next time.` : '.'}
+        </>
       );
     }
-    if (consents.status === 'fulfilled') setConsentCount(consents.value.filter((x) => x.granted).length);
-    if (exposureScore.status === 'fulfilled') setExposure(exposureScore.value);
-    if (findings.status === 'fulfilled' && Array.isArray(findings.value)) setRecent(findings.value.slice(0, 6));
-    // History is optional decoration: a failure here is not worth an error banner.
-    if (hist.status === 'fulfilled' && Array.isArray(hist.value)) setHistory(hist.value);
-    const firstFailure = [identities, consents, exposureScore, findings].find(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
-    setLoadError(
-      firstFailure
-        ? firstFailure.reason instanceof ApiError
-          ? firstFailure.reason.message
-          : 'Some of your dashboard data could not be loaded. Refresh to try again.'
-        : null,
-    );
-    setLoading(false);
-  }, [user.emailVerified]);
+    if (hasFindings) return 'Your footprint at a glance.';
+    if (!setupDone) return 'A few steps before your first scan. Each one makes the results more accurate.';
+    return 'Ready for your first scan. It checks only the sources you allowed.';
+  }, [verified, s, hasFindings, setupDone]);
 
-  useEffect(() => {
-    alive.current = true;
-    void refresh();
-    const onChanged = () => void refresh();
-    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
-    return () => {
-      alive.current = false;
-      window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
-    };
-  }, [refresh]);
-
-  const steps: Step[] = [
-    { label: 'Verify your email', done: user.emailVerified, href: '/app', cta: 'Check inbox', detail: 'Confirm your address to unlock scans.' },
-    { label: 'Build your identity profile', done: signals >= 3, href: '/app/identity', cta: 'Add details', detail: `${Math.min(signals, 3)} of 3 details added.` },
-    { label: 'Choose what to scan', done: consentCount > 0, href: '/app/consent', cta: 'Set consent', detail: 'Nothing is scanned without your consent.' },
-    { label: 'Add a second factor', done: user.mfaEnabled, href: '/app/security', cta: 'Turn on', detail: 'Authenticator app or passkey.' },
-  ];
-  const completed = steps.filter((s) => s.done).length;
-  const canScan = signals >= 3 && consentCount > 0;
-  const onboarding = completed < steps.length;
-
-  /** Follow a scan job to the end. Progress numbers are the API's real source counts. */
-  async function follow(jobId: string) {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 1000));
-      if (!alive.current) return;
-      const job = await scanApi.status(jobId);
-      if (job.progress) setProgress(job.progress);
-      if (job.status === 'completed') {
-        setScanResult(job.summary);
-        return;
-      }
-      if (job.status === 'failed') throw new ApiError('scan_failed', job.error ?? 'The scan failed. Please try again.');
-      if (job.status === 'cancelled') return;
-    }
-  }
-
-  async function runScan() {
-    setScanning(true);
-    setError(null);
-    setScanResult(null);
-    setProgress(null);
-    try {
-      const started = (await scanApi.start()) as unknown as Partial<ScanSummary> & { jobId?: string; status?: string };
-      if (typeof started.found === 'number') setScanResult(started as ScanSummary); // legacy inline response
-      else if (started.jobId) await follow(started.jobId);
-      await refresh();
-    } catch (e) {
-      const runningId =
-        e instanceof ApiError && e.code === 'scan_in_progress'
-          ? (e.details as { jobId?: string } | undefined)?.jobId
-          : undefined;
-      if (runningId) {
-        try {
-          await follow(runningId);
-          await refresh();
-        } catch (inner) {
-          setError(inner instanceof ApiError ? inner.message : 'The scan failed. Please try again.');
-        }
-      } else {
-        setError(e instanceof ApiError ? e.message : 'The scan did not start. Please try again.');
-      }
-    } finally {
-      if (alive.current) {
-        setScanning(false);
-        setProgress(null);
-      }
-    }
-  }
-
-  const score = exposure?.score ?? null;
-  const band = score === null ? null : scoreBandFor(score);
-  const t = exposure?.totals;
-  const first = history[0];
-  const last = history[history.length - 1];
-  const components: Array<[string, number | null | undefined]> = [
-    ['Privacy', exposure?.privacyComponent],
-    ['Security', exposure?.securityComponent],
-    ['Reputation', exposure?.reputationComponent],
-  ];
+  const headerAction = scan.isActive ? (
+    <ScanChip scan={scan} />
+  ) : (
+    <Link
+      href="/app/scan"
+      className={buttonClasses(!hasFindings && !hasScore && canScan ? 'primary' : 'outline')}
+    >
+      {!hasFindings && !hasScore ? 'Run your first scan' : 'Run scan'}
+    </Link>
+  );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
-        title={firstName ? `Welcome back, ${firstName}` : 'Welcome to TwinID'}
-        description={
-          onboarding
-            ? 'A few steps to go. Each one makes your scan more accurate.'
-            : 'Your footprint at a glance. The score counts only findings you confirmed are yours.'
-        }
-        actions={
-          <Button variant={score === null ? 'primary' : 'outline'} onClick={runScan} loading={scanning} disabled={!canScan}>
-            {scanning ? 'Scanning' : score === null ? 'Run your first scan' : 'Run scan'}
-          </Button>
-        }
+        className="mb-1"
+        title={setup.firstName ? `${greeting()}, ${setup.firstName}` : greeting()}
+        description={description}
+        actions={headerAction}
       />
 
-      {loadError && (
-        <Alert tone="error" title="Some data did not load" action={<Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>}>
-          {loadError}
-        </Alert>
-      )}
-      {error && <Alert tone="error">{error}</Alert>}
-
-      {scanning && (
-        <Card>
-          <CardContent className="space-y-2 pt-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-sm font-medium">
-                {progress && progress.total > 0 ? (
-                  <>
-                    <span className="font-mono">{progress.checked}</span> of{' '}
-                    <span className="font-mono">{progress.total}</span> sources checked
-                  </>
-                ) : (
-                  'Starting the scan'
-                )}
-              </p>
-              {progress?.currentSource && <p className="truncate text-xs text-subtle-foreground">Checking {progress.currentSource}</p>}
+      {showChecklistInsteadOfTiles ? (
+        <div className="grid grid-cols-12 gap-3">
+          {verified && (
+            <div className="col-span-12 lg:col-span-7">
+              <ScoreHero res={summary} />
             </div>
-            {progress && progress.total > 0 && (
-              <ProgressBar
-                value={progress.checked}
-                max={progress.total}
-                label="Scan progress"
-                valueText={`${progress.checked} of ${progress.total} sources checked`}
-                size="lg"
-              />
-            )}
-            <p className="text-xs text-subtle-foreground">You can leave this page; the scan keeps running.</p>
-          </CardContent>
-        </Card>
-      )}
-
-      {scanResult && (
-        <Alert tone="success" title={`Scan finished: ${scanResult.found} findings`}>
-          {(scanResult.byBand?.very_high ?? 0) + (scanResult.byBand?.high ?? 0)} are very likely you.{' '}
-          {scanResult.suppressed > 0 && `We hid ${scanResult.suppressed} that are probably someone else. `}
-          <Link href="/app/findings" className="font-medium text-primary underline underline-offset-[3px]">
-            Review them
-          </Link>
-        </Alert>
-      )}
-
-      {loading ? (
-        <>
-          <LoadingRows variant="stats" />
-          <LoadingRows variant="cards" rows={1} />
-        </>
+          )}
+          <SetupChecklist steps={steps} className={verified ? 'col-span-12 lg:col-span-5' : 'col-span-12 max-w-2xl'} />
+        </div>
       ) : (
         <>
+          {!setupDone && verified && !setup.loading && <SetupStrip steps={steps} />}
           <div className="grid grid-cols-12 gap-3">
-            {/* The one hero panel: raised surface, no border. */}
-            <Card tone="raised" className="col-span-12 lg:col-span-7">
-              <CardHeader>
-                <CardTitle variant="label">Protection score</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid items-center gap-5 sm:grid-cols-[148px_minmax(0,1fr)]">
-                  <ScoreRing score={score} />
-                  <div className="min-w-0">
-                    {band ? (
-                      <>
-                        <p className="text-base font-semibold">{band.label}</p>
-                        <p className="mt-0.5 text-sm text-muted-foreground">{band.description} Higher is better.</p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-base font-semibold">No score yet</p>
-                        <p className="mt-0.5 text-sm text-muted-foreground">Run a scan and we will calculate it from what we find.</p>
-                      </>
-                    )}
-                    {score !== null && (
-                      <dl className="mt-3 grid gap-2">
-                        {components.map(([label, v]) => (
-                          <div key={label} className="grid grid-cols-[minmax(0,1fr)_84px_28px] items-center gap-2.5 text-13 text-muted-foreground">
-                            <dt>{label}</dt>
-                            <dd className="contents">
-                              <ProgressBar value={v ?? 0} label={`${label} component`} tone="neutral" size="sm" />
-                              <span className="text-right font-mono text-xs text-foreground">{v ?? '—'}</span>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
-                  </div>
-                </div>
-                <p className="mt-3 text-xs text-subtle-foreground">
-                  The score is one signal. It cannot see sources we could not reach.
-                </p>
-              </CardContent>
-            </Card>
-
-            {onboarding ? (
-              <Card className="col-span-12 lg:col-span-5">
-                <CardHeader
-                  action={
-                    <span className="font-mono text-xs text-subtle-foreground">
-                      {completed} of {steps.length}
-                    </span>
-                  }
-                >
-                  <CardTitle variant="label">Getting started</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <ProgressBar value={completed} max={steps.length} label="Setup progress" valueText={`${completed} of ${steps.length} steps done`} />
-                  <ul className="divide-y divide-border">
-                    {steps.map((s) => (
-                      <li key={s.label} className="flex items-center justify-between gap-3 py-2">
-                        <div className="flex min-w-0 items-start gap-2.5">
-                          <SeverityBadge level={s.done ? 'resolved' : 'low'} iconOnly className="mt-1">
-                            {s.done ? 'Done' : 'To do'}
-                          </SeverityBadge>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium">{s.label}</p>
-                            <p className="text-xs text-subtle-foreground">{s.detail}</p>
-                          </div>
-                        </div>
-                        {!s.done && (
-                          <Link href={s.href} className={buttonClasses('outline', 'sm')}>
-                            {s.cta}
-                          </Link>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Card>
-            ) : (
-              <Card className="col-span-12 lg:col-span-5">
-                <CardHeader
-                  action={
-                    first && last && history.length > 1 ? (
-                      <span className="font-mono text-xs text-subtle-foreground">
-                        {first.score} → {last.score}
-                      </span>
-                    ) : undefined
-                  }
-                >
-                  <CardTitle variant="label">Score over time</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {first && last && history.length > 1 ? (
-                    <Sparkline
-                      data={history.map((h) => h.score)}
-                      min={0}
-                      max={100}
-                      height={110}
-                      startLabel={dayFmt.format(new Date(first.computedAt))}
-                      endLabel={dayFmt.format(new Date(last.computedAt))}
-                      ariaLabel={`Score went from ${first.score} on ${dayFmt.format(new Date(first.computedAt))} to ${last.score} on ${dayFmt.format(new Date(last.computedAt))}`}
-                    />
-                  ) : (
-                    <p className="text-13 text-muted-foreground">The trend appears after your second scan.</p>
-                  )}
-                </CardContent>
-              </Card>
-            )}
+            <div className="col-span-12 lg:col-span-7">
+              <ScoreHero res={summary} />
+            </div>
+            <div className="col-span-12 lg:col-span-5">
+              <NextActionTile res={summary} />
+            </div>
+            <div className="col-span-12 md:col-span-6 lg:col-span-4">
+              <RemovalsTile res={actions} verified={s?.totals.removedVerified ?? null} />
+            </div>
+            <div className="col-span-12 md:col-span-6 lg:col-span-4">
+              <ReviewTile res={review} total={s?.totals.needsReview ?? null} />
+            </div>
+            <div className="col-span-12 lg:col-span-4">
+              <TrendTile res={summary} />
+            </div>
           </div>
-
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi label="Findings" value={t?.total ?? '—'} hint="Everything we matched to you" href="/app/findings" />
-            <Kpi
-              label="High risk, confirmed yours"
-              value={t?.highRiskConfirmed ?? '—'}
-              severity={(t?.highRiskConfirmed ?? 0) > 0 ? 'high' : undefined}
-              hint="Worth acting on first"
-            />
-            <Kpi label="Unresolved" value={t?.unresolved ?? '—'} hint="Still visible or not reviewed" />
-            <Kpi label="Verified gone" value={t?.removed ?? '—'} hint="Re-checked by us" href="/app/actions" />
-          </div>
-
-          <Card>
-            <CardHeader
-              action={
-                <Link href="/app/findings" className={buttonClasses('link')}>
-                  All findings
-                </Link>
-              }
-            >
-              <CardTitle variant="label">Recent findings</CardTitle>
-            </CardHeader>
-            {recent.length === 0 ? (
-              <CardContent>
-                <EmptyState
-                  bare
-                  title="No findings yet"
-                  description={
-                    canScan
-                      ? 'Run a scan to see where your details appear online.'
-                      : 'Add at least three identity details and choose what we may scan. Then you can run your first scan.'
-                  }
-                />
-              </CardContent>
-            ) : (
-              <ul className="divide-y divide-border border-t border-border">
-                {recent.map((f) => (
-                  <li key={f.id}>
-                    <Link
-                      href="/app/findings"
-                      className="row-hover grid grid-cols-[76px_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 px-4 py-2.5 hover:bg-surface-2 sm:grid-cols-[76px_minmax(0,1fr)_auto]"
-                    >
-                      <SeverityBadge level={severityForFinding(f)} />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">{f.title ?? 'Public mention'}</span>
-                        <span className="block truncate text-xs text-subtle-foreground">
-                          {f.sourceName ?? f.sourceType ?? 'Unknown source'}
-                        </span>
-                      </span>
-                      <ConfidenceMeter score={f.confidenceScore} variant="inline" className="max-sm:col-start-2" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
         </>
       )}
     </div>

@@ -92,6 +92,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-label="Notifications"
         role="region"
+        // The region is always mounted so screen readers pick up toasts added later.
+        aria-live="polite"
         className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end"
       >
         {items.map((t) => {
@@ -100,7 +102,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           return (
             <div
               key={t.id}
-              role={tone === 'error' ? 'alert' : 'status'}
+              role={tone === 'error' ? 'alert' : undefined}
               className="pointer-events-auto flex w-full max-w-sm animate-toast-in items-start gap-3 rounded-lg border border-border bg-surface-3 px-3.5 py-3 shadow-overlay"
             >
               <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" className={cn('mt-0.5 shrink-0', g.color)}>

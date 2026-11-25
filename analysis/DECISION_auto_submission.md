@@ -1,5 +1,10 @@
 # Decision: Agent-Assisted Removal (supersedes brief §3 auto-submission prohibition)
 
+> **Status as of 2026-11-25:** still gated off (`REMOVAL_AGENT_SUBMISSION_ENABLED`, default
+> off in production); legal sign-off not yet recorded. Submission is now crash-safe
+> (`submitting` claim + reaper, never auto-resent) and real email adapters exist (Postmark,
+> Resend), but the remaining pre-production items below still apply.
+
 **Status:** Accepted (product-owner decision) · **Date:** 2026-06 · **Requires:** legal sign-off before production
 
 ## Context

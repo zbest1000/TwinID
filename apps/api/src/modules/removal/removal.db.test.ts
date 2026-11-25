@@ -6,12 +6,14 @@
  *   - verification of breach findings returns `not_applicable` and stores nothing.
  *   - the derived displayStatus fields on the action detail / thread responses.
  *   - TOTP codes are single-use (auth.repo.verifyAndConsumeTotp).
+ *   - system-triggered verification is audited as 'system' and emits no funnel event.
  * Hermetic: a unique per-run user; afterAll deletes it (cascades).
  */
 import 'dotenv/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
+import { FunnelEvent } from '@twinid/shared';
 import { generateTotp, generateTotpSecret } from '../../shared/auth/totp.js';
 import * as authRepo from '../auth/auth.repo.js';
 import * as actionsService from '../actions/actions.service.js';
@@ -158,6 +160,36 @@ describe('removal honesty fixes (DB)', () => {
     expect(rows).toHaveLength(0);
     const f = (await db.select().from(schema.findings).where(eq(schema.findings.id, finding.id)))[0]!;
     expect(f.findingStatus).toBe('new'); // never flipped to removed
+  });
+
+  it("verification triggeredBy 'system': audited as system, no funnel event", async () => {
+    const finding = await makeFinding('broker');
+    // action_pending → the simulated (mock-search) check records a removal, which is
+    // exactly the path that used to emit VERIFIED_FIRST_REMOVAL on every scheduled run.
+    await db.update(schema.findings).set({ findingStatus: 'action_pending' }).where(eq(schema.findings.id, finding.id));
+    const out = await verificationService.start(
+      userId,
+      finding.id,
+      { ipAddress: '203.0.113.9', userAgent: 'ignored-for-actor', sessionId: null },
+      { triggeredBy: 'system' },
+    );
+    expect(out.status).not.toBe('not_applicable');
+    const audits = await db
+      .select()
+      .from(schema.auditLogs)
+      .where(and(eq(schema.auditLogs.targetId, finding.id), eq(schema.auditLogs.userId, userId)));
+    expect(audits.length).toBeGreaterThan(0);
+    expect(audits.every((a) => a.actor === 'system')).toBe(true);
+    const events = await db
+      .select()
+      .from(schema.analyticsEvents)
+      .where(
+        and(
+          eq(schema.analyticsEvents.userId, userId),
+          eq(schema.analyticsEvents.eventName, FunnelEvent.VERIFIED_FIRST_REMOVAL),
+        ),
+      );
+    expect(events).toHaveLength(0);
   });
 
   it('TOTP codes are single-use; an older code is rejected after a newer one', async () => {

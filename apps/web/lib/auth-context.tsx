@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, ApiError, type CurrentUser } from './api';
 import { Button } from '../components/ui/button';
@@ -19,16 +19,21 @@ type Status = 'loading' | 'ready' | 'unauth' | 'error';
  *  - 401 (`unauthorized`) → redirect to /login.
  *  - anything else (network down, API restarting, 5xx, rate limit) → a retry screen.
  *    A flaky connection must never look like being signed out.
+ *  - 429 (`rate_limited`) on the first load → retried automatically a few times with
+ *    backoff before the retry screen appears.
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [status, setStatus] = useState<Status>('loading');
   const [message, setMessage] = useState<string | null>(null);
+  const attempts = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<void> => {
     try {
       const me = await api.get<CurrentUser>('/auth/me');
+      attempts.current = 0;
       setUser(me);
       setStatus('ready');
     } catch (err) {
@@ -36,7 +41,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStatus('unauth');
         return;
       }
-      setMessage(err instanceof ApiError ? err.message : null);
+      if (err instanceof ApiError && err.code === 'rate_limited' && attempts.current < 3) {
+        attempts.current += 1;
+        retryTimer.current = setTimeout(() => void load(), 1500 * 2 ** (attempts.current - 1));
+        return;
+      }
+      attempts.current = 0;
+      setMessage(
+        err instanceof ApiError
+          ? err.code === 'rate_limited'
+            ? 'TwinID is getting a lot of requests from this network. Wait a few seconds and try again.'
+            : err.message
+          : null,
+      );
       // A failed background refresh keeps the signed-in UI; only the first load blocks.
       setStatus((s) => (s === 'ready' ? 'ready' : 'error'));
     }
@@ -44,6 +61,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void load();
+    return () => {
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+    };
   }, [load]);
 
   useEffect(() => {
@@ -56,8 +76,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         <div role="alert" className="w-full max-w-sm rounded-xl border border-border bg-surface-1 p-6 text-center">
           <h1 className="text-base font-semibold text-foreground">We could not load your account</h1>
           <p className="mt-1.5 text-13 text-muted-foreground">
-            {message ?? 'We could not reach TwinID. Check your connection.'} You are still signed in. Nothing
-            was lost.
+            {message ? message.replace(/[.\s]*$/, '.') : 'We could not reach TwinID. Check your connection.'} You
+            are still signed in. Nothing was lost.
           </p>
           <Button
             className="mt-4"

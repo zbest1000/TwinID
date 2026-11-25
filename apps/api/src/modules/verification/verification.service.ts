@@ -134,7 +134,22 @@ async function hasPresenceBaseline(findingId: string): Promise<boolean> {
   return (rows[0]?.n ?? 0) > 0;
 }
 
-export async function start(userId: string, findingId: string, ctx: ReqCtx): Promise<VerificationOutcome> {
+export interface StartOptions {
+  /**
+   * Who initiated the check. 'user' (default): the signed-in user from a route.
+   * 'system': a scheduler or webhook (re-listing sweep, post-inbound re-check) —
+   * audited as actor 'system' and never emits product funnel events.
+   */
+  triggeredBy?: 'user' | 'system';
+}
+
+export async function start(
+  userId: string,
+  findingId: string,
+  ctx: ReqCtx,
+  opts: StartOptions = {},
+): Promise<VerificationOutcome> {
+  const actor = opts.triggeredBy ?? 'user';
   const identity = await identityRepo.getByUserId(userId);
   if (!identity) throw notFound('No identity profile yet.');
   const finding = await discoveryRepo.getFinding(identity.id, findingId);
@@ -148,7 +163,7 @@ export async function start(userId: string, findingId: string, ctx: ReqCtx): Pro
     await writeAudit({
       userId,
       identityId: identity.id,
-      actor: ctx.ipAddress || ctx.userAgent ? 'user' : 'system',
+      actor,
       action: 'verification.not_applicable',
       targetType: 'finding',
       targetId: findingId,
@@ -213,7 +228,11 @@ export async function start(userId: string, findingId: string, ctx: ReqCtx): Pro
   if (result.status === 'verified_removed') {
     await discoveryRepo.updateStatus(findingId, 'removed');
     await exposureService.recompute(identity.id);
-    await emitEvent(FunnelEvent.VERIFIED_FIRST_REMOVAL, { userId, sessionId: ctx.sessionId });
+    // Funnel milestone: only a user-initiated check that newly confirms a removal.
+    // Scheduled re-checks of already-removed findings must not re-emit it.
+    if (actor === 'user' && !wasRemoved) {
+      await emitEvent(FunnelEvent.VERIFIED_FIRST_REMOVAL, { userId, sessionId: ctx.sessionId });
+    }
   } else if (result.status === 'reappeared') {
     // It came back after we recorded a removal — reopen it and refresh exposure,
     // which had credited the removal (audit F13).
@@ -226,7 +245,7 @@ export async function start(userId: string, findingId: string, ctx: ReqCtx): Pro
   await writeAudit({
     userId,
     identityId: identity.id,
-    actor: ctx.ipAddress || ctx.userAgent ? 'user' : 'system',
+    actor,
     action: `verification.${result.status}`,
     targetType: 'finding',
     targetId: findingId,

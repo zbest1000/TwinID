@@ -22,9 +22,9 @@ import { describeError, runOutcome } from './schedule.js';
 export type RunTrigger = 'user' | 'monitoring';
 
 /**
- * Request context for scheduler-initiated work: no session, no client IP and NO user
- * agent. The verification service infers "system" from a context with neither an IP
- * nor a user agent, so this must stay empty for scheduled work to be audited correctly.
+ * Request context for scheduler-initiated work: no session, no client IP and no user
+ * agent. (Verification takes the actor from its explicit `triggeredBy` option, not
+ * from this context.)
  */
 export const SYSTEM_CTX: ReqCtx = { sessionId: undefined, ipAddress: null, userAgent: null };
 

@@ -1,187 +1,560 @@
+import * as React from 'react';
 import Link from 'next/link';
 import { Brand } from '../components/brand';
 import { buttonClasses } from '../components/ui/button';
+import { StatusPill } from '../components/ui/status-pill';
+import { ThemeToggle } from '../components/ui/theme-toggle';
 import { SiteHeader } from '../components/site-header';
-import { DigitalTwinHero } from '../components/digital-twin-hero';
-import { OrbitalTimeline } from '../components/orbital-timeline';
 import { VisitPing } from '../components/visit-ping';
+import { FootprintHero } from './_components/footprint-hero';
+import { EvidenceIllustration } from './_components/evidence-illustration';
+import { cn } from '../lib/utils';
 
-const story = [
+/*
+ * Facts below are read from the product, not marketing numbers:
+ * - 35 brokers: the curated registry in packages/db/src/seed/brokers.ts.
+ * - Prices: apps/api/src/modules/billing/stripe-gateway.ts (PRICE_MONTHLY, CONCIERGE_PRICE),
+ *   features: the Free/Pro matrix on app/app/billing/page.tsx.
+ * - Weekly monitoring: monitoring.repo.ts ('weekly_rescan'); audit chain: shared/audit.
+ */
+const PRICE_MONTHLY = '14.99';
+const CONCIERGE_PRICE = '199';
+
+const FACTS: Array<{ value: string; label: string }> = [
+  { value: '35', label: 'data brokers in our registry, each with its own opt-out path' },
+  { value: '45 days', label: 'the response deadline we track on every request you send' },
+  { value: 'Weekly', label: 're-scans for new results, plus re-checks of past removals' },
+  { value: 'SHA-256', label: 'hash on every before and after capture we keep for you' },
+];
+
+/* ── Small building blocks ─────────────────────────────────────────────────── */
+
+function Eyebrow({ children }: { children: React.ReactNode }) {
+  return <p className="label-caps">{children}</p>;
+}
+
+function SectionHeading({
+  eyebrow,
+  title,
+  lead,
+  className,
+  id,
+}: {
+  eyebrow: string;
+  title: React.ReactNode;
+  lead?: React.ReactNode;
+  className?: string;
+  id: string;
+}) {
+  return (
+    <div className={cn('max-w-2xl', className)}>
+      <Eyebrow>{eyebrow}</Eyebrow>
+      <h2 id={id} className="mt-3 text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground md:text-[36px] md:leading-[42px]">
+        {title}
+      </h2>
+      {lead && <p className="mt-4 text-base leading-7 text-muted-foreground">{lead}</p>}
+    </div>
+  );
+}
+
+function Icon({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface-2 text-foreground">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {children}
+      </svg>
+    </span>
+  );
+}
+
+/* ── How it works ─────────────────────────────────────────────────────────── */
+
+function StepFind() {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">People-search sites</span>
+        <span className="font-mono text-subtle-foreground">23 of 35</span>
+      </div>
+      <div className="h-1 overflow-hidden rounded-full bg-surface-3">
+        <div className="h-full w-[66%] rounded-full bg-control" />
+      </div>
+      <p className="text-xs text-subtle-foreground">Search · breaches · forums · brokers</p>
+    </div>
+  );
+}
+
+function StepDecide() {
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-medium text-foreground">Very likely you</span>
+        <span className="font-mono text-subtle-foreground">3 of 4 details</span>
+      </div>
+      <div className="flex gap-1.5" aria-hidden>
+        <span className="rounded-md border border-control px-2 py-0.5 text-xs text-foreground">This is me</span>
+        <span className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground">Not me</span>
+        <span className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground">Unsure</span>
+      </div>
+    </div>
+  );
+}
+
+function StepRequest() {
+  return (
+    <div className="space-y-1.5 text-xs">
+      <p className="text-muted-foreground">This request shares only</p>
+      <div className="flex flex-wrap gap-1.5">
+        {['Your name', 'Listing URL'].map((t) => (
+          <span key={t} className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+            {t}
+          </span>
+        ))}
+      </div>
+      <p className="text-subtle-foreground">Sent after you approve it</p>
+    </div>
+  );
+}
+
+function StepVerify() {
+  return (
+    <div className="space-y-1.5">
+      <StatusPill status="verified_gone" />
+      <p className="font-mono text-[11px] leading-4 text-subtle-foreground">
+        re-checked 21 Nov · sha256 03de…7c10
+      </p>
+    </div>
+  );
+}
+
+const STEPS: Array<{ n: string; title: string; body: string; demo: React.ReactNode }> = [
   {
     n: '01',
-    title: 'Discover',
-    body: 'Connect a few details about yourself. TwinID finds where you actually show up — search results, forums, breach records, and people-search sites.',
+    title: 'Find',
+    body: 'You give us a few details and choose which kinds of search to allow. We check search results, people-search sites, breach records and public forums for them.',
+    demo: <StepFind />,
   },
   {
     n: '02',
-    title: 'Decide',
-    body: 'Each finding comes with a confidence score (is this really you?) and a risk score (does it matter?) — in plain English, so you know what to tackle first.',
+    title: 'Decide what is you',
+    body: 'Every result says how sure we are that it is you, and why. You confirm it, reject it, or mark it unsure. Nothing happens to a result you have not confirmed.',
+    demo: <StepDecide />,
   },
   {
     n: '03',
-    title: 'Act & verify',
-    body: 'Follow guided removal steps, keep before/after evidence, and get a real verification result on whether the listing actually came down.',
+    title: 'Request removal',
+    body: 'For results you confirm, we prepare the request the site requires, sharing the least it needs to find the listing. You approve it before it goes.',
+    demo: <StepRequest />,
   },
   {
     n: '04',
-    title: 'Monitor',
-    body: 'A weekly re-scan watches for new exposure and anything that reappears, and tells you exactly what changed.',
+    title: 'Verify with evidence',
+    body: 'We fetch the page again ourselves and compare it with what was there before. You see exactly what changed, with captures you can keep.',
+    demo: <StepVerify />,
   },
 ];
 
-const stats: [string, string][] = [
-  ['35+', 'Data brokers & people-search sites monitored'],
-  ['Weekly', 'Automatic re-scans for new & reappearing exposure'],
-  ['Every step', 'Hashed before/after evidence + real verification'],
+/* ── Proof ────────────────────────────────────────────────────────────────── */
+
+const PROOF_STATES: Array<{ status: 'verified_gone' | 'broker_says_removed' | 'awaiting_response' | 'reappeared'; extra?: string }> = [
+  { status: 'verified_gone' },
+  { status: 'broker_says_removed' },
+  { status: 'awaiting_response', extra: 'day 12 of 45' },
+  { status: 'reappeared' },
 ];
 
-const promises: [string, string][] = [
-  ['Consent-gated', 'Every scan category is opt-in and revocable. Off by default.'],
-  ['Evidence you keep', 'Before/after screenshots, hashed and timestamped.'],
-  ['Tamper-evident log', 'Every sensitive action is recorded in an append-only audit trail.'],
+/* ── Different ────────────────────────────────────────────────────────────── */
+
+const DIFFERENT: Array<{ title: string; body: string; icon: React.ReactNode }> = [
+  {
+    title: 'Confidence you can read',
+    body: 'Each result lists which of your details it matches and which it does not, so you never send a request about a stranger who shares your name.',
+    icon: (
+      <>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="M20 20l-4.2-4.2M8.5 11l1.8 1.8 3.2-3.4" />
+      </>
+    ),
+  },
+  {
+    title: 'The minimum in every request',
+    body: 'A removal request carries only what that site needs to find the listing. We do not attach your full profile or ID unless the site requires it and you agree.',
+    icon: (
+      <>
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <path d="M8 10h8M8 14h4" />
+      </>
+    ),
+  },
+  {
+    title: 'Consent before each kind of scan',
+    body: 'Search engines, forums, blogs, breach records and data brokers are separate switches, off until you turn them on. Turn one off and we stop looking there.',
+    icon: (
+      <>
+        <rect x="3" y="8" width="18" height="8" rx="4" />
+        <circle cx="16" cy="12" r="2.2" />
+      </>
+    ),
+  },
+  {
+    title: 'A tamper-evident audit trail',
+    body: 'Every sensitive action is written to an append-only log where each entry is hashed with the one before it, so history cannot be quietly rewritten.',
+    icon: (
+      <>
+        <rect x="3.5" y="4" width="7" height="6" rx="1.5" />
+        <rect x="13.5" y="4" width="7" height="6" rx="1.5" />
+        <rect x="8.5" y="14" width="7" height="6" rx="1.5" />
+        <path d="M7 10v2h10v-2M12 12v2" />
+      </>
+    ),
+  },
+  {
+    title: 'Monitoring that checks its own work',
+    body: 'A weekly re-scan looks for new results, and past removals are re-checked so you hear about anything that comes back. We email you only when something changes.',
+    icon: (
+      <>
+        <path d="M20 12a8 8 0 1 1-2.3-5.7" />
+        <path d="M20 4v4h-4" />
+        <path d="M12 8v4l2.5 1.5" />
+      </>
+    ),
+  },
 ];
 
-const features = [
-  'Plain-English confidence & risk on every match',
-  '“Not mine” teaches the matcher to hide similar listings',
-  'Guided removal with real verification — not just “submitted”',
+const WILL_NOT: Array<{ title: string; body: string }> = [
+  { title: 'No face recognition', body: 'We never match photos of you, or anyone, across the web.' },
+  { title: 'No scraping behind logins', body: 'We only look at pages anyone could open without an account.' },
+  { title: 'No looking up other people', body: 'An account covers one person: you. Not a relative, an employee or a stranger.' },
+  { title: 'No selling your data', body: 'Not to brokers, advertisers or anyone else. Not anonymised, not aggregated.' },
+  { title: 'No guarantee of removal', body: 'Sites decide. We send the request, track it, and show you what actually happened.' },
 ];
+
+/* ── Pricing ──────────────────────────────────────────────────────────────── */
+
+const PLANS: Array<{ name: string; price: string; cadence: string; blurb: string; features: string[]; cta: { label: string; href: string } }> = [
+  {
+    name: 'Free',
+    price: '$0',
+    cadence: '',
+    blurb: 'See what is out there and sort what is really you.',
+    features: ['One-time exposure scan', 'Identity profile and consent controls'],
+    cta: { label: 'Create a free account', href: '/register' },
+  },
+  {
+    name: 'Pro',
+    price: `$${PRICE_MONTHLY}`,
+    cadence: '/month',
+    blurb: 'Act on what you find and keep watching.',
+    features: [
+      'Everything in Free',
+      'Continuous monitoring and re-scans',
+      'Guided removal workflows',
+      'Priority findings triage',
+      'Exportable exposure reports',
+    ],
+    cta: { label: 'Start free, upgrade later', href: '/register' },
+  },
+  {
+    name: 'Concierge',
+    price: `$${CONCIERGE_PRICE}`,
+    cadence: 'one-time add-on',
+    blurb: 'A specialist works your removal requests for you.',
+    features: ['Added from Billing at any time', 'You still approve what is sent'],
+    cta: { label: 'See it in the demo', href: '/login' },
+  },
+];
+
+function Check({ className }: { className?: string }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className={cn('mt-0.5 shrink-0', className)}>
+      <path d="M3 8.4l3.2 3.2L13 4.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/* ── Page ─────────────────────────────────────────────────────────────────── */
 
 export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <VisitPing />
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:bg-surface-2 focus:px-3 focus:py-2 focus:text-sm"
+      >
+        Skip to content
+      </a>
       <SiteHeader />
 
-      <main className="flex-1">
-        <DigitalTwinHero />
+      <main id="main" className="flex-1">
+        {/* Hero */}
+        <section aria-labelledby="hero-title" className="border-b border-border">
+          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pb-16 pt-12 sm:px-6 md:pt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-14 lg:pb-20 lg:pt-20">
+            <div className="min-w-0">
+              <Eyebrow>Your digital footprint, under your control</Eyebrow>
+              <h1
+                id="hero-title"
+                className="mt-4 text-[36px] font-semibold leading-[40px] tracking-[-0.03em] text-foreground sm:text-[48px] sm:leading-[52px] lg:text-[54px] lg:leading-[58px]"
+              >
+                See what the internet knows about you.{' '}
+                <span className="text-muted-foreground">Decide what is really you.</span>
+              </h1>
+              <p className="mt-6 max-w-xl text-base leading-7 text-muted-foreground">
+                TwinID finds where your details show up, tells you how sure it is that each result is
+                you, sends removal requests you approve, and re-checks every page so you have proof of
+                what changed.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
+                  Start with a free scan
+                </Link>
+                <Link href="/login" className={buttonClasses('outline', 'lg', 'px-5')}>
+                  Explore the demo
+                </Link>
+              </div>
+              <p className="mt-3 text-xs text-subtle-foreground">
+                Free to look. No card needed. Available to US residents.
+              </p>
 
-        {/* Stats strip */}
-        <section className="border-b border-border bg-card">
-          <div className="mx-auto grid max-w-6xl gap-8 px-6 py-12 sm:grid-cols-3">
-            {stats.map(([n, label]) => (
-              <div key={label} className="text-center">
-                <p className="text-3xl font-bold tracking-tight text-primary md:text-4xl">{n}</p>
-                <p className="mx-auto mt-2 max-w-[15rem] text-sm text-muted-foreground">{label}</p>
+              <p className="mt-10 max-w-xl border-l-2 border-primary pl-4 text-sm leading-6 text-foreground">
+                We don&rsquo;t promise to make you vanish from the internet.{' '}
+                <span className="text-muted-foreground">
+                  We promise visibility, control, evidence, and verification.
+                </span>
+              </p>
+            </div>
+
+            <FootprintHero />
+          </div>
+        </section>
+
+        {/* Facts */}
+        <section aria-label="Product facts" className="border-b border-border bg-surface-1">
+          <dl className="mx-auto grid max-w-6xl grid-cols-2 px-4 sm:px-6 lg:grid-cols-4">
+            {FACTS.map((f, i) => (
+              <div
+                key={f.value}
+                className={cn(
+                  'py-7 pr-4 lg:py-8',
+                  i % 2 === 1 && 'border-l border-border pl-4 lg:pl-6',
+                  i >= 2 && 'border-t border-border lg:border-t-0',
+                  i === 2 && 'lg:border-l lg:pl-6',
+                )}
+              >
+                <dt className="sr-only">{f.label}</dt>
+                <dd>
+                  <span className="block font-mono text-xl font-medium tabular-nums text-foreground">{f.value}</span>
+                  <span className="mt-1 block max-w-[15rem] text-13 text-muted-foreground">{f.label}</span>
+                </dd>
               </div>
             ))}
-          </div>
+          </dl>
         </section>
 
-        {/* How it works — full-bleed muted band + orbital timeline */}
-        <section className="border-b border-border bg-muted/40">
-          <div className="mx-auto max-w-6xl px-6 py-20 md:py-24">
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="text-sm font-semibold uppercase tracking-wide text-primary">How it works</p>
-              <h2 className="mt-3 text-3xl font-bold tracking-tight md:text-5xl">
-                From &ldquo;what&rsquo;s out there?&rdquo; to handled.
-              </h2>
-              <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
-                A guided journey, not a dashboard you have to decode.
-              </p>
-            </div>
-            <div className="mt-14">
-              <OrbitalTimeline items={story} />
-            </div>
-          </div>
-        </section>
-
-        {/* Feature showcase — findings screenshot */}
-        <section className="border-b border-border bg-background">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 py-20 md:py-24 lg:grid-cols-2">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold uppercase tracking-wide text-primary">Clarity, not noise</p>
-              <h2 className="mt-3 text-3xl font-bold tracking-tight md:text-4xl">
-                See exactly where you appear — and what matters.
-              </h2>
-              <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
-                Every finding gets a confidence score and a risk score in plain English. Confirm
-                what&rsquo;s yours, and TwinID learns to hide the rest.
-              </p>
-              <ul className="mt-7 space-y-3.5">
-                {features.map((f) => (
-                  <li key={f} className="flex items-start gap-3 text-base">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary-soft text-primary">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                        <path d="M20 6L9 17l-5-5" />
-                      </svg>
+        {/* How it works */}
+        <section id="how-it-works" aria-labelledby="how-title" className="scroll-mt-16 border-b border-border">
+          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-24">
+            <SectionHeading
+              id="how-title"
+              eyebrow="How it works"
+              title="Four steps, in order. You decide at each one."
+              lead="TwinID never skips ahead. Nothing is requested about a result until you have said it is yours, and nothing is called done until we have checked."
+            />
+            <ol className="mt-14 grid gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-2 lg:grid-cols-4">
+              {STEPS.map((step, i) => (
+                <li key={step.n} className="relative flex flex-col bg-background p-5 sm:p-6">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full border border-control font-mono text-xs text-foreground">
+                      {i + 1}
                     </span>
-                    <span className="text-muted-foreground">{f}</span>
+                    <span aria-hidden className="h-px flex-1 bg-border" />
+                  </div>
+                  <h3 className="mt-5 text-base font-semibold text-foreground">{step.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{step.body}</p>
+                  <div className="mt-auto pt-6">
+                    <div className="rounded-lg border border-border bg-surface-1 p-3" aria-hidden>
+                      {step.demo}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* Proof, not promises */}
+        <section id="proof" aria-labelledby="proof-title" className="scroll-mt-16 border-b border-border bg-surface-1">
+          <div className="mx-auto grid max-w-6xl items-start gap-12 px-4 py-20 sm:px-6 md:py-24 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
+            <div className="min-w-0">
+              <SectionHeading
+                id="proof-title"
+                eyebrow="Proof, not promises"
+                title="We never mark something removed on a broker's word."
+                lead="Every request carries a status that says exactly what we know, and no more. A reply from the site is not the same as the page being gone, so we keep them apart."
+              />
+              <ul className="mt-8 divide-y divide-border border-y border-border">
+                {PROOF_STATES.map((p) => (
+                  <li key={p.status} className="flex items-start justify-between gap-4 py-3.5">
+                    <StatusPill status={p.status} explain />
+                    {p.extra && (
+                      <span className="shrink-0 pt-px font-mono text-xs text-subtle-foreground">{p.extra}</span>
+                    )}
                   </li>
                 ))}
               </ul>
-              <Link href="/login" className={buttonClasses('primary', 'lg', 'mt-8')}>
-                Explore the live demo →
-              </Link>
             </div>
-
-            <div className="relative min-w-0">
-              <div aria-hidden className="absolute -inset-5 -z-10 rounded-3xl bg-primary/10 blur-3xl" />
-              <div className="overflow-hidden rounded-xl border border-border shadow-xl">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/shot-findings.png"
-                  alt="TwinID findings list with confidence and risk scores"
-                  className="block w-full"
-                />
-              </div>
-            </div>
+            <EvidenceIllustration className="min-w-0 lg:mt-10" />
           </div>
         </section>
 
-        {/* Promise / trust */}
-        <section className="border-b border-border bg-muted/40">
-          <div className="mx-auto max-w-6xl px-6 py-20 md:py-24">
-            <div className="mx-auto max-w-2xl text-center">
-              <h2 className="text-3xl font-bold tracking-tight md:text-4xl">
-                We don&rsquo;t promise to wipe you from the internet.
-              </h2>
-              <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
-                Anyone who does is selling you a fantasy. TwinID promises something you can actually
-                rely on — visibility, control, evidence, and verification — and never acts on your
-                behalf without your explicit say-so.
-              </p>
-            </div>
-            <div className="mx-auto mt-10 grid max-w-4xl gap-4 sm:grid-cols-3">
-              {promises.map(([t, b]) => (
-                <div key={t} className="rounded-xl border border-border bg-card p-5">
-                  <p className="font-semibold">{t}</p>
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{b}</p>
+        {/* What makes it different */}
+        <section id="principles" aria-labelledby="diff-title" className="scroll-mt-16 border-b border-border">
+          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-24">
+            <div className="grid gap-x-10 gap-y-12 md:grid-cols-2 lg:grid-cols-3">
+              <SectionHeading
+                id="diff-title"
+                eyebrow="What makes it different"
+                title="Built to be careful with the thing it protects."
+                className="lg:pr-6"
+              />
+              {DIFFERENT.map((d) => (
+                <div key={d.title} className="min-w-0">
+                  <Icon>{d.icon}</Icon>
+                  <h3 className="mt-4 text-base font-semibold text-foreground">{d.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{d.body}</p>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Closing CTA — dark band */}
-        <section className="relative isolate overflow-hidden bg-secondary text-secondary-foreground">
-          <div aria-hidden className="absolute left-1/2 top-0 -z-10 h-72 w-[42rem] max-w-full -translate-x-1/2 rounded-full bg-primary/30 blur-3xl" />
-          <div className="mx-auto max-w-3xl px-6 py-24 text-center md:py-28">
-            <h2 className="text-4xl font-bold tracking-tight md:text-5xl">
-              Your information is already out there.
-            </h2>
-            <p className="mx-auto mt-4 max-w-xl text-lg text-white/70">
-              Find out exactly what — and take back control. Free to look, no card required.
-            </p>
-            <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Link href="/register" className={buttonClasses('primary', 'lg')}>
-                Start your scan →
-              </Link>
-              <Link
-                href="/login"
-                className="inline-flex h-11 items-center rounded-md border border-white/25 px-6 text-sm font-medium text-white transition-colors hover:bg-white/10"
+        {/* What we will not do */}
+        <section aria-labelledby="wont-title" className="border-b border-border bg-surface-1">
+          <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 sm:px-6 md:py-24 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
+            <SectionHeading
+              id="wont-title"
+              eyebrow="Limits"
+              title="What we will not do."
+              lead="Some lines are easier to state than to sell around. These are ours, and the product is built so it cannot cross them."
+            />
+            <ul className="divide-y divide-border border-y border-border">
+              {WILL_NOT.map((w) => (
+                <li key={w.title} className="flex gap-4 py-4">
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="mt-0.5 shrink-0 text-subtle-foreground">
+                    <circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                    <path d="M3.6 12.4l8.8-8.8" stroke="currentColor" strokeWidth="1.4" />
+                  </svg>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">{w.title}</p>
+                    <p className="mt-0.5 text-sm text-muted-foreground">{w.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        {/* Pricing */}
+        <section id="pricing" aria-labelledby="pricing-title" className="scroll-mt-16 border-b border-border">
+          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-24">
+            <SectionHeading
+              id="pricing-title"
+              eyebrow="Pricing"
+              title="Looking is free. Acting is a plan."
+              lead="Cancel from Billing at any time, as easily as you signed up."
+            />
+            <div className="mt-12 grid gap-4 lg:grid-cols-3">
+              {PLANS.map((plan) => (
+                <div
+                  key={plan.name}
+                  className={cn(
+                    'flex min-w-0 flex-col rounded-xl border p-6',
+                    plan.name === 'Pro' ? 'border-control bg-surface-2' : 'border-border bg-surface-1',
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
+                    {plan.name === 'Concierge' && <span className="text-xs text-subtle-foreground">Add-on</span>}
+                  </div>
+                  <p className="mt-4 flex items-baseline gap-1.5">
+                    <span className="font-mono text-[28px] font-medium leading-[34px] tracking-tight text-foreground">
+                      {plan.price}
+                    </span>
+                    {plan.cadence && <span className="text-13 text-muted-foreground">{plan.cadence}</span>}
+                  </p>
+                  <p className="mt-2 text-sm text-muted-foreground">{plan.blurb}</p>
+                  <ul className="mt-6 space-y-2.5 border-t border-border pt-5">
+                    {plan.features.map((f) => (
+                      <li key={f} className="flex items-start gap-2.5 text-sm text-foreground">
+                        <Check className="text-muted-foreground" />
+                        {f}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-auto pt-7">
+                    <Link href={plan.cta.href} className={buttonClasses('outline', 'lg', 'w-full')}>
+                      {plan.cta.label}
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Final CTA */}
+        <section aria-labelledby="cta-title">
+          <div className="mx-auto flex max-w-6xl flex-col items-start gap-8 px-4 py-20 sm:px-6 md:py-24 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <h2
+                id="cta-title"
+                className="text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground md:text-[40px] md:leading-[46px]"
               >
-                Explore the demo
+                Start by seeing what is out there.
+              </h2>
+              <p className="mt-4 text-base leading-7 text-muted-foreground">
+                A first scan takes a few minutes. You choose what we search for, and nothing is sent
+                anywhere until you approve it.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/register" className={buttonClasses('primary', 'lg', 'px-5')}>
+                Start with a free scan
+              </Link>
+              <Link href="/login" className={buttonClasses('outline', 'lg', 'px-5')}>
+                Sign in
               </Link>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-border bg-card">
-        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-6 py-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <Brand className="text-sm" />
-          <span>US-only MVP · Cancel anytime, as easily as you signed up.</span>
+      <footer className="border-t border-border bg-surface-1">
+        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1fr_auto]">
+          <div className="space-y-3">
+            <Brand />
+            <p className="max-w-sm text-13 text-muted-foreground">
+              Visibility, control, evidence and verification for your public footprint. Available to
+              US residents in this release.
+            </p>
+          </div>
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:gap-12">
+            <nav aria-label="Footer">
+              <ul className="grid grid-cols-2 gap-x-10 gap-y-2 text-13">
+                <li><a href="#how-it-works" className="text-muted-foreground hover:text-foreground">How it works</a></li>
+                <li><Link href="/register" className="text-muted-foreground hover:text-foreground">Create account</Link></li>
+                <li><a href="#proof" className="text-muted-foreground hover:text-foreground">Proof</a></li>
+                <li><Link href="/login" className="text-muted-foreground hover:text-foreground">Sign in</Link></li>
+                <li><a href="#principles" className="text-muted-foreground hover:text-foreground">Principles</a></li>
+                <li><Link href="/reset-password" className="text-muted-foreground hover:text-foreground">Reset password</Link></li>
+                <li><a href="#pricing" className="text-muted-foreground hover:text-foreground">Pricing</a></li>
+              </ul>
+            </nav>
+            <div className="space-y-2">
+              <p className="label-caps">Theme</p>
+              <ThemeToggle showLabels />
+            </div>
+          </div>
         </div>
       </footer>
     </div>

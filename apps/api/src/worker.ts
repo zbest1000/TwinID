@@ -10,9 +10,9 @@ import { registerJobProcessors, scheduledSweeps } from './shared/jobs/processors
  *   JOBS_MODE=redis pnpm --filter @twinid/api worker
  *
  * Consumes every queue and registers the repeatable scheduled sweeps (monitoring,
- * weekly digest, re-listing detector, account purge, source health — the list lives in
- * processors.scheduledSweeps). In inline mode there is nothing to do: the API runs
- * jobs in-process and ticks the same sweeps from its own scheduler
+ * weekly digest, re-listing detector, account purge, source health, stuck removal-submission
+ * reaper — the list lives in processors.scheduledSweeps). In inline mode there is nothing
+ * to do: the API runs jobs in-process and ticks the same sweeps from its own scheduler
  * (shared/jobs/inline-scheduler.ts), so the worker exits.
  */
 const logger = pino({ level: config.isProd ? 'info' : 'debug' });

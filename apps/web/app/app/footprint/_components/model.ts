@@ -1,0 +1,487 @@
+/**
+ * Footprint map — pure data model + deterministic radial layout (no simulation).
+ *
+ *   centre:      You
+ *   inner ring:  your details (signals) and sensitive data exposed about you (attributes)
+ *   outer ring:  the places each one shows up, grouped in the sector of the detail they
+ *                hang off. Overflow per group collapses into a "+N more" cluster node.
+ *
+ * Everything here is a function of (graph, findings, expanded groups), so the same data
+ * always draws the same picture.
+ */
+import type { Finding, FootprintGraph, FootprintNode } from '../../../../lib/api';
+import {
+  SEVERITY_ORDER,
+  severityForFinding,
+  severityForRisk,
+  type SeverityLevel,
+} from '../../../../lib/severity';
+
+export type MapNodeKind = 'you' | 'signal' | 'attribute' | 'source' | 'cluster';
+
+export interface MapNode {
+  id: string;
+  kind: MapNodeKind;
+  /** Full label (masked value for signals, source name for sources). */
+  label: string;
+  /** Short word drawn inside inner-ring nodes ("Email", "Password"…). */
+  short: string;
+  severity: SeverityLevel;
+  raw?: FootprintNode;
+  /** source/cluster: inner ids it connects to (empty = straight from You). */
+  parents: string[];
+  /** inner: every source id it connects to. */
+  children: string[];
+  /** source: findings behind it, worst first (empty when /findings failed). */
+  findings: Finding[];
+  /** cluster: hidden source ids; group: the inner id the cluster belongs to. */
+  members?: string[];
+  group?: string;
+}
+
+export interface Model {
+  nodes: Map<string, MapNode>;
+  /** Inner-ring ids in drawing order. */
+  inner: string[];
+  /** Group key (inner id, or 'you' for direct sources) → its sources, most important first. */
+  groups: Array<{ key: string; sources: string[] }>;
+}
+
+const YOU = 'you';
+
+const SIGNAL_ORDER = ['email', 'phone', 'name', 'username', 'address', 'location', 'employer', 'school', 'dob'];
+const SIGNAL_WORD: Record<string, string> = {
+  email: 'Email',
+  phone: 'Phone',
+  name: 'Name',
+  username: 'Username',
+  address: 'Address',
+  location: 'Location',
+  employer: 'Employer',
+  school: 'School',
+  dob: 'Birth date',
+};
+const ATTR_WORD: Record<string, string> = {
+  credential: 'Password',
+  malware: 'Malware',
+  ssn: 'SSN',
+  payment: 'Payment',
+  security_qa: 'Q&A',
+  address: 'Address',
+  dob: 'Birth date',
+  location: 'Location',
+  relative: 'Relative',
+};
+export const SOURCE_TYPE_LABEL: Record<string, string> = {
+  broker: 'Data broker',
+  breach: 'Data breach',
+  search_engine: 'Search result',
+  forum: 'Forum',
+  blog: 'Blog',
+  social: 'Social profile',
+  web: 'Web page',
+  account: 'Account',
+};
+
+export const signalWord = (t?: string) =>
+  (t && SIGNAL_WORD[t]) || (t ? t.charAt(0).toUpperCase() + t.slice(1).replace(/_/g, ' ') : 'Detail');
+export const sourceTypeLabel = (t?: string | null) =>
+  (t && SOURCE_TYPE_LABEL[t]) || (t ? t.charAt(0).toUpperCase() + t.slice(1).replace(/_/g, ' ') : 'Source');
+
+const rank = (s: SeverityLevel) => SEVERITY_ORDER.indexOf(s);
+
+/** Worst level; Resolved only when everything is resolved. */
+export function worstSeverity(levels: SeverityLevel[]): SeverityLevel {
+  const open = levels.filter((l) => l !== 'resolved');
+  if (open.length === 0) return levels.length ? 'resolved' : 'low';
+  return open.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+/** Same key the API uses for source nodes (footprint.ts). */
+const sourceKeyFor = (f: Finding) =>
+  `src:${(f.sourceName ?? hostOf(f.sourceUrl) ?? 'Unknown source').toLowerCase()}`;
+
+export function buildModel(graph: FootprintGraph, findings: Finding[] | null): Model {
+  const nodes = new Map<string, MapNode>();
+  const byKey = new Map<string, Finding[]>();
+  for (const f of findings ?? []) {
+    if (f.ownershipStatus === 'not_mine') continue;
+    const k = sourceKeyFor(f);
+    (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(f);
+  }
+
+  nodes.set(YOU, { id: YOU, kind: 'you', label: 'You', short: 'You', severity: 'low', parents: [], children: [], findings: [] });
+
+  for (const n of graph.nodes) {
+    if (n.type === 'source') {
+      const fs = (byKey.get(n.id) ?? []).slice().sort((a, b) => b.riskScore - a.riskScore);
+      const severity = fs.length ? worstSeverity(fs.map(severityForFinding)) : severityForRisk(n.risk ?? 0);
+      nodes.set(n.id, { id: n.id, kind: 'source', label: n.label, short: n.label, severity, raw: n, parents: [], children: [], findings: fs });
+    } else if (n.type === 'signal' || n.type === 'attribute') {
+      nodes.set(n.id, {
+        id: n.id,
+        kind: n.type,
+        label: n.label,
+        short: n.type === 'signal' ? signalWord(n.signalType) : (n.attrKind && ATTR_WORD[n.attrKind]) || 'Data',
+        severity: n.type === 'attribute' ? (n.severity === 'high' ? 'high' : 'medium') : 'low',
+        raw: n,
+        parents: [],
+        children: [],
+        findings: [],
+      });
+    }
+  }
+
+  for (const e of graph.edges) {
+    const a = nodes.get(e.from);
+    const b = nodes.get(e.to);
+    if (!a || !b || b.kind !== 'source') continue;
+    if (a.kind === 'signal' || a.kind === 'attribute') {
+      if (!a.children.includes(b.id)) a.children.push(b.id);
+      if (!b.parents.includes(a.id)) b.parents.push(a.id);
+    }
+  }
+
+  // Inner order: signals by type, then exposed data (worst first). Duplicated words get a number.
+  const signals = [...nodes.values()]
+    .filter((n) => n.kind === 'signal')
+    .sort((a, b) => {
+      const ia = SIGNAL_ORDER.indexOf(a.raw?.signalType ?? '');
+      const ib = SIGNAL_ORDER.indexOf(b.raw?.signalType ?? '');
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.label.localeCompare(b.label);
+    });
+  const attrs = [...nodes.values()]
+    .filter((n) => n.kind === 'attribute')
+    .sort((a, b) => rank(a.severity) - rank(b.severity) || a.label.localeCompare(b.label));
+  const inner = [...signals, ...attrs];
+  const seen = new Map<string, number>();
+  for (const n of inner) {
+    const c = (seen.get(n.short) ?? 0) + 1;
+    seen.set(n.short, c);
+    if (c > 1) n.short = `${n.short} ${c}`;
+  }
+
+  // Inner severity = worst place it shows up.
+  for (const n of signals) n.severity = worstSeverity(n.children.map((id) => nodes.get(id)!.severity));
+
+  // Each source sits in exactly one sector: its only parent, or (when several) the parent
+  // with the fewest sources so far — keeps sectors balanced, deterministically.
+  const sourceSort = (a: MapNode, b: MapNode) =>
+    rank(a.severity) - rank(b.severity) ||
+    (b.raw?.count ?? 0) - (a.raw?.count ?? 0) ||
+    a.label.localeCompare(b.label);
+  const own = new Map<string, string[]>(inner.map((n) => [n.id, []]));
+  own.set(YOU, []);
+  const sources = [...nodes.values()].filter((n) => n.kind === 'source');
+  const ordered = sources.slice().sort((a, b) => a.parents.length - b.parents.length || sourceSort(a, b));
+  const innerIdx = new Map(inner.map((n, i) => [n.id, i]));
+  for (const s of ordered) {
+    if (s.parents.length === 0) {
+      own.get(YOU)!.push(s.id);
+      s.group = YOU;
+      continue;
+    }
+    const pick = s.parents
+      .slice()
+      .sort((a, b) => own.get(a)!.length - own.get(b)!.length || innerIdx.get(a)! - innerIdx.get(b)!)[0]!;
+    own.get(pick)!.push(s.id);
+    s.group = pick;
+  }
+
+  const groups = [...inner.map((n) => n.id), YOU]
+    .map((key) => ({
+      key,
+      sources: own.get(key)!.map((id) => nodes.get(id)!).sort(sourceSort).map((n) => n.id),
+    }))
+    .filter((g) => g.key !== YOU || g.sources.length > 0);
+
+  return { nodes, inner: inner.map((n) => n.id), groups };
+}
+
+// ── Layout ───────────────────────────────────────────────────────────────────────
+
+export const R_INNER = 130;
+export const R_OUTER = 250;
+export const R_YOU = 30;
+export const R_SIGNAL = 27;
+const LABEL_GAP = 15;
+const MAX_LABEL = 24;
+const PER_GROUP_CAP = 10;
+const TOTAL_CAP = 36;
+const EXPANDED_TOTAL_CAP = 48;
+
+export interface Placed {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface LabelPos {
+  x: number;
+  y: number;
+  anchor: 'start' | 'end';
+  text: string;
+  truncated: boolean;
+  leader: string | null;
+}
+
+export interface MapEdge {
+  id: string;
+  from: string;
+  to: string;
+  d: string;
+}
+
+export interface Layout {
+  placed: Map<string, Placed>;
+  labels: Map<string, LabelPos>;
+  edges: MapEdge[];
+  /** Cluster nodes created by this layout (id → node). */
+  clusters: Map<string, MapNode>;
+  /** source id → the id drawn for it (itself, or its cluster). */
+  visibleOf: Map<string, string>;
+  /** Keyboard order: each detail, then the places it shows up. */
+  order: string[];
+  viewBox: { x: number; y: number; w: number; h: number };
+  rInner: number;
+  rOuter: number;
+}
+
+const round = (n: number) => Math.round(n * 10) / 10;
+const pt = (r: number, a: number) => ({ x: round(r * Math.cos(a)), y: round(r * Math.sin(a)) });
+
+export function truncate(s: string, max = MAX_LABEL) {
+  return s.length > max ? { text: `${s.slice(0, max - 1).trimEnd()}…`, truncated: true } : { text: s, truncated: false };
+}
+
+export const clusterId = (group: string) => `more:${group}`;
+
+/** How many of each group's sources get their own node; the rest collapse into "+N more". */
+function capsFor(model: Model, expanded: Set<string>): Map<string, number> {
+  const caps = new Map<string, number>();
+  for (const g of model.groups) {
+    const n = g.sources.length;
+    caps.set(g.key, expanded.has(g.key) ? n : n > PER_GROUP_CAP ? PER_GROUP_CAP - 1 : n);
+  }
+  const slots = () =>
+    model.groups.reduce((sum, g) => {
+      const c = caps.get(g.key)!;
+      return sum + c + (c < g.sources.length ? 1 : 0);
+    }, 0);
+  const budget = expanded.size ? EXPANDED_TOTAL_CAP : TOTAL_CAP;
+  // Trim the biggest group first (never below 3 visible) until the map fits the budget.
+  let guard = 500;
+  while (slots() > budget && guard-- > 0) {
+    const biggest = model.groups
+      .filter((g) => caps.get(g.key)! > 3)
+      .sort((a, b) => caps.get(b.key)! - caps.get(a.key)! || a.key.localeCompare(b.key))[0];
+    if (!biggest) break;
+    caps.set(biggest.key, caps.get(biggest.key)! - 1);
+  }
+  return caps;
+}
+
+export function computeLayout(model: Model, expanded: Set<string>): Layout {
+  const placed = new Map<string, Placed>();
+  const labels = new Map<string, LabelPos>();
+  const clusters = new Map<string, MapNode>();
+  const visibleOf = new Map<string, string>();
+  const order: string[] = [];
+  const caps = capsFor(model, expanded);
+
+  // Visible outer ids per group.
+  const visible = model.groups.map((g) => {
+    const cap = caps.get(g.key)!;
+    const shown = g.sources.slice(0, cap);
+    const hidden = g.sources.slice(cap);
+    for (const id of shown) visibleOf.set(id, id);
+    const ids = [...shown];
+    if (hidden.length) {
+      const cid = clusterId(g.key);
+      const members = hidden.map((id) => model.nodes.get(id)!);
+      clusters.set(cid, {
+        id: cid,
+        kind: 'cluster',
+        label: `+${hidden.length} more`,
+        short: `+${hidden.length} more`,
+        severity: worstSeverity(members.map((m) => m.severity)),
+        parents: g.key === YOU ? [] : [g.key],
+        children: [],
+        findings: [],
+        members: hidden,
+        group: g.key,
+      });
+      for (const id of hidden) visibleOf.set(id, cid);
+      ids.push(cid);
+    }
+    return { key: g.key, ids };
+  });
+
+  // Radii grow with the number of nodes so inner circles never touch and outer marks keep room.
+  const innerCount = visible.filter((g) => g.key !== YOU).length;
+  const outerCount = visible.reduce((s, g) => s + g.ids.length, 0);
+  const rInner = Math.max(R_INNER, (innerCount * (2 * R_SIGNAL + 22)) / (2 * Math.PI) / 0.82);
+  const rOuter = Math.max(R_OUTER, rInner + 130, (outerCount * 20) / (2 * Math.PI));
+
+  // Angular allocation: one slot per outer node, a gap between sectors, and every sector at
+  // least wide enough that neighbouring inner circles keep clear of each other.
+  const GAP = 0.7;
+  const minAngle = (2 * R_SIGNAL + 22) / rInner;
+  let minSlots = 1;
+  let step = 0;
+  for (let i = 0; i < 20; i++) {
+    const units = visible.reduce((s, g) => s + Math.max(g.ids.length, g.key === YOU ? 1 : minSlots) + GAP, 0);
+    step = (2 * Math.PI) / Math.max(units, 1);
+    const need = minAngle / step - GAP;
+    if (need <= minSlots + 1e-6) break;
+    minSlots = need;
+  }
+  let cursor = -Math.PI / 2 + (GAP * step) / 2;
+  placed.set(YOU, { id: YOU, x: 0, y: 0, angle: 0 });
+
+  for (const g of visible) {
+    const slots = Math.max(g.ids.length, g.key === YOU ? 1 : minSlots);
+    const mid = cursor + (slots * step) / 2;
+    if (g.key !== YOU) {
+      placed.set(g.key, { id: g.key, ...pt(rInner, mid), angle: mid });
+      order.push(g.key);
+    }
+    const offset = (slots - g.ids.length) / 2;
+    g.ids.forEach((id, i) => {
+      const a = cursor + (offset + i + 0.5) * step;
+      placed.set(id, { id, ...pt(rOuter, a), angle: a });
+      order.push(id);
+    });
+    cursor += (slots + GAP) * step;
+  }
+
+  // Edges.
+  const edges: MapEdge[] = [];
+  const edgeSeen = new Set<string>();
+  const curve = (from: string, to: string) => {
+    const a = placed.get(from)!;
+    const b = placed.get(to)!;
+    const mx = Math.cos(a.angle) + Math.cos(b.angle);
+    const my = Math.sin(a.angle) + Math.sin(b.angle);
+    const midA = Math.abs(mx) + Math.abs(my) < 1e-6 ? a.angle + Math.PI / 2 : Math.atan2(my, mx);
+    const c = pt(rOuter * 0.66, midA);
+    return `M${a.x} ${a.y}Q${c.x} ${c.y} ${b.x} ${b.y}`;
+  };
+  const add = (from: string, to: string, d: string) => {
+    const id = `${from}>${to}`;
+    if (edgeSeen.has(id)) return;
+    edgeSeen.add(id);
+    edges.push({ id, from, to, d });
+  };
+  for (const id of model.inner) {
+    const p = placed.get(id)!;
+    add(YOU, id, `M0 0L${p.x} ${p.y}`);
+  }
+  for (const id of model.inner) {
+    for (const src of model.nodes.get(id)!.children) {
+      const vis = visibleOf.get(src);
+      if (vis) add(id, vis, curve(id, vis));
+    }
+  }
+  for (const g of visible) {
+    if (g.key !== YOU) continue;
+    for (const id of g.ids) {
+      const p = placed.get(id)!;
+      add(YOU, id, `M0 0L${p.x} ${p.y}`);
+    }
+  }
+
+  // Outer labels: side from angle, then relax vertically per side so none overlap.
+  const outer = visible.flatMap((g) => g.ids);
+  const sides: Record<'start' | 'end', Array<{ id: string; ny: number; y: number }>> = { start: [], end: [] };
+  for (const id of outer) {
+    const p = placed.get(id)!;
+    const side = Math.cos(p.angle) >= -1e-6 ? 'start' : 'end';
+    sides[side].push({ id, ny: p.y, y: p.y });
+  }
+  for (const side of ['start', 'end'] as const) {
+    const items = sides[side].sort((a, b) => a.ny - b.ny);
+    for (let iter = 0; iter < 80; iter++) {
+      let moved = false;
+      for (let i = 1; i < items.length; i++) {
+        const overlap = items[i - 1]!.y + LABEL_GAP - items[i]!.y;
+        if (overlap > 0.01) {
+          items[i - 1]!.y -= overlap / 2;
+          items[i]!.y += overlap / 2;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    for (const it of items) {
+      const p = placed.get(it.id)!;
+      const node = model.nodes.get(it.id) ?? clusters.get(it.id)!;
+      const dir = side === 'start' ? 1 : -1;
+      const shifted = Math.abs(it.y - p.y) > 3;
+      const x = round(p.x + dir * (shifted ? 20 : 16));
+      const { text, truncated } = truncate(node.label);
+      labels.set(it.id, {
+        x,
+        y: round(it.y),
+        anchor: side,
+        text,
+        truncated,
+        leader: shifted ? `M${round(p.x + dir * 9)} ${p.y}L${round(x - dir * 3)} ${round(it.y)}` : null,
+      });
+    }
+  }
+
+  // viewBox: every node and every (estimated) label box, plus a margin, so nothing clips.
+  let minX = -rOuter - 12;
+  let maxX = rOuter + 12;
+  let minY = -rOuter - 12;
+  let maxY = rOuter + 12;
+  for (const l of labels.values()) {
+    const w = l.text.length * 6.3 + 4;
+    const x0 = l.anchor === 'start' ? l.x : l.x - w;
+    minX = Math.min(minX, x0);
+    maxX = Math.max(maxX, x0 + w);
+    minY = Math.min(minY, l.y - 9);
+    maxY = Math.max(maxY, l.y + 9);
+  }
+  const M = 20;
+  const viewBox = { x: Math.floor(minX - M), y: Math.floor(minY - M), w: Math.ceil(maxX - minX + 2 * M), h: Math.ceil(maxY - minY + 2 * M) };
+
+  return { placed, labels, edges, clusters, visibleOf, order, viewBox, rInner, rOuter };
+}
+
+/** Ids lit (and edges lit) when `active` is hovered/focused/selected. */
+export function pathFor(layout: Layout, model: Model, active: string | null) {
+  if (!active || active === YOU) return null;
+  const nodes = new Set<string>([YOU, active]);
+  const edges = new Set<string>();
+  const node = model.nodes.get(active) ?? layout.clusters.get(active);
+  if (!node) return null;
+  if (node.kind === 'signal' || node.kind === 'attribute') {
+    edges.add(`${YOU}>${active}`);
+    for (const e of layout.edges) {
+      if (e.from === active) {
+        nodes.add(e.to);
+        edges.add(e.id);
+      }
+    }
+  } else {
+    for (const e of layout.edges) {
+      if (e.to === active) {
+        edges.add(e.id);
+        nodes.add(e.from);
+        if (e.from !== YOU) edges.add(`${YOU}>${e.from}`);
+      }
+    }
+  }
+  return { nodes, edges };
+}

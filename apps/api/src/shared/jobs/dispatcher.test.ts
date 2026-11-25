@@ -13,7 +13,7 @@ describe('job contract (@twinid/jobs)', () => {
   });
 
   it('cheap idempotent sweeps keep retry with backoff', () => {
-    for (const q of [QUEUE.monitoring, QUEUE.digest, QUEUE.relist, QUEUE.purge, QUEUE.health]) {
+    for (const q of [QUEUE.monitoring, QUEUE.digest, QUEUE.relist, QUEUE.purge, QUEUE.health, QUEUE.removalReap]) {
       expect(retryPolicyFor(q).attempts).toBe(3);
       expect(retryPolicyFor(q).backoff).toEqual({ type: 'exponential', delay: 2000 });
     }

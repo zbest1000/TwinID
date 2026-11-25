@@ -7,20 +7,44 @@
  * definitions in packages/shared/src/bands.ts (shared with the API). This file adds
  * only what is UI-specific: the five-level severity scale with its glyph colours.
  */
+// Deep import on purpose: bands.ts is dependency-free, while the package index pulls in
+// zod schemas the browser bundle does not need (and does not re-export bands yet).
 import {
   CONFIDENCE_BANDS,
   EXPOSURE_BANDS,
   HIGH_RISK_THRESHOLD,
   MODERATE_RISK_THRESHOLD,
+  RISK_BANDS,
   confidenceBandInfo,
+  confidenceBandRange,
+  confidenceLabelFor,
+  exposureBandFor,
   exposureBandInfo,
+  exposureBandRange,
+  riskBandInfo,
+  riskLabelFor,
   type BandDef,
   type ConfidenceBandKey,
   type ExposureBand,
   type RiskBand,
 } from '@twinid/shared/src/bands';
 
-export { CONFIDENCE_BANDS, EXPOSURE_BANDS, HIGH_RISK_THRESHOLD, MODERATE_RISK_THRESHOLD };
+// Re-exported so pages import every band helper from ONE place (this file).
+export {
+  CONFIDENCE_BANDS,
+  EXPOSURE_BANDS,
+  HIGH_RISK_THRESHOLD,
+  MODERATE_RISK_THRESHOLD,
+  RISK_BANDS,
+  confidenceBandInfo,
+  confidenceBandRange,
+  confidenceLabelFor,
+  exposureBandFor,
+  exposureBandInfo,
+  exposureBandRange,
+  riskBandInfo,
+  riskLabelFor,
+};
 export type { BandDef, ConfidenceBandKey, ExposureBand, RiskBand };
 
 /** UI-only: the top slice of the High band is shown as Critical. Not an API band. */
@@ -100,12 +124,10 @@ export const SEVERITY: Record<SeverityLevel, SeverityMeta> = {
   },
 };
 
-/** Composite risk score (0–100) → severity level. */
+/** Composite risk score (0–100) → severity level (bands from shared RISK_BANDS). */
 export function severityForRisk(score: number): SeverityLevel {
   if (score >= CRITICAL_RISK_THRESHOLD) return 'critical';
-  if (score >= HIGH_RISK_THRESHOLD) return 'high';
-  if (score >= MODERATE_RISK_THRESHOLD) return 'medium';
-  return 'low';
+  return severityForRiskBand(riskBandInfo(score).band);
 }
 
 /** API risk band → severity level. Pass the score too to split Critical out of High. */
@@ -120,7 +142,14 @@ export function severityForFinding(f: { riskScore: number; riskBand?: RiskBand; 
   return f.riskBand ? severityForRiskBand(f.riskBand, f.riskScore) : severityForRisk(f.riskScore);
 }
 
+/** Short UI word per API risk band (matches the SeverityBadge words). For the long
+ *  shared label ("Moderate risk") use riskBandInfo(score).label / riskLabelFor(score). */
 export const RISK_BAND_LABEL: Record<RiskBand, string> = { high: 'High', moderate: 'Medium', low: 'Low' };
+
+/** API exposure band → severity level, for colouring the protection score's band word. */
+export function severityForExposureBand(band: ExposureBand): SeverityLevel {
+  return band === 'strong' ? 'resolved' : band === 'good' ? 'low' : band === 'fair' ? 'medium' : 'high';
+}
 
 // ── Confidence ("is this really you?") ──────────────────────────────────────────
 

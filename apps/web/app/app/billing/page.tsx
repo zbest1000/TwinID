@@ -2,362 +2,347 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../../lib/auth-context';
-import { api, ApiError } from '../../../lib/api';
-import { Button } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
-import { Alert } from '../../../components/ui/alert';
+import { ApiError, billingApi, type BillingStatus } from '../../../lib/api';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '../../../components/ui/card';
-import { LoadingRows } from '../../../components/ui/skeleton';
+  Alert,
+  Button,
+  ConfirmDialog,
+  PageHeader,
+  Skeleton,
+  useToast,
+} from '../../../components/ui';
+import { PlanCard } from './_components/plan-card';
+import { VerifyGate } from '../alerts/_components/verify-gate';
 
-// Types defined locally (lib/api.ts is owned by the orchestrator). Mirror the
-// billing service responses, which are camelCase end-to-end.
-interface BillingStatus {
-  planType: 'free' | 'paid';
-  conciergePurchased: boolean;
-  priceMonthly: string;
-  conciergePrice: string;
-  simulated: boolean;
-}
+type Dialog = 'upgrade' | 'cancel' | 'concierge' | null;
 
-interface CheckoutResult {
-  url: string;
-  simulated: boolean;
-}
-
-// Free vs Pro matrix — static product positioning, safe to render before load.
-const FEATURES: { label: string; free: boolean; pro: boolean }[] = [
-  { label: 'One-time exposure scan', free: true, pro: true },
-  { label: 'Identity profile & consent controls', free: true, pro: true },
-  { label: 'Continuous monitoring & re-scans', free: false, pro: true },
-  { label: 'Guided removal workflows', free: false, pro: true },
-  { label: 'Priority findings triage', free: false, pro: true },
-  { label: 'Exportable exposure reports', free: false, pro: true },
+/** What every account can use today. Plan type does not gate any of it yet (no
+ *  entitlement checks exist in the API), so the comparison must not imply otherwise. */
+const INCLUDED_TODAY = [
+  'Scans of the sources you consent to, with a confidence and risk score per result',
+  'Guided removal requests with evidence, deadlines and re-checks',
+  'Weekly monitoring, alerts and the weekly report',
+  'Phone lookup, email-account lookup and password checkup',
 ];
+
+function errText(e: unknown, fallback: string) {
+  return e instanceof ApiError ? e.message : fallback;
+}
 
 export default function BillingPage() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [portalBusy, setPortalBusy] = useState(false);
   const [checkoutReturn, setCheckoutReturn] = useState(false);
 
   const load = useCallback(async () => {
-    if (!user.emailVerified) {
-      setLoading(false);
-      return;
-    }
+    setLoading(true);
     try {
-      setStatus(await api.get<BillingStatus>('/billing'));
+      setStatus(await billingApi.status());
       setError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to load billing.');
+      setError(errText(e, 'We could not load your billing details.'));
     } finally {
       setLoading(false);
-    }
-  }, [user.emailVerified]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // ?success=1 only marks that we returned from checkout. The notice is gated on
-  // the freshly-loaded billing status actually being paid (F61) — the URL alone
-  // proves nothing.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (new URLSearchParams(window.location.search).get('success') === '1') {
-      setCheckoutReturn(true);
     }
   }, []);
 
   useEffect(() => {
+    if (user.emailVerified) void load();
+    else setLoading(false);
+  }, [user.emailVerified, load]);
+
+  // ?success=1 only marks a return from checkout. The confirmation is gated on the
+  // freshly loaded status actually being paid — the URL alone proves nothing.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('success') === '1') setCheckoutReturn(true);
+  }, []);
+  useEffect(() => {
     if (checkoutReturn && status?.planType === 'paid') {
-      setNotice('You are on TwinID Pro. Thanks for upgrading.');
+      toast({ tone: 'success', title: 'You are on TwinID Pro', description: 'Thanks for upgrading.' });
       setCheckoutReturn(false);
+      window.history.replaceState(null, '', '/app/billing');
     }
-  }, [checkoutReturn, status]);
+  }, [checkoutReturn, status, toast]);
 
   async function upgrade() {
-    setBusy('checkout');
-    setError(null);
-    try {
-      const result = await api.post<CheckoutResult>('/billing/checkout', {});
-      if (result.simulated) {
-        // Stub mode upgraded the plan server-side; refresh in place.
-        await load();
-        setNotice('You are on TwinID Pro. Thanks for upgrading.');
-      } else {
-        window.location.href = result.url;
-      }
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not start checkout.');
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function buyConcierge() {
-    setBusy('concierge');
-    setError(null);
-    try {
-      setStatus(await api.post<BillingStatus>('/billing/concierge', {}));
-      setNotice('Concierge added. A specialist will work your requests for you.');
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not add concierge.');
-    } finally {
-      setBusy(null);
+    const result = await billingApi.checkout(); // ConfirmDialog shows a thrown error inline
+    if (result.simulated) {
+      setStatus(await billingApi.status());
+      toast({ tone: 'success', title: 'You are on TwinID Pro', description: 'Test mode: no card was charged.' });
+    } else {
+      window.location.href = result.url;
     }
   }
 
   async function cancelPlan() {
-    setBusy('cancel');
-    setError(null);
+    setStatus(await billingApi.cancel());
+    toast({ tone: 'success', title: 'Your plan is now Free', description: 'Your results and history are kept.' });
+  }
+
+  async function addConcierge() {
+    setStatus(await billingApi.concierge());
+    toast({ tone: 'success', title: 'Concierge added to your account' });
+  }
+
+  async function openPortal() {
+    setPortalBusy(true);
     try {
-      setStatus(await api.post<BillingStatus>('/billing/cancel', {}));
-      setConfirmCancel(false);
-      setNotice('Your plan was cancelled. You are back on the free plan.');
+      const { url } = await billingApi.portal();
+      if (/^https:\/\//.test(url) || url.startsWith('/')) window.location.href = url;
+      else throw new Error('The billing portal link was not valid.');
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not cancel your plan.');
-    } finally {
-      setBusy(null);
+      toast({ tone: 'error', title: 'Could not open billing management', description: errText(e, 'Try again.') });
+      setPortalBusy(false);
     }
   }
 
   if (!user.emailVerified) {
     return (
-      <Alert tone="warning" title="Verify your email first">
-        Billing and upgrades unlock once your email is confirmed.
-      </Alert>
+      <div className="space-y-5">
+        <PageHeader title="Billing" description="Your plan, what it includes, and how to change it." />
+        <VerifyGate feature="billing" reason="Plans are tied to a confirmed account." />
+      </div>
     );
   }
 
   const isPaid = status?.planType === 'paid';
+  const price = status ? `$${status.priceMonthly}` : '';
+  const concierge = status ? `$${status.conciergePrice}` : '';
+  const simulated = status?.simulated ?? false;
+  // In stub mode the portal just points back to this page, so only offer it for real billing.
+  const portalUseful = Boolean(status && !simulated && isPaid);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Billing</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Manage your TwinID plan. Pro unlocks continuous monitoring and guided removal.
-            Cancel anytime — no hoops, no phone calls.
-          </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="Billing"
+        description="Your plan, what it includes, and how to change it. Cancelling is one step, on this page."
+        actions={
+          portalUseful ? (
+            <Button variant="outline" onClick={openPortal} loading={portalBusy}>
+              Manage billing
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {loading && !status ? (
+        <div className="space-y-4" aria-busy="true">
+          <Skeleton className="h-24 rounded-lg" />
+          <div className="grid gap-3 md:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-72 rounded-lg" />
+            ))}
+          </div>
         </div>
-        {status && (
-          <Badge tone={isPaid ? 'success' : 'neutral'}>{isPaid ? 'Pro' : 'Free'}</Badge>
-        )}
-      </div>
-
-      {notice && <Alert tone="success">{notice}</Alert>}
-      {error && <Alert tone="error">{error}</Alert>}
-
-      {status?.simulated && (
-        <div className="flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm">
-          <span aria-hidden className="text-muted-foreground">
-            ⚙
-          </span>
-          <span className="text-muted-foreground">
-            <span className="font-medium text-foreground">Test mode</span> — payments are
-            simulated in this environment. No card is charged.
-          </span>
-        </div>
-      )}
-
-      {loading ? (
-        <LoadingRows variant="cards" rows={2} />
-      ) : !status ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            We couldn’t load your billing details.
-          </CardContent>
-        </Card>
-      ) : (
+      ) : error && !status ? (
+        <Alert
+          tone="error"
+          title="We could not load your billing details"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void load()}>
+              Try again
+            </Button>
+          }
+        >
+          {error} Nothing about your plan was changed.
+        </Alert>
+      ) : status ? (
         <>
-          {/* Plan + comparison */}
-          <div className="grid gap-4 xl:grid-cols-3">
-            <Card className="min-w-0 xl:col-span-2">
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle>Plan comparison</CardTitle>
-                  <Badge tone="primary" glyph={false}>
-                    ${status.priceMonthly}/mo
-                  </Badge>
-                </div>
-                <CardDescription>What you get on Free vs Pro.</CardDescription>
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-4 border-t border-border px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  <span>Feature</span>
-                  <span className="w-12 text-center">Free</span>
-                  <span className="w-12 text-center">Pro</span>
-                </div>
-                <ul className="divide-y divide-border border-t border-border">
-                  {FEATURES.map((f) => (
-                    <li
-                      key={f.label}
-                      className="row-hover grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-4 py-2 hover:bg-muted/60"
-                    >
-                      <span className="min-w-0 truncate text-sm">{f.label}</span>
-                      <Check on={f.free} />
-                      <Check on={f.pro} />
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
+          {simulated && (
+            <Alert tone="info" title="Test mode: no payments are taken">
+              No payment processor is connected in this environment. Upgrading or adding Concierge changes your account
+              right away, and no card is charged.
+            </Alert>
+          )}
 
-            {/* Current plan + actions */}
-            <Card className="min-w-0">
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle>Current plan</CardTitle>
-                  <Badge tone={isPaid ? 'success' : 'neutral'}>{isPaid ? 'Pro' : 'Free'}</Badge>
-                </div>
-                <CardDescription>
-                  {isPaid
-                    ? `TwinID Pro — $${status.priceMonthly}/month.`
-                    : 'You are on the free plan.'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
+          {/* Current state, in one line. */}
+          <section
+            aria-label="Current plan"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg bg-surface-2 px-4 py-4 sm:px-5"
+          >
+            <div className="min-w-0">
+              <p className="text-13 text-muted-foreground">Current plan</p>
+              <p className="mt-0.5 text-base font-semibold text-foreground">
                 {isPaid ? (
-                  confirmCancel ? (
-                    <div className="space-y-3">
-                      <Alert tone="warning" title={`Cancel TwinID Pro ($${status.priceMonthly}/mo)?`}>
-                        <ul className="mt-1 list-disc space-y-1 pl-4 text-sm">
-                          <li>
-                            <span className="font-medium text-foreground">What changes:</span> you go
-                            back to the Free plan and lose continuous monitoring, guided removal
-                            workflows, priority triage, and exportable reports.
-                          </li>
-                          <li>
-                            <span className="font-medium text-foreground">Reversible?</span> Yes —
-                            you can upgrade again anytime. Your findings and history are kept.
-                          </li>
-                        </ul>
-                      </Alert>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          loading={busy === 'cancel'}
-                          disabled={busy !== null && busy !== 'cancel'}
-                          onClick={cancelPlan}
-                        >
-                          Yes, cancel my plan
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy !== null}
-                          onClick={() => setConfirmCancel(false)}
-                        >
-                          Keep Pro
-                        </Button>
-                      </div>
-                    </div>
+                  <>
+                    TwinID Pro <span className="font-mono font-normal tabular-nums text-muted-foreground">· {price}/month</span>
+                  </>
+                ) : (
+                  'Free'
+                )}
+              </p>
+              <p className="mt-0.5 text-13 text-muted-foreground">
+                {status.conciergePurchased ? 'Concierge is on your account.' : 'No add-ons.'} Billing email{' '}
+                <span className="font-mono text-foreground">{user.email}</span>
+              </p>
+            </div>
+            {isPaid ? (
+              <Button variant="outline" onClick={() => setDialog('cancel')}>
+                Cancel Pro
+              </Button>
+            ) : (
+              <Button onClick={() => setDialog('upgrade')}>Upgrade to Pro</Button>
+            )}
+          </section>
+
+          <section aria-labelledby="plans-title" className="space-y-3">
+            <div>
+              <h2 id="plans-title" className="text-sm font-semibold text-foreground">
+                Compare plans
+              </h2>
+              <p className="mt-0.5 text-13 text-muted-foreground">
+                Plans do not limit features yet. Everything in TwinID works on Free today, and Pro does not unlock
+                anything extra in this version.
+              </p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              <PlanCard
+                name="Free"
+                price="$0"
+                cadence="forever"
+                current={!isPaid}
+                summary="Every feature TwinID has today."
+                points={INCLUDED_TODAY}
+                action={
+                  isPaid ? (
+                    <Button variant="ghost" className="w-full" onClick={() => setDialog('cancel')}>
+                      Switch to Free
+                    </Button>
                   ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full"
-                      disabled={busy !== null}
-                      onClick={() => setConfirmCancel(true)}
-                    >
-                      Cancel plan
+                    <p className="text-center text-13 text-muted-foreground">You are on this plan</p>
+                  )
+                }
+              />
+              <PlanCard
+                name="Pro"
+                price={price}
+                cadence="per month"
+                current={isPaid}
+                summary="A monthly subscription. Same features as Free in this version."
+                points={[
+                  'Everything in Free',
+                  'Cancel any time on this page, in one step',
+                  'Your results and history stay if you cancel',
+                ]}
+                action={
+                  isPaid ? (
+                    <Button variant="outline" className="w-full" onClick={() => setDialog('cancel')}>
+                      Cancel Pro
+                    </Button>
+                  ) : (
+                    <Button variant="outline" className="w-full" onClick={() => setDialog('upgrade')}>
+                      Upgrade to Pro · {price}/mo
                     </Button>
                   )
-                ) : (
-                  <Button
-                    className="w-full"
-                    loading={busy === 'checkout'}
-                    disabled={busy !== null}
-                    onClick={upgrade}
-                  >
-                    Upgrade to Pro — ${status.priceMonthly}/mo
-                  </Button>
-                )}
-
-                <div className="border-t border-border pt-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium">Concierge</p>
-                    {status.conciergePurchased && <Badge tone="success">Added</Badge>}
-                  </div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    A specialist files and tracks removal requests for you. One-time, $
-                    {status.conciergePrice}.
-                  </p>
-                  {status.conciergePurchased ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Active — a specialist will reach out about your open requests.
-                    </p>
+                }
+              />
+              <PlanCard
+                name="Concierge"
+                price={concierge}
+                cadence="one-time add-on"
+                current={status.conciergePurchased}
+                currentLabel="Added"
+                summary="Records that you want a specialist to handle your removal requests."
+                points={[
+                  'Works with Free or Pro',
+                  'Shown on your account once added',
+                  'No specialist workflow is connected in this version, so the app works the same',
+                ]}
+                action={
+                  status.conciergePurchased ? (
+                    <p className="text-center text-13 text-muted-foreground">On your account</p>
                   ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mt-2 w-full"
-                      loading={busy === 'concierge'}
-                      disabled={busy !== null}
-                      onClick={buyConcierge}
-                    >
-                      Add Concierge — ${status.conciergePrice}
+                    <Button variant="outline" className="w-full" onClick={() => setDialog('concierge')}>
+                      Add Concierge · {concierge}
                     </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+                  )
+                }
+              />
+            </div>
+          </section>
 
-          {/* Payment details — only shown once there could be real Stripe data, and
-              honestly labeled as unavailable until that data actually exists (F61). */}
           {isPaid && (
-            <Card className="min-w-0">
-              <CardHeader>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle>Payment details &amp; invoices</CardTitle>
-                  <Badge tone="neutral" glyph={false}>
-                    Not available yet
-                  </Badge>
-                </div>
-                <CardDescription>Billing email: {user.email}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm text-muted-foreground">
-                  {status.simulated
-                    ? 'Payments are simulated in this environment, so there is no card on file, renewal date, or invoice history to show.'
-                    : 'Your payment method, next renewal date, and invoices will appear here once they sync from Stripe.'}
-                </p>
-              </CardContent>
-            </Card>
+            <section aria-label="Payment details" className="rounded-lg border border-border bg-surface-1 px-4 py-3.5">
+              <h2 className="text-sm font-semibold text-foreground">Payment method and invoices</h2>
+              <p className="mt-0.5 text-13 text-muted-foreground">
+                {simulated
+                  ? 'Payments are simulated here, so there is no card, renewal date or invoice to show.'
+                  : 'Your card, renewal date and invoices are in billing management.'}
+              </p>
+            </section>
           )}
+        </>
+      ) : null}
+
+      {status && (
+        <>
+          <ConfirmDialog
+            open={dialog === 'upgrade'}
+            onClose={() => setDialog(null)}
+            onConfirm={upgrade}
+            title="Upgrade to TwinID Pro?"
+            item={
+              <>
+                TwinID Pro · <span className="font-mono">{price}</span> per month
+              </>
+            }
+            consequence={
+              simulated
+                ? 'Your plan changes to Pro now. Test mode: no card is charged. Pro does not unlock extra features in this version.'
+                : `You go to our payment page to start a ${price} monthly subscription. Pro does not unlock extra features in this version.`
+            }
+            reversibility={{ reversible: true, text: 'Cancel any time on this page in one step. You go back to Free.' }}
+            next={simulated ? 'Your plan shows as Pro straight away.' : 'After paying you come back here and your plan shows as Pro.'}
+            confirmLabel={simulated ? 'Upgrade to Pro' : 'Continue to payment'}
+          />
+          <ConfirmDialog
+            open={dialog === 'cancel'}
+            onClose={() => setDialog(null)}
+            onConfirm={cancelPlan}
+            title="Cancel TwinID Pro?"
+            item={
+              <>
+                TwinID Pro · <span className="font-mono">{price}</span> per month
+              </>
+            }
+            consequence="Your plan changes to Free immediately. Your results, removal requests, monitoring and history are kept, and every feature keeps working."
+            reversibility={{ reversible: true, text: 'Upgrade again any time from this page.' }}
+            next={
+              simulated
+                ? 'Nothing was being charged in test mode, so there is nothing to refund.'
+                : 'The subscription stops and no further monthly charges start.'
+            }
+            confirmLabel="Cancel Pro"
+            cancelLabel="Keep Pro"
+          />
+          <ConfirmDialog
+            open={dialog === 'concierge'}
+            onClose={() => setDialog(null)}
+            onConfirm={addConcierge}
+            title={`Add Concierge for ${concierge}?`}
+            item={
+              <>
+                Concierge add-on · <span className="font-mono">{concierge}</span> one-time
+              </>
+            }
+            consequence={
+              simulated
+                ? 'Concierge is added to your account now. Test mode: no card is charged. No specialist workflow is connected in this version.'
+                : `You are charged ${concierge} once and Concierge is added to your account. No specialist workflow is connected in this version.`
+            }
+            reversibility={{ reversible: false, text: 'There is no way to remove Concierge from this page once it is added.' }}
+            next="Your account shows Concierge as added. Nothing else in the app changes."
+            confirmLabel={simulated ? 'Add Concierge' : `Pay ${concierge}`}
+          />
         </>
       )}
     </div>
   );
 }
-
-function Check({ on }: { on: boolean }) {
-  return (
-    <span className="flex w-12 justify-center">
-      {on ? (
-        <span aria-label="Included" className="text-success">
-          ✓
-        </span>
-      ) : (
-        <span aria-label="Not included" className="text-muted-foreground/50">
-          —
-        </span>
-      )}
-    </span>
-  );
-}
-

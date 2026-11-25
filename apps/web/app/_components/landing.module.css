@@ -1,0 +1,93 @@
+/*
+ * Landing hero motion. Plays ONCE on load (everything settles by ~1.15s) and the
+ * resting state is the complete picture: each rule animates FROM a hidden/initial
+ * state TO the element's normal styles, so with animations off (reduced motion,
+ * print, no CSS animation support) the illustration is simply finished.
+ * Transform/opacity/stroke-dashoffset only.
+ */
+
+/* Lines carry pathLength="1", so a dash of 1 is the whole line. */
+.spoke {
+  stroke-dasharray: 1;
+  animation: draw 420ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.node {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: node-in 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.label {
+  animation: fade-in 240ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* The "before" layer of the item that resolves (sits at opacity 0 at rest). */
+.swapOut {
+  opacity: 0;
+  animation: fade-out 180ms cubic-bezier(0.23, 1, 0.32, 1) 880ms both;
+}
+
+/* The resolved layer (normal opacity at rest). */
+.swapIn {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: swap-in 220ms cubic-bezier(0.23, 1, 0.32, 1) 920ms both;
+}
+
+.rise {
+  animation: rise 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes node-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spoke,
+  .node,
+  .label,
+  .swapOut,
+  .swapIn,
+  .rise {
+    animation: none;
+  }
+}

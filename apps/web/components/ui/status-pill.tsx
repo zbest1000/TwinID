@@ -4,7 +4,7 @@ import { SEVERITY } from '../../lib/severity';
 import { describe, type RemovalStatus, type StatusGlyph } from '../../lib/removal-status';
 
 export { describe, REMOVAL_STATUS, normalizeRemovalStatus } from '../../lib/removal-status';
-export type { RemovalStatus } from '../../lib/removal-status';
+export type { RemovalStatus, RemovalStatusView } from '../../lib/removal-status';
 
 const GLYPHS: Record<StatusGlyph, React.ReactNode> = {
   check: <path d="M1.6 6.4 4.6 9.4 10.4 3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />,
@@ -40,15 +40,22 @@ export function StatusPill({
   status,
   explain,
   variant = 'plain',
+  label,
+  detail,
   className,
 }: {
   status: RemovalStatus | string;
   /** Also render the one-line explanation under the label (legend / detail views). */
   explain?: boolean;
   variant?: 'plain' | 'soft';
+  /** Overrides the label (e.g. the API's `displayLabel`). Glyph and tone still follow `status`. */
+  label?: string;
+  /** Overrides the explanation (e.g. the API's `displayDetail`, which can name dates). */
+  detail?: string;
   className?: string;
 }) {
-  const meta = describe(status);
+  const base = describe(status);
+  const meta = { ...base, label: label ?? base.label, explanation: detail ?? base.explanation };
   const tone = SEVERITY[meta.tone];
   const pill = (
     <span
