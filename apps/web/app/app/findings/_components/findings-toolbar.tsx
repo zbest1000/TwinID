@@ -135,10 +135,10 @@ export function FilterBar({
         value={filters.sort}
         onChange={(v) => onChange({ sort: v as Filters['sort'] })}
       >
-        <option value="risk">Highest risk first</option>
-        <option value="confidence">Best match first</option>
-        <option value="newest">Newest first</option>
-        <option value="oldest">Oldest first</option>
+        <option value="risk">Highest risk</option>
+        <option value="confidence">Best match</option>
+        <option value="newest">Newest</option>
+        <option value="oldest">Oldest</option>
       </FilterSelect>
       {onClear && (
         <button

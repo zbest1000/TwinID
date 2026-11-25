@@ -176,7 +176,7 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
                 tabIndex={rovingId === id ? 0 : -1}
                 aria-label={describeNode(model, layout, id)}
                 aria-pressed={isSel}
-                className="fp-node group cursor-pointer outline-none"
+                className="fp-node group cursor-pointer outline-none focus-visible:outline-none"
                 transform={`translate(${p.x} ${p.y})`}
                 onMouseEnter={() => setHover(id)}
                 onFocus={() => {
