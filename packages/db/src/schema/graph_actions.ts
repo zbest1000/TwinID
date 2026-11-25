@@ -4,6 +4,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
@@ -116,8 +117,17 @@ export const monitoringRules = pgTable('monitoring_rules', {
   enabled: boolean('enabled').default(true).notNull(),
   lastRunAt: timestamp('last_run_at', { withTimezone: true }),
   nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+  // Outcome of the most recent run: null error + 0 failures when it succeeded.
+  lastError: text('last_error'),
+  consecutiveFailures: integer('consecutive_failures').default(0).notNull(),
+  // Weekly-digest idempotency: the digest sweep claims a user by stamping this, so
+  // at most one digest goes out per user per week even with several schedulers.
+  lastDigestSentAt: timestamp('last_digest_sent_at', { withTimezone: true }),
   ...timestamps,
-});
+}, (t) => ({
+  // One rule per identity — makes rule creation race-safe (ON CONFLICT DO NOTHING).
+  identityUnique: uniqueIndex('idx_monitoring_rules_identity').on(t.identityId),
+}));
 
 export const alerts = pgTable('alerts', {
   id: primaryId(),

@@ -1,7 +1,8 @@
 /**
  * Seeds a ready-to-use demo account so anyone can sign in and explore without
- * registering or verifying email. Idempotent: re-running resets the password and
- * keeps the account verified. Run: pnpm --filter @twinid/api seed:demo
+ * registering or verifying email. Idempotent AND resumable: re-running resets the
+ * password, keeps the account verified, and completes any seeding step an earlier
+ * (interrupted) run did not reach. Run: pnpm --filter @twinid/api seed:demo
  *
  * Encrypted fields (phone) round-trip because the seed and the API share the fixed
  * FIELD_ENCRYPTION_KEY from apps/api/.env.
@@ -19,6 +20,9 @@ import * as findingsService from '../modules/discovery/findings.service.js';
 import * as actionsService from '../modules/actions/actions.service.js';
 import * as verificationService from '../modules/verification/verification.service.js';
 import * as removalService from '../modules/removal/removal.service.js';
+import * as removalRepo from '../modules/removal/removal.repo.js';
+import * as actionsRepo from '../modules/actions/actions.repo.js';
+import { config } from '../config.js';
 
 export const DEMO_EMAIL = 'demo@twinid.app';
 export const DEMO_PASSWORD = 'TwinID-demo-2026';
@@ -105,51 +109,86 @@ async function main() {
   }
 
   // Ensure the demo has findings so the dashboard + findings page look alive.
+  //
+  // RESUMABLE: every step below checks what already exists and only does what is
+  // missing. A run that died half-way (or ran while a feature gate was off) is simply
+  // completed by the next run, instead of leaving a half-seeded account that a re-run
+  // mistakes for a finished one.
   const ident = await identityRepo.getByUserId(userId);
   if (ident) {
+    // 1. Scan (only if the account has no findings at all).
     const stats = await discoveryRepo.findingStats(ident.id);
     if (stats.total === 0) {
       const summary = await discoveryService.scanNow(userId, {});
-      // Confirm the riskiest findings as "mine" so exposure + actions look realistic.
-      const findings = (await findingsService.list(userId, {}))
-        .slice()
-        .sort((a, b) => b.riskScore - a.riskScore);
-      const mine = findings.slice(0, 3);
-      for (const f of mine) await findingsService.setOwnership(userId, f.id, 'mine', {});
+      console.log(`✓ ran demo discovery scan — ${summary.found} findings`);
+    } else {
+      console.log(`↻ demo already has ${stats.total} findings — scan skipped`);
+    }
 
-      // Take the top finding through a full removal → verify so Actions is populated.
-      // Agent submission only applies to brokers (they have an opt-out contact).
-      const brokerForRemoval = findings.find((f) => f.sourceType === 'broker');
-      if (brokerForRemoval) {
+    const byRisk = async () =>
+      (await findingsService.list(userId, {})).slice().sort((a, b) => b.riskScore - a.riskScore);
+    let findings = await byRisk();
+
+    // 2. Confirm the riskiest findings as "mine" so exposure + actions look realistic.
+    if (!findings.some((f) => f.ownershipStatus === 'mine')) {
+      for (const f of findings.slice(0, 3)) await findingsService.setOwnership(userId, f.id, 'mine', {});
+      findings = await byRisk();
+      console.log('✓ confirmed the top 3 findings as "mine"');
+    } else {
+      console.log('↻ findings already confirmed as "mine" — left as-is');
+    }
+
+    // 3. Take one broker finding through removal → verify so Actions is populated.
+    // Agent submission only applies to brokers (they have an opt-out contact).
+    const showcased = findings.some((f) => f.findingStatus === 'removed' || f.findingStatus === 'reappeared');
+    const brokerForRemoval = findings.find((f) => f.sourceType === 'broker');
+    if (showcased) {
+      console.log('↻ removal showcase already present — left as-is');
+    } else if (brokerForRemoval) {
+      if (brokerForRemoval.ownershipStatus !== 'mine') {
         await findingsService.setOwnership(userId, brokerForRemoval.id, 'mine', {});
-        const action = await actionsService.createAction(userId, brokerForRemoval.id, 'request_removal', {});
-        await actionsService.approve(userId, action.id, {});
+      }
+      const existingAction = await actionsRepo.actionForFinding(brokerForRemoval.id);
+      const action =
+        existingAction && existingAction.actionType === 'request_removal'
+          ? existingAction
+          : await actionsService.createAction(userId, brokerForRemoval.id, 'request_removal', {});
+      if (!existingAction?.userApproved) await actionsService.approve(userId, action.id, {});
+
+      if (config.removal.agentSubmissionEnabled) {
         // Authorize TwinID as agent, submit on behalf, and simulate a broker reply so
         // the demo shows the full agent-assisted flow + correspondence.
         await removalService.authorize(userId, { authorizedName: 'Dana Rivera', ccClient: true }, {});
-        await removalService.submitOnBehalf(userId, action.id, {});
-        const outbound = await db
-          .select()
-          .from(schema.removalMessages)
-          .where(eq(schema.removalMessages.actionId, action.id))
-          .limit(1);
-        const token = outbound[0]?.replyToken;
-        if (token) {
+        let messages = await removalRepo.listMessages(action.id);
+        if (!messages.some((m) => m.direction === 'outbound')) {
+          await removalService.submitOnBehalf(userId, action.id, {});
+          messages = await removalRepo.listMessages(action.id);
+        }
+        const token = messages.find((m) => m.direction === 'outbound')?.replyToken;
+        if (token && !messages.some((m) => m.direction === 'inbound')) {
           await removalService.handleInbound({
-            to: `removals+${token}@reply.twinid.example`,
+            to: `removals+${token}@${config.removal.replyDomain}`,
             from: 'privacy@spokeo.com',
             subject: 'Re: Personal information removal request',
             text: 'Thank you. We have processed your request and removed the matching record from our database.',
           });
         }
-        await verificationService.start(userId, brokerForRemoval.id, {});
+        console.log('✓ removal submitted on behalf + broker reply recorded');
+      } else {
+        console.log(
+          '↷ SKIPPED agent-assisted submission + broker reply: REMOVAL_AGENT_SUBMISSION_ENABLED is off. ' +
+            'The demo keeps the user-sends removal flow; re-run with the flag on to add the correspondence.',
+        );
       }
-      // Put a second finding into "monitor".
-      if (mine[1]) await actionsService.createAction(userId, mine[1].id, 'monitor', {});
+      await verificationService.start(userId, brokerForRemoval.id, {});
+      console.log('✓ removal showcase: 1 broker finding removed + verified');
+    }
 
-      console.log(`✓ ran demo discovery scan — ${summary.found} findings, 1 removed + verified`);
-    } else {
-      console.log(`↻ demo already has ${stats.total} findings — left as-is`);
+    // 4. Put a second confirmed finding into "monitor".
+    const monitorTarget = findings.filter((f) => f.ownershipStatus === 'mine' && f.id !== brokerForRemoval?.id)[1];
+    if (monitorTarget && !(await actionsRepo.actionForFinding(monitorTarget.id))) {
+      await actionsService.createAction(userId, monitorTarget.id, 'monitor', {});
+      console.log('✓ put one finding into "monitor"');
     }
   }
 

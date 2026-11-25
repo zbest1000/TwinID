@@ -1,116 +1,314 @@
 import { compositeRisk, riskBandFor, type RiskSubScores, type MatchedSignal } from '@twinid/shared';
 
 /**
- * Risk derivation (§8). Translates a finding's source type + matched signals + breach
- * data classes into six sub-scores and a plain-language explanation. Heuristic and
- * config-light for MVP; the composite uses the shared default weights.
+ * Risk derivation (§8). Six sub-scores + a plain-language explanation, driven by the
+ * indicators ACTUALLY DETECTED in a finding — its verified matched signals, its
+ * title/snippet text and (for breaches) the provider's exposed-data categories.
+ *
+ * The source type only sets a small context prior ("this is a broker listing"); it never
+ * asserts that a specific detail is exposed. In particular, a phone on the user's profile
+ * does NOT make every broker hit a "phone exposure": phone exposure is flagged only when
+ * the user's number (or its masked tail, e.g. "***-0199") is present in the finding.
+ *
+ * Pure and deterministic: same input → same output, no I/O, no clock, no randomness.
  */
 
 export interface RiskInput {
-  sourceType: string; // search_engine | forum | blog | broker | breach
+  sourceType: string; // search_engine | forum | blog | broker | breach | paste
+  /** Signals the match-verification stage confirmed are present in this result. */
   signals: MatchedSignal[];
   breachDataClasses?: string[];
+  /**
+   * @deprecated Ignored. "The profile has a phone" says nothing about what THIS finding
+   * exposes. Pass `knownPhones` so a number in the content can be matched instead.
+   */
   hasPhone?: boolean;
+  /** The user's own phone numbers (any format), to recognise them or their masked tail in `text`. */
+  knownPhones?: string[];
   /** Result content (title + snippet) for §8 indicator detection. */
   text?: string;
 }
 
+export type RiskIndicatorKey =
+  | 'phone'
+  | 'phone_unconfirmed'
+  | 'email'
+  | 'username'
+  | 'address'
+  | 'city'
+  | 'dob'
+  | 'age'
+  | 'relatives'
+  | 'employer'
+  | 'school'
+  | 'password'
+  | 'security_qa'
+  | 'government_id'
+  | 'payment'
+  | 'heated_language';
+
 export interface RiskResult extends RiskSubScores {
   overall: number;
   explanation: string;
+  /** Detected indicators, in a stable order (most serious first). */
+  indicators: RiskIndicatorKey[];
 }
+
+type Dim = keyof RiskSubScores;
+type Weights = Partial<Record<Dim, number>>;
 
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 
-// §8 indicator detectors — drive sub-scores from what the content actually shows
-// rather than source-type constants alone (audit F39).
-const PHONE_RE = /\b\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/;
-const ADDRESS_RE = /\b\d{1,6}\s+[\w.'-]+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane|ct|court|way|pl|place)\b/i;
-const DOB_RE = /\b(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])[/-](?:19|20)\d\d\b/;
-const PROFANITY_RE = /\b(damn|hell|idiot|hate|stupid|screw|wtf|sucks)\b/i;
+// ── Context priors by source type (what KIND of place this is) ───────────────
+
+const SOURCE_PRIOR: Record<string, { add: Weights; reason: string }> = {
+  broker: {
+    add: { privacy: 40 },
+    reason: 'a data broker lists a profile under your name and makes it searchable',
+  },
+  breach: {
+    add: { security: 45, privacy: 20 },
+    reason: 'your account details were part of a known data breach',
+  },
+  paste: {
+    add: { security: 40, privacy: 25 },
+    reason: 'your details appeared in a public paste',
+  },
+  forum: {
+    add: { reputation: 35, privacy: 10 },
+    reason: 'public forum content is tied to your identity',
+  },
+  blog: { add: { reputation: 25 }, reason: 'a public post mentions you' },
+};
+const DEFAULT_PRIOR: Weights = { privacy: 15, reputation: 10 };
+
+// ── Indicator catalogue (ordered most → least serious; this is the output order) ──
+
+const INDICATORS: Array<{ key: RiskIndicatorKey; add: Weights; reason: string }> = [
+  {
+    key: 'password',
+    add: { security: 40 },
+    reason: 'a password for this account was exposed (it is never shown here)',
+  },
+  { key: 'government_id', add: { security: 35, privacy: 30 }, reason: 'it exposes a government ID number' },
+  { key: 'payment', add: { security: 30, privacy: 10 }, reason: 'it exposes payment or bank details' },
+  { key: 'security_qa', add: { security: 20 }, reason: 'it exposes security questions and answers' },
+  { key: 'address', add: { privacy: 30, family: 10 }, reason: 'it shows a street address' },
+  { key: 'phone', add: { privacy: 25, security: 10 }, reason: 'it shows your phone number' },
+  { key: 'dob', add: { privacy: 20, security: 15 }, reason: 'it exposes a date of birth' },
+  { key: 'email', add: { privacy: 15, security: 10 }, reason: 'it shows your email address' },
+  { key: 'relatives', add: { family: 40, privacy: 10 }, reason: 'it names relatives or household members' },
+  {
+    key: 'employer',
+    add: { employment: 30, security: 10 },
+    reason: 'it links you to your employer (useful for social engineering)',
+  },
+  {
+    key: 'heated_language',
+    add: { reputation: 20, employment: 10 },
+    reason: 'it contains language that could affect your professional reputation',
+  },
+  { key: 'username', add: { privacy: 10, security: 5 }, reason: 'it shows your username' },
+  { key: 'city', add: { privacy: 10 }, reason: 'it names your city' },
+  { key: 'phone_unconfirmed', add: { privacy: 10 }, reason: 'it shows a phone number' },
+  { key: 'school', add: { privacy: 5, security: 5 }, reason: 'it names your school' },
+  { key: 'age', add: { privacy: 5 }, reason: 'it shows your age' },
+];
+
+// ── Detectors ────────────────────────────────────────────────────────────────
+
+/**
+ * Phone-like strings in any national format: optional +country code, then 7–15 digits
+ * with common separators. Deliberately loose here — candidates are then filtered by
+ * digit count and by `looksLikeDate`, and only counted as "your phone" on a digit match.
+ */
+const PHONE_CANDIDATE_RE = /(?<![\w.])\+?\(?\d{1,4}\)?(?:[\s.\-/]?\(?\d{2,5}\)?){1,5}(?![\w])/g;
+/** Masked numbers such as "***-0199", "(512) ***-0199", "XXX-XXX-0199", "•••• 0199". */
+const MASKED_PHONE_RE = /(?:[*xX•#]{2,}[\s.\-)]*)+(\d{2,4})(?!\d)/g;
+const ISO_DATE_RE = /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/;
+const DMY_DATE_RE = /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/;
+const YEAR_RANGE_RE = /^(?:19|20)\d{2}\s?[-/]\s?(?:19|20)\d{2}$/;
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+// Street addresses: "123 Main St", "12b Baker Street", "Hauptstraße 5", "14 rue de Rivoli",
+// "Calle Mayor 3", or a PO box. A street-type word next to a house number is required —
+// a bare city or ZIP code is not an address.
+const STREET_WORD =
+  '(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pl|place|ter|terrace|pkwy|parkway|hwy|highway|cir|circle|sq|square|cres|crescent|close|row|trail|trl)';
+const ADDRESS_RES = [
+  new RegExp(`\\b\\d{1,6}[a-z]?\\s+(?:[\\w.'-]+\\s+){1,4}${STREET_WORD}\\b\\.?`, 'i'),
+  /\b(?:rue|avenue|calle|via|avenida|rua|chemin|place)\s+(?:[\p{L}.'-]+\s+){0,4}[\p{L}.'-]+,?\s+\d{1,5}\b/iu,
+  /\b\d{1,5},?\s+(?:rue|avenue|calle|via|avenida|rua|chemin|boulevard)\s+[\p{L}.'-]+/iu,
+  /\b[\p{L}.'-]+(?:stra(?:ß|ss)e|strasse|str\.|weg|gasse|platz|laan|straat)\s+\d{1,5}[a-z]?\b/iu,
+  /\bp\.?\s?o\.?\s+box\s+\d+/i,
+];
+
+const DATE_TOKEN =
+  '(?:\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|(?:\\d{1,2}\\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+(?:\\d{1,2},?\\s+)?\\d{4})';
+// A date only counts as a date of birth next to a birth keyword — a bare date in a
+// snippet is usually a post/publication date.
+const DOB_RE = new RegExp(
+  `\\b(?:born(?:\\s+on)?|d\\.?o\\.?b\\.?|date of birth|birth\\s?date|birthday)\\b[^\\w\\n]{0,4}(?:is\\s+)?${DATE_TOKEN}`,
+  'i',
+);
+const AGE_RE = /\b(?:age[ds]?\s*:?\s*\d{1,3}|\d{1,3}\s*(?:years?|yrs?)[\s-]old)\b/i;
+const RELATIVES_RE = /\b(?:related to|relatives?|family members?|household members?|associated (?:persons?|people|with))\b/i;
+const HEATED_RE = /\b(damn|idiot|hate[sd]?|stupid|screw (?:you|them|this)|wtf|sucks|moron|scam(?:mer)?|liar)\b/i;
+
+/** Breach/paste exposed-data categories (provider labels such as HIBP data classes). */
+const BREACH_CLASS_RULES: Array<{ test: RegExp; key: RiskIndicatorKey }> = [
+  { test: /passwords?|credentials?|stealer.?log/i, key: 'password' },
+  { test: /security (?:questions?|answers?)|secret (?:questions?|answers?)/i, key: 'security_qa' },
+  { test: /social security|\bssn\b|passport|government.?issued|national id|driver'?s? licen[cs]e|tax (?:id|number)/i, key: 'government_id' },
+  { test: /credit ?cards?|debit ?cards?|payment|bank account|\biban\b/i, key: 'payment' },
+  // The "physical" qualifier matters: a bare /address/ matches "Email addresses" and
+  // "IP addresses", which nearly every breach lists.
+  { test: /physical addresses?|home addresses?|postal addresses?|street addresses?/i, key: 'address' },
+  { test: /dates? of birth|\bdob\b|birth ?dates?/i, key: 'dob' },
+  { test: /phone numbers?|telephone numbers?|mobile numbers?/i, key: 'phone' },
+];
+
+const digitsOf = (s: string) => s.replace(/\D/g, '');
+
+function looksLikeDate(candidate: string): boolean {
+  const c = candidate.trim();
+  return ISO_DATE_RE.test(c) || DMY_DATE_RE.test(c);
+}
+
+/** Digit groups that look phone-shaped but are not: dates, year ranges, IP addresses. */
+function notAPhone(candidate: string): boolean {
+  const c = candidate.trim();
+  return looksLikeDate(c) || YEAR_RANGE_RE.test(c) || IPV4_RE.test(c);
+}
+
+/** Phone-like strings found in free text (digits only, 7–15 long; dates, year ranges and IPs excluded). */
+export function phoneCandidates(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(PHONE_CANDIDATE_RE)) {
+    const raw = m[0];
+    if (notAPhone(raw)) continue;
+    const d = digitsOf(raw);
+    // Needs a separator or a leading "+": a bare 7–15 digit run is usually an ID.
+    if (d.length < 7 || d.length > 15) continue;
+    if (!/[\s.\-/()+]/.test(raw.trim())) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+/** True when two digit strings are the same subscriber number (ignoring country/trunk prefix). */
+function sameNumber(a: string, b: string): boolean {
+  const n = Math.min(a.length, b.length, 10);
+  if (n < 7) return false;
+  return a.slice(-n) === b.slice(-n);
+}
+
+/**
+ * Is one of the user's own numbers present in the text — in full (any formatting) or as
+ * a masked tail ("***-0199", "(512) XXX-0199")? A masked tail needs ≥ 4 visible digits;
+ * fewer is too weak to attribute.
+ */
+export function ownPhoneIn(text: string, knownPhones: string[]): boolean {
+  const known = knownPhones.map(digitsOf).filter((d) => d.length >= 7);
+  if (known.length === 0 || !text) return false;
+  if (phoneCandidates(text).some((c) => known.some((k) => sameNumber(c, k)))) return true;
+  for (const m of text.matchAll(MASKED_PHONE_RE)) {
+    const tail = m[1]!;
+    if (tail.length >= 4 && known.some((k) => k.endsWith(tail))) return true;
+  }
+  return false;
+}
+
+/** The §8 indicators detectable in this finding, in catalogue order. */
+export function detectIndicators(input: RiskInput): RiskIndicatorKey[] {
+  const text = input.text ?? '';
+  const found = new Set<RiskIndicatorKey>();
+  const has = (t: MatchedSignal['type']) => input.signals.some((s) => s.type === t);
+
+  // Verified matched signals: match-verification already confirmed these values appear.
+  const signalPhones = input.signals.filter((s) => s.type === 'phone_exact').map((s) => s.value);
+  if (has('email_exact')) found.add('email');
+  if (has('username_unique')) found.add('username');
+  if (has('employer')) found.add('employer');
+  if (has('school')) found.add('school');
+  if (has('location_city')) found.add('city');
+
+  // Phone: only "yours" when it matches one of the user's numbers (signal or content).
+  if (signalPhones.length > 0 || ownPhoneIn(text, [...(input.knownPhones ?? []), ...signalPhones])) {
+    found.add('phone');
+  } else if (phoneCandidates(text).length > 0) {
+    found.add('phone_unconfirmed');
+  }
+
+  if (ADDRESS_RES.some((re) => re.test(text))) found.add('address');
+  if (DOB_RE.test(text)) found.add('dob');
+  else if (AGE_RE.test(text)) found.add('age');
+  if (RELATIVES_RE.test(text)) found.add('relatives');
+  if (HEATED_RE.test(text)) found.add('heated_language');
+
+  // Breach / paste: the provider's exposed-data categories. Also read them back out of
+  // the stored "Exposed data: …" snippet so a finding can be re-scored from what we kept.
+  if (input.sourceType === 'breach' || input.sourceType === 'paste') {
+    const classes = [...(input.breachDataClasses ?? [])];
+    const m = /exposed data:\s*([^\n]*)/i.exec(text);
+    if (m) classes.push(...m[1]!.split(/[,.;]/));
+    for (const cls of classes) {
+      for (const rule of BREACH_CLASS_RULES) if (rule.test.test(cls)) found.add(rule.key);
+    }
+    if (found.has('phone')) found.delete('phone_unconfirmed');
+  }
+
+  // NOTE: an email address visible in content that is not a verified signal is NOT
+  // attributed to the user (it may be the site's own contact address), so it isn't scored.
+
+  return INDICATORS.map((i) => i.key).filter((k) => found.has(k));
+}
 
 export function deriveRisk(input: RiskInput): RiskResult {
-  let privacy = 0;
-  let security = 0;
-  let reputation = 0;
-  let employment = 0;
-  const family = 0;
-  const executive = 0; // minimal in MVP (§8)
-  const reasons: string[] = [];
-  const text = input.text ?? '';
-
-  switch (input.sourceType) {
-    case 'broker':
-      privacy += 70;
-      reasons.push('a data-broker listing can expose your address and contact details');
-      break;
-    case 'breach':
-      security += 75;
-      privacy += 35;
-      reasons.push('your credentials appeared in a known data breach');
-      break;
-    case 'forum':
-      reputation += 45;
-      privacy += 20;
-      reasons.push('public forum content is tied to your identity');
-      break;
-    case 'blog':
-      reputation += 35;
-      break;
-    default:
-      privacy += 25;
-      reputation += 15;
-  }
-
-  // Detected indicators (§8). Brokers keep an address prior — they are address
-  // aggregators by nature even when a snippet doesn't render the street.
-  const phoneDetected = input.hasPhone || PHONE_RE.test(text);
-  const addressDetected = input.sourceType === 'broker' || ADDRESS_RE.test(text);
-  const hasEmail = input.signals.some((s) => s.type === 'email_exact');
-
-  if (phoneDetected || hasEmail) {
-    privacy += 15;
-    security += 10;
-    reasons.push('it includes a direct contact identifier');
-  }
-  if (addressDetected) {
-    privacy += 15;
-    reasons.push('it likely shows a home location');
-  }
-  if (DOB_RE.test(text)) {
-    privacy += 15;
-    security += 10;
-    reasons.push('it exposes a date of birth');
-  }
-  if (input.signals.some((s) => s.type === 'employer')) {
-    employment += 30;
-    security += 10;
-    reasons.push('it links you to your employer (useful for social engineering)');
-  }
-  if (PROFANITY_RE.test(text)) {
-    reputation += 20;
-    reasons.push('it contains language that could affect your professional reputation');
-  }
-  for (const cls of input.breachDataClasses ?? []) {
-    if (/password|security question|secret/i.test(cls)) security += 15;
-  }
-
-  const sub: RiskSubScores = {
-    privacy: clamp(privacy),
-    security: clamp(security),
-    reputation: clamp(reputation),
-    employment: clamp(employment),
-    family: clamp(family),
-    executive: clamp(executive),
+  const sub: Record<Dim, number> = {
+    privacy: 0,
+    security: 0,
+    reputation: 0,
+    employment: 0,
+    family: 0,
+    executive: 0, // minimal in MVP (§8)
   };
-  const overall = compositeRisk(sub);
+  const add = (w: Weights) => {
+    for (const [dim, pts] of Object.entries(w) as Array<[Dim, number]>) sub[dim] += pts;
+  };
+  const reasons: string[] = [];
+
+  const prior = SOURCE_PRIOR[input.sourceType];
+  if (prior) {
+    add(prior.add);
+    reasons.push(prior.reason);
+  } else {
+    add(DEFAULT_PRIOR);
+  }
+
+  const indicators = detectIndicators(input);
+  for (const key of indicators) {
+    const def = INDICATORS.find((i) => i.key === key)!;
+    add(def.add);
+    reasons.push(def.reason);
+  }
+
+  const scores: RiskSubScores = {
+    privacy: clamp(sub.privacy),
+    security: clamp(sub.security),
+    reputation: clamp(sub.reputation),
+    employment: clamp(sub.employment),
+    family: clamp(sub.family),
+    executive: clamp(sub.executive),
+  };
+  const overall = compositeRisk(scores);
 
   const band = riskBandFor(overall);
   const level = band === 'high' ? 'High' : band === 'moderate' ? 'Moderate' : 'Low';
   const explanation =
     reasons.length > 0
       ? `${level} risk — ${reasons.join('; ')}.`
-      : `${level} risk based on where this appears.`;
+      : `${level} risk — a public page mentions you, with no sensitive details detected.`;
 
-  return { ...sub, overall, explanation };
+  return { ...scores, overall, explanation, indicators };
 }

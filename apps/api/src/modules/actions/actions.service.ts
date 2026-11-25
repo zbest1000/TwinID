@@ -10,6 +10,7 @@ import * as identityRepo from '../identity/identity.repo.js';
 import * as discoveryRepo from '../discovery/discovery.repo.js';
 import { generateAction, type ActionType } from './templates.js';
 import * as repo from './actions.repo.js';
+import { loadRemovalStatus } from '../removal/removal-status.loader.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -87,7 +88,10 @@ export async function createAction(
       evidenceType: 'screenshot_before',
       storageUrl: shot.storageUrl,
       hash: shot.hash,
-      description: 'Before-state capture',
+      description:
+        shot.captured === false
+          ? 'Before-state capture unavailable (the page could not be fetched)'
+          : 'Before-state capture',
     });
   }
   if (gen.emailBody) {
@@ -136,10 +140,19 @@ export async function detail(userId: string, actionId: string) {
     repo.latestVerification(finding.id),
   ]);
   const template = evidence.find((e) => e.evidenceType === 'request_copy');
+  // Honest, derived removal status (displayStatus / submittedAt / deadlineAt / …):
+  // see modules/removal/removal-status.ts. Stored enum values are unchanged.
+  const removalStatus = await loadRemovalStatus({
+    action,
+    contentType: finding.contentType,
+    verification,
+    steps,
+  });
   return {
     id: action.id,
     actionType: action.actionType,
     actionStatus: action.actionStatus,
+    ...removalStatus,
     userApproved: action.userApproved,
     finding: {
       id: finding.id,

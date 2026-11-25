@@ -69,6 +69,14 @@ export class MockBreachProvider implements BreachProvider {
   }
 }
 
+/** ACCOUNT_PROVIDER=none — account discovery switched off; reports nothing (never fabricates). */
+export class NoopAccountDiscoveryProvider implements AccountDiscoveryProvider {
+  readonly live = false;
+  async discoverAccounts(): Promise<AccountHit[]> {
+    return [];
+  }
+}
+
 export class MockAccountDiscoveryProvider implements AccountDiscoveryProvider {
   readonly live = false;
   async discoverAccounts(email: string): Promise<AccountHit[]> {

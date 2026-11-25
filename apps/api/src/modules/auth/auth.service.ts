@@ -12,7 +12,7 @@ import {
   revokeSession,
   type CreatedSession,
 } from '../../shared/auth/session-service.js';
-import { buildOtpAuthUri, generateTotpSecret, verifyTotp } from '../../shared/auth/totp.js';
+import { buildOtpAuthUri, generateTotpSecret } from '../../shared/auth/totp.js';
 import * as repo from './auth.repo.js';
 import { passwordResetEmail, verificationEmail } from './auth.emails.js';
 import type { LoginInput, RegisterInput } from './auth.schemas.js';
@@ -123,8 +123,8 @@ export async function login(
       // Signal to the client that a second factor is needed.
       throw new AppError(401, 'mfa_required', 'A one-time code is required.');
     }
-    const secret = await repo.getMfaSecret(user.id);
-    if (!secret || !verifyTotp(secret, input.totp)) {
+    // Single-use: a code (or any older one) is rejected once accepted (replay guard).
+    if (!(await repo.verifyAndConsumeTotp(user.id, input.totp))) {
       throw unauthorized('That one-time code is invalid.');
     }
   }
@@ -219,7 +219,10 @@ export async function startMfaSetup(
 export async function confirmMfa(userId: string, code: string, ctx: ReqCtx): Promise<void> {
   const secret = await repo.getMfaSecret(userId);
   if (!secret) throw badRequest('Start MFA setup before verifying.');
-  if (!verifyTotp(secret, code)) throw badRequest('That one-time code is invalid.');
+  // Consumes the enrolment code too, so it cannot be replayed as a login code.
+  if (!(await repo.verifyAndConsumeTotp(userId, code))) {
+    throw badRequest('That one-time code is invalid.');
+  }
   await repo.enableMfa(userId);
   await writeAudit({
     userId,

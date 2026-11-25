@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, ApiError, type CurrentUser } from './api';
+import { Button } from '../components/ui/button';
 
 interface AuthValue {
   user: CurrentUser;
@@ -11,11 +12,19 @@ interface AuthValue {
 
 const Ctx = createContext<AuthValue | null>(null);
 
-/** Guards the /app subtree: loads the current user, redirects to /login on 401. */
+type Status = 'loading' | 'ready' | 'unauth' | 'error';
+
+/**
+ * Guards the /app subtree: loads the current user.
+ *  - 401 (`unauthorized`) → redirect to /login.
+ *  - anything else (network down, API restarting, 5xx, rate limit) → a retry screen.
+ *    A flaky connection must never look like being signed out.
+ */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'unauth'>('loading');
+  const [status, setStatus] = useState<Status>('loading');
+  const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -25,10 +34,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'unauthorized') {
         setStatus('unauth');
-      } else {
-        // Network/other — treat as unauth for routing but don't crash.
-        setStatus('unauth');
+        return;
       }
+      setMessage(err instanceof ApiError ? err.message : null);
+      // A failed background refresh keeps the signed-in UI; only the first load blocks.
+      setStatus((s) => (s === 'ready' ? 'ready' : 'error'));
     }
   }, []);
 
@@ -40,14 +50,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (status === 'unauth') router.replace('/login');
   }, [status, router]);
 
+  if (status === 'error') {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <div role="alert" className="w-full max-w-sm rounded-xl border border-border bg-surface-1 p-6 text-center">
+          <h1 className="text-base font-semibold text-foreground">We could not load your account</h1>
+          <p className="mt-1.5 text-13 text-muted-foreground">
+            {message ?? 'We could not reach TwinID. Check your connection.'} You are still signed in. Nothing
+            was lost.
+          </p>
+          <Button
+            className="mt-4"
+            onClick={() => {
+              setStatus('loading');
+              void load();
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
   if (status !== 'ready' || !user) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-muted-foreground">
-        <span
-          aria-hidden
-          className="mr-2 h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"
-        />
-        Loading…
+      <div role="status" className="flex min-h-screen items-center justify-center text-13 text-muted-foreground">
+        Loading your account…
       </div>
     );
   }

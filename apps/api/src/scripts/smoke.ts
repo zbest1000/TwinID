@@ -11,6 +11,7 @@ import './force-mock-providers.js'; // deterministic mock providers; never spend
 import { eq, gt, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { buildServer } from '../main.js';
+import { config } from '../config.js';
 import { getEmailProvider } from '../shared/providers/factory.js';
 import { MockEmailProvider } from '../shared/providers/mock.js';
 import { generateTotp } from '../shared/auth/totp.js';
@@ -22,8 +23,40 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`ASSERT FAILED: ${msg}`);
 }
 
+type ScanJob = {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  progress: { checked: number; total: number; currentSource: string | null; found: number };
+  summary: { found: number; exposureScore: number; deduped: number; reappeared: number } | null;
+  error: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
 async function main() {
   const app = await buildServer();
+
+  // Scans are asynchronous in every jobs mode: POST /discover/start answers 202 with a
+  // job handle and the scan runs off the request. Poll the job to a terminal state.
+  async function pollScan(jobId: string, cookies: Record<string, string>): Promise<ScanJob> {
+    let last: ScanJob | null = null;
+    for (let i = 0; i < 600; i++) {
+      const poll = await app.inject({ method: 'GET', url: `/discover/jobs/${jobId}`, cookies });
+      assert(poll.statusCode === 200, `scan poll failed: ${poll.statusCode} ${poll.body}`);
+      last = poll.json().data as ScanJob;
+      assert(last.progress.checked <= last.progress.total, `progress overran: ${poll.body}`);
+      if (last.status !== 'queued' && last.status !== 'running') return last;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`ASSERT FAILED: scan ${jobId} did not finish in the poll window: ${JSON.stringify(last)}`);
+  }
+  async function startScan(cookies: Record<string, string>): Promise<string> {
+    const started = await app.inject({ method: 'POST', url: '/discover/start', cookies });
+    assert(started.statusCode === 202, `scan start should be 202, got ${started.statusCode}: ${started.body}`);
+    const handle = started.json().data as { jobId: string; status: string };
+    assert(handle.jobId && handle.status === 'queued', `bad scan handle: ${started.body}`);
+    return handle.jobId;
+  }
   const email = `smoke_${Date.now()}@example.com`;
   const password = 'correct horse battery staple';
 
@@ -133,23 +166,66 @@ async function main() {
   console.log('✓ consent granted for search_engines + breach + data_brokers');
 
   // 7b. Discovery scan → findings with confidence + risk
-  res = await app.inject({ method: 'POST', url: '/discover/start', cookies });
-  assert(res.statusCode === 200, `scan failed: ${res.body}`);
-  const scan = res.json().data as { found: number; exposureScore: number; deduped: number };
-  assert(scan.found > 0, `scan produced no findings: ${JSON.stringify(scan)}`);
-  console.log(`✓ scan produced ${scan.found} findings (exposure ${scan.exposureScore})`);
+  const scanJobId = await startScan(cookies);
 
-  res = await app.inject({ method: 'GET', url: '/findings', cookies });
-  const findings = res.json().data as Array<{ id: string; confidenceScore: number; riskScore: number; matchExplanation: string; sourceType: string | null }>;
+  // Per-identity scan lock: a second start while one is active → 409 naming that job.
+  res = await app.inject({ method: 'POST', url: '/discover/start', cookies });
+  assert(res.statusCode === 409, `concurrent scan should be 409, got ${res.statusCode}: ${res.body}`);
+  const lockErr = res.json().error as { code: string; details: { jobId: string; status: string } };
+  assert(lockErr.code === 'scan_in_progress', `wrong 409 code: ${res.body}`);
+  assert(lockErr.details.jobId === scanJobId, `409 did not return the running jobId: ${res.body}`);
+  console.log('✓ second scan while one is running → 409 scan_in_progress with the existing jobId');
+
+  const scanJob = await pollScan(scanJobId, cookies);
+  assert(scanJob.status === 'completed', `scan failed: ${JSON.stringify(scanJob)}`);
+  assert(scanJob.summary, `completed scan has no summary: ${JSON.stringify(scanJob)}`);
+  const scan = scanJob.summary;
+  assert(scan.found > 0, `scan produced no findings: ${JSON.stringify(scan)}`);
+  assert(
+    scanJob.progress.total > 0 && scanJob.progress.checked === scanJob.progress.total,
+    `scan progress should end at checked == total: ${JSON.stringify(scanJob.progress)}`,
+  );
+  assert(scanJob.progress.found === scan.found, 'progress.found should equal summary.found');
+  assert(scanJob.startedAt && scanJob.finishedAt, 'scan job missing startedAt/finishedAt');
+  console.log(
+    `✓ scan (async job) produced ${scan.found} findings over ${scanJob.progress.total} source checks (exposure ${scan.exposureScore})`,
+  );
+
+  // A job id that is not the caller's → 404 (covers malformed ids too).
+  res = await app.inject({ method: 'GET', url: '/discover/jobs/not-a-job', cookies });
+  assert(res.statusCode === 404, `bad job id should be 404, got ${res.statusCode}`);
+
+  // GET /findings is paginated (default page < a full scan's findings): read every page.
+  type FindingRow = { id: string; confidenceScore: number; riskScore: number; matchExplanation: string; sourceType: string | null };
+  const findings: FindingRow[] = [];
+  for (let offset = 0; ; offset += 200) {
+    res = await app.inject({ method: 'GET', url: `/findings?limit=200&offset=${offset}`, cookies });
+    assert(res.statusCode === 200, `findings list failed: ${res.statusCode} ${res.body}`);
+    const pageRows = res.json().data as FindingRow[];
+    findings.push(...pageRows);
+    if (pageRows.length < 200) break;
+  }
   assert(findings.length > 0, 'no findings listed');
   assert(findings.every((f) => f.matchExplanation.length > 0), 'finding missing match explanation');
   console.log(`✓ findings listed with confidence + risk + explanations`);
 
   // Re-running the scan must dedup (idempotency).
-  res = await app.inject({ method: 'POST', url: '/discover/start', cookies });
-  const rescan = res.json().data as { found: number; deduped: number };
+  const rescanJob = await pollScan(await startScan(cookies), cookies);
+  assert(rescanJob.status === 'completed' && rescanJob.summary, `re-scan failed: ${JSON.stringify(rescanJob)}`);
+  const rescan = rescanJob.summary;
   assert(rescan.deduped > 0, `re-scan did not dedup: ${JSON.stringify(rescan)}`);
+  assert(rescan.found === 0, `re-scan created duplicate findings: ${JSON.stringify(rescan)}`);
   console.log(`✓ re-scan deduped ${rescan.deduped} already-known findings`);
+
+  // Cancel: a cancelled scan stays cancelled — the still-running loop must not
+  // overwrite it with `completed` when it winds down.
+  const cancelId = await startScan(cookies);
+  res = await app.inject({ method: 'POST', url: `/discover/jobs/${cancelId}/cancel`, cookies });
+  assert(res.statusCode === 200 && res.json().data.cancelled === true, `cancel failed: ${res.body}`);
+  await new Promise((r) => setTimeout(r, 600)); // let the scan loop notice and exit
+  const cancelledJob = await pollScan(cancelId, cookies);
+  assert(cancelledJob.status === 'cancelled', `cancelled scan ended as ${cancelledJob.status}`);
+  console.log('✓ cancelled scan stays cancelled (completion cannot overwrite it)');
 
   // Ownership confirmation
   res = await app.inject({
@@ -167,6 +243,16 @@ async function main() {
   assert(typeof exposure.score === 'number', 'exposure score not computed');
   assert(exposure.totals.total === findings.length, 'exposure totals mismatch');
   console.log(`✓ exposure score = ${exposure.score} over ${exposure.totals.total} findings`);
+
+  // 7c-0. Phone lookup guardrails: US numbers only, and only the user's own number.
+  res = await app.inject({ method: 'POST', url: '/discover/phone', cookies, payload: { phone: '+44 20 7946 0958' } });
+  assert(res.statusCode === 400, `non-US phone should be 400, got ${res.statusCode}: ${res.body}`);
+  res = await app.inject({ method: 'POST', url: '/discover/phone', cookies, payload: { phone: '(512) 555-0123' } });
+  assert(
+    res.statusCode === 400 && res.json().error.code === 'phone_attestation_required',
+    `a number not on the profile must need attestation: ${res.statusCode} ${res.body}`,
+  );
+  console.log('✓ phone lookup refuses non-US numbers and numbers not on the profile (no attestation)');
 
   // 7c. Phone lookup — now a BACKGROUND job: start → poll /lookups/:id → assert result.
   res = await app.inject({
@@ -225,6 +311,25 @@ async function main() {
   assert(verification.status === 'verified_removed', `expected verified_removed, got ${verification.status}`);
   console.log('✓ verification confirmed removal (status: verified_removed)');
 
+  // Reappearance: a rescan that re-finds a finding recorded as removed flips it to
+  // `reappeared` and raises an alert. (Breach/paste records are permanent history and
+  // are deliberately exempt, so only assert the flip for other source types.)
+  const reJob = await pollScan(await startScan(cookies), cookies);
+  assert(reJob.status === 'completed' && reJob.summary, `reappearance re-scan failed: ${JSON.stringify(reJob)}`);
+  res = await app.inject({ method: 'GET', url: `/findings/${target.id}`, cookies });
+  const targetNow = res.json().data as { findingStatus: string; contentType: string | null };
+  if (targetNow.contentType === 'breach' || targetNow.contentType === 'paste') {
+    assert(targetNow.findingStatus === 'removed', `breach finding should stay removed, got ${targetNow.findingStatus}`);
+    console.log('✓ re-scan left the removed breach finding as removed (breach history is not a re-listing)');
+  } else {
+    assert(reJob.summary.reappeared >= 1, `re-scan did not report a reappearance: ${JSON.stringify(reJob.summary)}`);
+    assert(targetNow.findingStatus === 'reappeared', `removed finding should be reappeared, got ${targetNow.findingStatus}`);
+    res = await app.inject({ method: 'GET', url: '/alerts', cookies });
+    const alertTypes = (res.json().data as Array<{ alertType: string }>).map((a) => a.alertType);
+    assert(alertTypes.includes('finding_reappeared'), `no reappearance alert. Got: ${alertTypes.join(', ')}`);
+    console.log('✓ re-scan flipped the removed finding to "reappeared" and raised an alert');
+  }
+
   // Graph: connected findings via shared signals
   res = await app.inject({ method: 'GET', url: `/findings/${target.id}/graph`, cookies });
   const g = res.json().data as { connectedCount: number; groups: unknown[] };
@@ -262,45 +367,65 @@ async function main() {
   res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: action.id } });
   assert(res.statusCode === 400, `non-broker submit should be 400, got ${res.statusCode}`);
 
-  res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: brokerAction.id } });
-  assert(res.statusCode === 200, `submit-on-behalf failed: ${res.body}`);
-  const thread = res.json().data as { status: string; messages: Array<{ direction: string }> };
-  assert(thread.messages.some((m) => m.direction === 'outbound'), 'no outbound message recorded');
+  // Agent-assisted submission is a deployment gate (REMOVAL_AGENT_SUBMISSION_ENABLED,
+  // off by default in .env.example). Exercise the full flow when it is on; when it is
+  // off, assert the gate refuses and skip the steps that need a submitted request.
+  const agentSubmission = config.removal.agentSubmissionEnabled;
+  if (!agentSubmission) {
+    res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: brokerAction.id } });
+    assert(res.statusCode === 400, `submit should be refused while the gate is off, got ${res.statusCode}: ${res.body}`);
+    // The inbound webhook still authenticates: a wrong secret is rejected.
+    res = await app.inject({
+      method: 'POST',
+      url: '/webhooks/email/inbound',
+      headers: { 'x-webhook-secret': `${config.removal.inboundSecret}-wrong` },
+      payload: { to: 'removals+none@reply.twinid.example' },
+    });
+    assert(res.statusCode === 401, `webhook should reject bad secret, got ${res.statusCode}`);
+    console.log(
+      '↷ SKIPPED agent-submission steps (submit on behalf, broker reply): REMOVAL_AGENT_SUBMISSION_ENABLED is off — the gate refused the submit as expected',
+    );
+  } else {
+    res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: brokerAction.id } });
+    assert(res.statusCode === 200, `submit-on-behalf failed: ${res.body}`);
+    const thread = res.json().data as { status: string; messages: Array<{ direction: string }> };
+    assert(thread.messages.some((m) => m.direction === 'outbound'), 'no outbound message recorded');
 
-  const mailer2 = getEmailProvider() as MockEmailProvider;
-  const agentMail = mailer2.sent.find((m) => m.replyTo && m.replyTo.includes('removals+'));
-  assert(agentMail, 'no agent email with a reply token was sent');
-  assert(agentMail.cc, 'client was not CC’d on the agent request');
-  const replyTo = agentMail.replyTo!;
-  console.log(`✓ removal submitted on behalf (cc=${agentMail.cc}, reply routing set)`);
+    const mailer2 = getEmailProvider() as MockEmailProvider;
+    const agentMail = mailer2.sent.find((m) => m.replyTo && m.replyTo.includes('removals+'));
+    assert(agentMail, 'no agent email with a reply token was sent');
+    assert(agentMail.cc, 'client was not CC’d on the agent request');
+    const replyTo = agentMail.replyTo!;
+    console.log(`✓ removal submitted on behalf (cc=${agentMail.cc}, reply routing set)`);
 
-  // Bad webhook secret is rejected.
-  res = await app.inject({
-    method: 'POST',
-    url: '/webhooks/email/inbound',
-    headers: { 'x-webhook-secret': 'wrong' },
-    payload: { to: replyTo },
-  });
-  assert(res.statusCode === 401, `webhook should reject bad secret, got ${res.statusCode}`);
+    // Bad webhook secret is rejected.
+    res = await app.inject({
+      method: 'POST',
+      url: '/webhooks/email/inbound',
+      headers: { 'x-webhook-secret': `${config.removal.inboundSecret}-wrong` },
+      payload: { to: replyTo },
+    });
+    assert(res.statusCode === 401, `webhook should reject bad secret, got ${res.statusCode}`);
 
-  // Broker responds → inbound webhook links it to the action + updates status.
-  res = await app.inject({
-    method: 'POST',
-    url: '/webhooks/email/inbound',
-    headers: { 'x-webhook-secret': 'dev-inbound-secret' },
-    payload: {
-      to: replyTo,
-      from: 'privacy@broker.example',
-      subject: 'Re: removal request',
-      text: 'Your records have been removed from our database.',
-    },
-  });
-  assert(res.statusCode === 200 && res.json().data.matched === true, `inbound webhook failed: ${res.body}`);
+    // Broker responds → inbound webhook links it to the action + updates status.
+    res = await app.inject({
+      method: 'POST',
+      url: '/webhooks/email/inbound',
+      headers: { 'x-webhook-secret': config.removal.inboundSecret },
+      payload: {
+        to: replyTo,
+        from: 'privacy@broker.example',
+        subject: 'Re: removal request',
+        text: 'Your records have been removed from our database.',
+      },
+    });
+    assert(res.statusCode === 200 && res.json().data.matched === true, `inbound webhook failed: ${res.body}`);
 
-  res = await app.inject({ method: 'GET', url: `/removal/thread?actionId=${brokerAction.id}`, cookies });
-  const thread2 = res.json().data as { status: string; messages: Array<{ direction: string }> };
-  assert(thread2.messages.filter((m) => m.direction === 'inbound').length === 1, 'broker reply not linked');
-  console.log(`✓ broker reply linked to the request (status: ${thread2.status})`);
+    res = await app.inject({ method: 'GET', url: `/removal/thread?actionId=${brokerAction.id}`, cookies });
+    const thread2 = res.json().data as { status: string; messages: Array<{ direction: string }> };
+    assert(thread2.messages.filter((m) => m.direction === 'inbound').length === 1, 'broker reply not linked');
+    console.log(`✓ broker reply linked to the request (status: ${thread2.status})`);
+  }
 
   // 7c. Data export
   res = await app.inject({ method: 'GET', url: '/account/export', cookies });
@@ -360,7 +485,7 @@ async function main() {
     'monitoring.run',
     'billing.upgrade',
     'removal.authorize',
-    'removal.submitted_on_behalf',
+    ...(agentSubmission ? ['removal.submitted_on_behalf'] : []),
   ]) {
     assert(actions.includes(required), `audit log missing "${required}". Got: ${actions.join(', ')}`);
   }

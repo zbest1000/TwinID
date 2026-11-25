@@ -4,7 +4,6 @@ import { db, schema } from '@twinid/db';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { revokeAllSessions } from '../../shared/auth/session-service.js';
-import { verifyTotp } from '../../shared/auth/totp.js';
 import { AppError, badRequest, notFound, unauthorized } from '../../shared/http/errors.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as authRepo from '../auth/auth.repo.js';
@@ -204,8 +203,7 @@ export async function cancelDeletionWithCredentials(
 
   if (user.mfaEnabled) {
     if (!input.totp) throw new AppError(401, 'mfa_required', 'A one-time code is required.');
-    const secret = await authRepo.getMfaSecret(user.id);
-    if (!secret || !verifyTotp(secret, input.totp)) {
+    if (!(await authRepo.verifyAndConsumeTotp(user.id, input.totp))) {
       throw unauthorized('That one-time code is invalid.');
     }
   }

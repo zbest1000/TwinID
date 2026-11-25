@@ -75,6 +75,8 @@ export const findingStatusEnum = pgEnum('finding_status', [
   'failed',
   'ignored',
   'escalated',
+  // A finding recorded as removed that a later rescan found again (re-listing).
+  'reappeared',
 ]);
 
 // MVP action types only. No automated third-party submission.

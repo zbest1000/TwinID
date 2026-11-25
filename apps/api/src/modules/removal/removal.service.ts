@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, notInArray } from 'drizzle-orm';
+import { and, eq, lt, notInArray } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { config } from '../../config.js';
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
@@ -15,6 +15,8 @@ import * as actionsRepo from '../actions/actions.repo.js';
 import * as verificationService from '../verification/verification.service.js';
 import { generateAction } from '../actions/templates.js';
 import * as repo from './removal.repo.js';
+import { classifyBrokerReply } from './removal-status.js';
+import { loadRemovalStatus } from './removal-status.loader.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -129,15 +131,21 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
 
   // Atomically CLAIM the action for submission before doing anything externally
   // visible (audit F07): a conditional UPDATE that only one concurrent request can
-  // win, so a double-click can't email the broker twice. The old check-then-act guard
-  // let two requests both pass the status read.
+  // win, so a double-click can't email the broker twice.
+  //
+  // The claim moves the action to the intermediate state 'submitting' — NOT
+  // 'submitted'. It only becomes 'submitted' after the provider accepted the email,
+  // so a process crash between the claim and the send can no longer leave an action
+  // that says "submitted" with no email behind it. reapStuckSubmissions() resolves
+  // claims that never completed.
   const claimed = await db
     .update(schema.actions)
-    .set({ actionStatus: 'submitted', userApproved: true, updatedAt: new Date() })
+    .set({ actionStatus: 'submitting', userApproved: true, updatedAt: new Date() })
     .where(
       and(
         eq(schema.actions.id, actionId),
         notInArray(schema.actions.actionStatus, [
+          'submitting',
           'submitted',
           'awaiting_response',
           'responded',
@@ -153,7 +161,7 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
   // Persist the outbound record BEFORE sending (audit F07): if the send throws we
   // still have a record of exactly what was attempted. Inbound matching keys on the
   // reply token, not the provider id, so a null externalId is fine.
-  await repo.insertMessage({
+  const outbound = await repo.insertMessage({
     actionId,
     direction: 'outbound',
     replyToken,
@@ -165,8 +173,9 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     externalId: null,
   });
 
+  let sent: { id: string };
   try {
-    await getEmailProvider().send({
+    sent = await getEmailProvider().send({
       to: toAddr,
       from: config.removal.agentFrom,
       replyTo,
@@ -177,38 +186,176 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     });
   } catch (err) {
     // Send failed after we claimed it: release the claim so the user can retry. The
-    // outbound record above documents the attempt; no duplicate email was sent.
-    await actionsRepo.setActionStatus(actionId, 'approved', true);
+    // outbound record above documents the attempt (it keeps a null provider id, i.e.
+    // "never confirmed sent"); no duplicate email was sent.
+    await releaseClaim(actionId);
     throw badRequest(
       `Could not send the removal request (${err instanceof Error ? err.message : 'delivery failed'}). Please try again.`,
     );
   }
 
-  // Tamper-evident copy of exactly what was sent.
-  await actionsRepo.insertEvidence({
-    findingId: finding.id,
+  // The provider accepted the message. Record its id on the outbound row FIRST: that
+  // id is the durable proof-of-send the reaper uses to tell "sent, then crashed" from
+  // "crashed before sending".
+  await repo.markMessageSent(outbound.id, `out:${sent.id}`);
+  await finalizeSubmission({
     actionId,
-    evidenceType: 'request_copy',
-    storageUrl: 'inline',
-    hash: sha(`${toAddr}:${subject}:${body}`),
-    description: `Submitted on behalf to ${toAddr}${ccAddr ? ` (cc ${ccAddr})` : ''}`,
-  });
-
-  await discoveryRepo.updateStatus(finding.id, 'action_in_progress');
-
-  await writeAudit({
+    findingId: finding.id,
     userId,
     identityId: identity.id,
-    actor: 'system', // TwinID acted as agent
-    action: 'removal.submitted_on_behalf',
-    targetType: 'action',
-    targetId: actionId,
+    toAddr,
+    ccAddr,
+    subject,
+    body,
     justification: `Authorized agent for ${authorization.authorizedName}`,
-    ipAddress: ctx.ipAddress,
-    userAgent: ctx.userAgent,
+    ctx,
   });
 
   return getThread(userId, actionId);
+}
+
+/** Give a claimed-but-unsent action back to the user ('submitting' → 'approved'). */
+async function releaseClaim(actionId: string): Promise<boolean> {
+  const rows = await db
+    .update(schema.actions)
+    .set({ actionStatus: 'approved', userApproved: true, updatedAt: new Date() })
+    .where(and(eq(schema.actions.id, actionId), eq(schema.actions.actionStatus, 'submitting')))
+    .returning({ id: schema.actions.id });
+  return rows.length > 0;
+}
+
+/**
+ * Complete a confirmed send: 'submitting' → 'submitted' (conditional, so it runs at
+ * most once even if the request path and the reaper race), then evidence, finding
+ * status and audit.
+ */
+async function finalizeSubmission(a: {
+  actionId: string;
+  findingId: string;
+  userId: string | null;
+  identityId: string | null;
+  toAddr: string;
+  ccAddr: string | null;
+  subject: string;
+  body: string;
+  justification: string;
+  ctx: ReqCtx;
+}): Promise<boolean> {
+  const flipped = await db
+    .update(schema.actions)
+    .set({ actionStatus: 'submitted', updatedAt: new Date() })
+    .where(and(eq(schema.actions.id, a.actionId), eq(schema.actions.actionStatus, 'submitting')))
+    .returning({ id: schema.actions.id });
+  if (flipped.length === 0) return false;
+
+  // Tamper-evident copy of exactly what was sent.
+  await actionsRepo.insertEvidence({
+    findingId: a.findingId,
+    actionId: a.actionId,
+    evidenceType: 'request_copy',
+    storageUrl: 'inline',
+    hash: sha(`${a.toAddr}:${a.subject}:${a.body}`),
+    description: `Submitted on behalf to ${a.toAddr}${a.ccAddr ? ` (cc ${a.ccAddr})` : ''}`,
+  });
+
+  await discoveryRepo.updateStatus(a.findingId, 'action_in_progress');
+
+  await writeAudit({
+    userId: a.userId,
+    identityId: a.identityId,
+    actor: 'system', // TwinID acted as agent
+    action: 'removal.submitted_on_behalf',
+    targetType: 'action',
+    targetId: a.actionId,
+    justification: a.justification,
+    ipAddress: a.ctx.ipAddress,
+    userAgent: a.ctx.userAgent,
+  });
+  return true;
+}
+
+// ── Crash recovery for in-flight submissions ─────────────────────────────────
+
+export interface ReapResult {
+  /** Stuck claims examined. */
+  examined: number;
+  /** The email HAD been accepted by the provider → completed as 'submitted'. */
+  finalized: number;
+  /** No proof the email was sent → returned to 'approved' and the user was alerted. */
+  released: number;
+  errors: string[];
+}
+
+/**
+ * Resolve removal submissions stuck in 'submitting' (the process died between the
+ * claim and the end of submitOnBehalf). Call it from a scheduler every few minutes;
+ * it is idempotent and safe to run concurrently (every transition is a conditional
+ * UPDATE on the 'submitting' state).
+ *
+ *  - Outbound row carries a provider message id → the send succeeded and only the
+ *    bookkeeping was lost: finish it ('submitted' + evidence + audit).
+ *  - No provider id → we cannot show the email left: release the claim to 'approved'
+ *    and alert the user to send it again. It is NEVER re-sent automatically.
+ *
+ * `olderThanMs` must comfortably exceed the email provider timeout so a slow but
+ * live request is not reaped (default REMOVAL_STUCK_SUBMISSION_MINUTES = 10).
+ */
+export async function reapStuckSubmissions(
+  olderThanMs: number = config.removal.stuckSubmissionMinutes * 60_000,
+  now: Date = new Date(),
+): Promise<ReapResult> {
+  const cutoff = new Date(now.getTime() - olderThanMs);
+  const stuck = await db
+    .select({ id: schema.actions.id, findingId: schema.actions.findingId })
+    .from(schema.actions)
+    .where(and(eq(schema.actions.actionStatus, 'submitting'), lt(schema.actions.updatedAt, cutoff)))
+    .limit(200);
+
+  const result: ReapResult = { examined: stuck.length, finalized: 0, released: 0, errors: [] };
+  for (const action of stuck) {
+    try {
+      const owner = await findingOwner(action.findingId);
+      const outbound = (await repo.listMessages(action.id)).filter((m) => m.direction === 'outbound').at(-1);
+      if (outbound?.externalId) {
+        const done = await finalizeSubmission({
+          actionId: action.id,
+          findingId: action.findingId,
+          userId: owner?.userId ?? null,
+          identityId: owner?.identityId ?? null,
+          toAddr: outbound.toAddr ?? '',
+          ccAddr: outbound.ccAddr,
+          subject: outbound.subject ?? '',
+          body: outbound.body ?? '',
+          justification: 'Recovered after an interrupted submission (provider had accepted the message)',
+          ctx: { ipAddress: null, userAgent: null, sessionId: null },
+        });
+        if (done) result.finalized++;
+        continue;
+      }
+      if (!(await releaseClaim(action.id))) continue; // someone else resolved it
+      result.released++;
+      if (owner) {
+        await insertAlert(
+          owner.identityId,
+          'removal_submission_interrupted',
+          'A removal request may not have been sent',
+          'We could not confirm that this request reached the data broker, so it has been returned to you. Open the action and submit it again.',
+        );
+      }
+      await writeAudit({
+        userId: owner?.userId ?? null,
+        identityId: owner?.identityId ?? null,
+        actor: 'system',
+        action: 'removal.submission_released',
+        targetType: 'action',
+        targetId: action.id,
+        justification: 'Interrupted submission with no proof of send; returned to the user',
+      });
+    } catch (err) {
+      result.errors.push(`${action.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
 }
 
 // ── Inbound broker responses (webhook) → status + verification + feedback ─────
@@ -245,8 +392,12 @@ export async function handleInbound(payload: {
     externalId: payload.externalId ?? null,
   });
 
-  const text = (payload.text ?? '').toLowerCase();
-  const rejected = /reject|denied|cannot|unable|decline/.test(text);
+  // What the broker CLAIMS (removed / no record / rejected / mere acknowledgement).
+  // Stored action states stay 'rejected' | 'responded'; the claim itself is derived
+  // from the stored reply on read (removal-status.ts), so nothing here ever marks a
+  // finding as removed on the broker's word alone.
+  const kind = classifyBrokerReply(`${payload.subject ?? ''}\n${payload.text ?? ''}`);
+  const rejected = kind === 'rejected';
   const status = rejected ? 'rejected' : 'responded';
   await actionsRepo.setActionStatus(actionId, status);
 
@@ -259,9 +410,14 @@ export async function handleInbound(payload: {
       : 'A data broker responded to your removal request',
     rejected
       ? 'Review the response and consider escalating or trying another channel.'
-      : 'We received a response and re-checked the listing. See your action for details.',
+      : kind === 'removed'
+        ? 'The broker says it removed your record. We are re-checking the listing ourselves; see your action for what we could confirm.'
+        : kind === 'no_record'
+          ? 'The broker says it holds no record matching your details. We are re-checking the listing ourselves; see your action for what we could confirm.'
+          : 'The broker replied but has not yet said the record was removed. See your action for the message.',
   );
-  if (!rejected) {
+  // Re-check the live listing only when the broker made a claim worth checking.
+  if (kind === 'removed' || kind === 'no_record') {
     await verificationService
       .start(owner.userId, action.findingId, { ipAddress: null, userAgent: null, sessionId: null })
       // Best-effort re-check; log rather than swallow so a broken audit/verify is visible.
@@ -289,9 +445,16 @@ export async function getThread(userId: string, actionId: string) {
   const finding = await discoveryRepo.getFinding(identity.id, action.findingId);
   if (!finding) throw forbidden();
   const messages = await repo.listMessages(actionId);
+  const removalStatus = await loadRemovalStatus({
+    action,
+    contentType: finding.contentType,
+    verification: await actionsRepo.latestVerification(finding.id),
+    steps: await actionsRepo.listSteps(actionId),
+  });
   return {
     actionId,
     status: action.actionStatus,
+    ...removalStatus,
     messages: messages.map((m) => ({
       id: m.id,
       direction: m.direction,

@@ -3,6 +3,8 @@
  * Weights are config-driven and will be overridable per user segment later.
  */
 
+import { HIGH_RISK_THRESHOLD, MODERATE_RISK_THRESHOLD, type RiskBand } from './bands.js';
+
 export interface RiskWeights {
   privacy: number;
   security: number;
@@ -45,13 +47,11 @@ export function compositeRisk(
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
-export type RiskBand = 'high' | 'moderate' | 'low';
-
-// Single source of truth for the §8 High/Moderate/Low cutoffs. Every consumer —
-// the API band, the SQL aggregates, and the "high risk only" filter — imports these
-// instead of re-typing the numbers, so the thresholds can never drift.
-export const HIGH_RISK_THRESHOLD = 67;
-export const MODERATE_RISK_THRESHOLD = 34;
+// Single source of truth for the §8 High/Moderate/Low cutoffs lives in ./bands.ts
+// (together with the confidence + exposure bands and their plain-language labels).
+// Every consumer — the API band, the SQL aggregates, the "high risk only" filter and
+// the web app — imports from @twinid/shared instead of re-typing the numbers.
+export * from './bands.js';
 
 /**
  * Map a composite risk score (§8) to a band. The API attaches the band to every

@@ -3,6 +3,8 @@
  * Secrets must come from the environment / a managed secret store, never code (§12).
  */
 
+import { assertProductionProviders } from './shared/providers/production-guard.js';
+
 function str(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
   if (v === undefined) throw new Error(`Missing required env var: ${name}`);
@@ -14,6 +16,12 @@ if (process.env.NODE_ENV === 'production') {
   for (const required of ['INBOUND_WEBHOOK_SECRET', 'SESSION_SECRET', 'AUDIT_HMAC_KEY']) {
     if (!process.env[required]) throw new Error(`${required} must be set in production.`);
   }
+}
+
+/** Env var treated as unset when blank (`.env` files often ship `SEARCH_PROVIDER=`). */
+function set(name: string): string | undefined {
+  const v = process.env[name]?.trim();
+  return v ? v : undefined;
 }
 
 function num(name: string, fallback: number): number {
@@ -96,9 +104,38 @@ export const config = {
     // see analysis/DECISION_auto_submission.md). Production requires explicit opt-in
     // AFTER legal sign-off; dev/CI default ON so the flow is exercisable with the mock
     // email provider. When OFF, /removal/submit refuses and the user sends the template.
+    // Days a broker has to answer before a request counts as overdue. Default 45 (the
+    // CCPA/CPRA window most US state laws mirror); per-jurisdiction overrides live in
+    // modules/removal/removal-status.ts.
+    responseWindowDays: num('REMOVAL_RESPONSE_WINDOW_DAYS', 45),
+    // A claim stuck in 'submitting' longer than this is treated as a crashed send and
+    // handled by reapStuckSubmissions() (modules/removal/removal.service.ts).
+    stuckSubmissionMinutes: num('REMOVAL_STUCK_SUBMISSION_MINUTES', 10),
     agentSubmissionEnabled: process.env.REMOVAL_AGENT_SUBMISSION_ENABLED
       ? process.env.REMOVAL_AGENT_SUBMISSION_ENABLED === 'true'
       : process.env.NODE_ENV !== 'production',
+  },
+
+  // CSRF defence in depth (shared/authz/plugin.ts): state-changing requests must carry
+  // an Origin/Referer matching the web origin. `requireOrigin` (default: production)
+  // additionally rejects cookie-bearing requests that carry NEITHER header; off in
+  // dev/CI so scripted clients (smoke, curl) that replay a cookie keep working.
+  csrf: {
+    trustedOrigins: [
+      process.env.WEB_BASE_URL ?? 'http://localhost:3000',
+      ...(process.env.CSRF_TRUSTED_ORIGINS ?? '').split(','),
+    ]
+      .map((o) => o.trim())
+      .filter(Boolean),
+    requireOrigin: process.env.CSRF_REQUIRE_ORIGIN
+      ? process.env.CSRF_REQUIRE_ORIGIN === 'true'
+      : process.env.NODE_ENV === 'production',
+  },
+
+  // Verification re-check fetch limits (modules/verification).
+  verification: {
+    timeoutMs: num('VERIFY_TIMEOUT_MS', 8000),
+    maxBytes: num('VERIFY_MAX_BYTES', 2_000_000),
   },
 
   providers: {
@@ -107,24 +144,36 @@ export const config = {
     // SEARCH_PROVIDER always wins (e.g. 'duckduckgo' for keyless real results, or
     // 'mock' for CI/tests). No key + no override → mock (deterministic, offline).
     search:
-      process.env.SEARCH_PROVIDER ??
+      set('SEARCH_PROVIDER') ??
       (process.env.SERPAPI_KEY ? 'serpapi' : process.env.BRAVE_API_KEY ? 'brave' : 'mock'),
-    screenshot: process.env.SCREENSHOT_PROVIDER ?? 'mock',
+    // 'html-snapshot' stores the page's HTML via the SSRF-safe fetcher; 'none' captures
+    // nothing (and says so); 'mock' invents a storage URL — dev/CI only.
+    screenshot: set('SCREENSHOT_PROVIDER') ?? 'mock',
     // Breach auto-selects real HIBP when a commercial key is present.
     breach:
-      process.env.BREACH_PROVIDER ??
+      set('BREACH_PROVIDER') ??
       (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
     // Pastes reuse the HIBP commercial key; the free test key 401s on pasteAccount, so this
     // only goes live with a real key (else NoopPasteProvider → no paste findings).
     paste:
-      process.env.PASTE_PROVIDER ??
+      set('PASTE_PROVIDER') ??
       (process.env.HIBP_API_KEY && process.env.HIBP_API_KEY !== 'CHANGE_ME' ? 'hibp' : 'mock'),
-    email: process.env.EMAIL_PROVIDER ?? 'mock',
+    // Email auto-selects a real HTTPS adapter when its credential is present
+    // (providers/email-http.ts). No key + no override → mock (dev/CI only: it logs the
+    // message and keeps it in memory; production refuses to start on it).
+    email:
+      set('EMAIL_PROVIDER') ??
+      (process.env.POSTMARK_SERVER_TOKEN
+        ? 'postmark'
+        : process.env.RESEND_API_KEY
+          ? 'resend'
+          : 'mock'),
     emailFrom: process.env.EMAIL_FROM ?? 'alerts@twinid.example',
     // Account-registration discovery (email → registered services). 'holehe' shells out
     // to the open-source CLI and is DEV-REAL only (needs Python + holehe installed);
-    // anything else (default) → deterministic mock, so CI/prod never depend on Python.
-    account: process.env.ACCOUNT_PROVIDER ?? 'mock',
+    // 'emailrep' is pure HTTPS; 'none' switches the feature off (reports nothing);
+    // default → deterministic mock for dev/CI (refused in production: it fabricates hits).
+    account: set('ACCOUNT_PROVIDER') ?? 'mock',
     holehePath: process.env.HOLEHE_PATH || 'holehe',
   },
 
@@ -133,6 +182,10 @@ export const config = {
   // DISCOVERY_MAX_BROKERS=0 means all (fine for the free mock provider).
   discovery: {
     maxBrokersPerScan: num('DISCOVERY_MAX_BROKERS', 0),
+    // Full scans one identity may start per rolling 24h (user-triggered only; 0 = unlimited).
+    maxScansPerDay: num('DISCOVERY_MAX_SCANS_PER_DAY', 20),
+    // A queued/running job with no heartbeat for this long is treated as crashed.
+    staleJobMinutes: num('DISCOVERY_STALE_JOB_MINUTES', 15),
   },
 
   // Object storage (§4). When S3_ENDPOINT is set, use S3/MinIO; otherwise the mock
@@ -155,5 +208,22 @@ export const config = {
     monitoringSweepMs: num('MONITORING_SWEEP_MS', 60 * 60 * 1000), // hourly
     purgeSweepMs: num('PURGE_SWEEP_MS', 24 * 60 * 60 * 1000), // daily
     healthSweepMs: num('HEALTH_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
+    digestSweepMs: num('DIGEST_SWEEP_MS', 60 * 60 * 1000), // hourly; sends at most 1/user/week
+    relistSweepMs: num('RELIST_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
+    // Re-listing detector: re-verify each removed finding this often.
+    relistCheckIntervalDays: num('RELIST_CHECK_INTERVAL_DAYS', 30),
+    // Max rules / findings one sweep tick handles (inline mode runs them sequentially
+    // in the API process, so keep it small; redis fans monitoring out per rule).
+    inlineSweepBatch: num('INLINE_SWEEP_BATCH', 5),
+    redisSweepBatch: num('REDIS_SWEEP_BATCH', 500),
+    // In-process scheduler for JOBS_MODE=inline (no worker). INLINE_SCHEDULER=false disables.
+    inlineScheduler: process.env.INLINE_SCHEDULER !== 'false',
   },
 } as const;
+
+// Production must never run on mock / in-memory providers (fabricated findings,
+// silently dropped emails, lost evidence). Fail at load so BOTH the API and the worker
+// refuse to start, with an error naming each offending env var.
+if (config.isProd) {
+  assertProductionProviders(config.providers, process.env);
+}

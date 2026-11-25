@@ -6,6 +6,7 @@ import {
   generateTotp,
   generateTotpSecret,
   verifyTotp,
+  matchTotpStep,
 } from './totp.js';
 
 describe('base32', () => {
@@ -57,5 +58,34 @@ describe('TOTP (RFC 6238)', () => {
     expect(uri).toContain('otpauth://totp/');
     expect(uri).toContain(`secret=${secret}`);
     expect(uri).toContain('issuer=TwinID');
+  });
+});
+
+describe('matchTotpStep (basis of single-use enforcement)', () => {
+  const secret = generateTotpSecret();
+  const at = 1_800_000_000_000;
+  const step = Math.floor(at / 1000 / 30);
+
+  it('returns the exact time-step the code belongs to', () => {
+    expect(matchTotpStep(secret, generateTotp(secret, { timestampMs: at }), { timestampMs: at })).toBe(step);
+    expect(matchTotpStep(secret, generateTotp(secret, { timestampMs: at - 30_000 }), { timestampMs: at })).toBe(step - 1);
+    expect(matchTotpStep(secret, generateTotp(secret, { timestampMs: at + 30_000 }), { timestampMs: at })).toBe(step + 1);
+  });
+
+  it('returns null for a wrong, malformed or out-of-window code', () => {
+    const good = generateTotp(secret, { timestampMs: at });
+    const wrong = good === '000000' ? '000001' : '000000';
+    expect(matchTotpStep(secret, wrong, { timestampMs: at })).toBeNull();
+    expect(matchTotpStep(secret, '12345', { timestampMs: at })).toBeNull();
+    expect(matchTotpStep(secret, generateTotp(secret, { timestampMs: at - 120_000 }), { timestampMs: at })).toBeNull();
+  });
+
+  it('lets a caller reject replays: the same code maps to the same step, a later code to a higher one', () => {
+    const code = generateTotp(secret, { timestampMs: at });
+    const first = matchTotpStep(secret, code, { timestampMs: at })!;
+    const replay = matchTotpStep(secret, code, { timestampMs: at + 20_000 })!;
+    expect(replay).toBe(first); // not strictly newer → a stored-step check refuses it
+    const next = matchTotpStep(secret, generateTotp(secret, { timestampMs: at + 30_000 }), { timestampMs: at + 30_000 })!;
+    expect(next).toBeGreaterThan(first);
   });
 });

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { HIGH_RISK_THRESHOLD } from '@twinid/shared';
 import type { RiskResult } from './risk.js';
@@ -71,11 +71,24 @@ export async function createJob(identityId: string, jobType: string, createdBy: 
   return rows[0]!;
 }
 
-export async function completeJob(jobId: string, status: 'completed' | 'failed', error?: string) {
-  await db
+/**
+ * Finish a job — ONLY from an active (queued/running) state, so a run that ends after
+ * the user cancelled it (or after the reaper failed it) can never overwrite that
+ * terminal status. Returns false when nothing was written.
+ */
+export async function completeJob(
+  jobId: string,
+  status: 'completed' | 'failed',
+  error?: string,
+): Promise<boolean> {
+  const rows = await db
     .update(schema.discoveryJobs)
     .set({ status, completedAt: new Date(), errorMessage: error ?? null, updatedAt: new Date() })
-    .where(eq(schema.discoveryJobs.id, jobId));
+    .where(
+      and(eq(schema.discoveryJobs.id, jobId), inArray(schema.discoveryJobs.status, ['queued', 'running'])),
+    )
+    .returning({ id: schema.discoveryJobs.id });
+  return rows.length > 0;
 }
 
 export async function listJobs(identityId: string) {
@@ -87,12 +100,19 @@ export async function listJobs(identityId: string) {
     .limit(20);
 }
 
-/** Store a lookup's serialized result and mark it completed. */
-export async function setJobResult(jobId: string, resultJson: string) {
-  await db
+/**
+ * Store a lookup's serialized result and mark it completed — only while it is still
+ * active (same cancel-safe rule as completeJob). Returns false if it was cancelled.
+ */
+export async function setJobResult(jobId: string, resultJson: string): Promise<boolean> {
+  const rows = await db
     .update(schema.discoveryJobs)
     .set({ status: 'completed', resultJson, completedAt: new Date(), updatedAt: new Date() })
-    .where(eq(schema.discoveryJobs.id, jobId));
+    .where(
+      and(eq(schema.discoveryJobs.id, jobId), inArray(schema.discoveryJobs.status, ['queued', 'running'])),
+    )
+    .returning({ id: schema.discoveryJobs.id });
+  return rows.length > 0;
 }
 
 /** Current status of a job — used for cooperative cancellation checks mid-scan. */
@@ -223,6 +243,11 @@ export async function insertFinding(f: NewFinding) {
   });
 }
 
+export type FindingSort = 'risk' | 'confidence' | 'newest' | 'oldest';
+export const FINDING_SORTS: readonly FindingSort[] = ['risk', 'confidence', 'newest', 'oldest'];
+export const FINDINGS_DEFAULT_LIMIT = 50;
+export const FINDINGS_MAX_LIMIT = 200;
+
 export interface FindingFilter {
   ownership?: string;
   status?: string;
@@ -231,12 +256,21 @@ export interface FindingFilter {
   minRisk?: number;
   maxRisk?: number;
   sourceType?: string;
+  /** Case-insensitive substring search over title, snippet, source name and URL. */
+  q?: string;
+  sort?: FindingSort;
   limit?: number;
   offset?: number;
 }
 
-export async function listFindings(identityId: string, filter: FindingFilter = {}) {
-  const conds = [eq(schema.findings.identityId, identityId)];
+/** Escape LIKE wildcards so a user's "%" or "_" is matched literally. */
+function likePattern(q: string): string {
+  return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/** WHERE conditions shared by the page query and its total count. */
+function findingConds(identityId: string, filter: FindingFilter): SQL[] {
+  const conds: SQL[] = [eq(schema.findings.identityId, identityId)];
   if (filter.ownership) conds.push(eq(schema.findings.ownershipStatus, filter.ownership as never));
   if (filter.status) conds.push(eq(schema.findings.findingStatus, filter.status as never));
   if (filter.minConfidence !== undefined)
@@ -249,8 +283,48 @@ export async function listFindings(identityId: string, filter: FindingFilter = {
   // type. Filtering in JS after LIMIT dropped matching rows ranked below the cap
   // and there was no pagination at all (audit F37).
   if (filter.sourceType) conds.push(eq(schema.findings.contentType, filter.sourceType));
+  const q = filter.q?.trim();
+  if (q) {
+    const pattern = likePattern(q);
+    const match = or(
+      ilike(schema.findings.title, pattern),
+      ilike(schema.findings.snippet, pattern),
+      ilike(schema.findings.sourceUrl, pattern),
+      ilike(schema.sourceRegistry.sourceName, pattern),
+    );
+    if (match) conds.push(match);
+  }
+  return conds;
+}
 
-  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
+function findingOrder(sort: FindingSort | undefined): SQL[] {
+  // The id tiebreak keeps pagination stable when many findings share a score.
+  switch (sort) {
+    case 'confidence':
+      return [desc(schema.findings.confidenceScore), desc(schema.findings.riskScore), asc(schema.findings.id)];
+    case 'newest':
+      return [desc(schema.findings.discoveredAt), asc(schema.findings.id)];
+    case 'oldest':
+      return [asc(schema.findings.discoveredAt), asc(schema.findings.id)];
+    default:
+      return [desc(schema.findings.riskScore), desc(schema.findings.confidenceScore), asc(schema.findings.id)];
+  }
+}
+
+/** Total findings matching a filter (ignores limit/offset) — for the x-total-count header. */
+export async function countFindings(identityId: string, filter: FindingFilter = {}): Promise<number> {
+  const rows = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(schema.findings)
+    .leftJoin(schema.sourceRegistry, eq(schema.findings.sourceId, schema.sourceRegistry.id))
+    .where(and(...findingConds(identityId, filter)));
+  return Number(rows[0]?.n ?? 0);
+}
+
+export async function listFindings(identityId: string, filter: FindingFilter = {}) {
+  const conds = findingConds(identityId, filter);
+
+  const limit = Math.min(Math.max(filter.limit ?? FINDINGS_DEFAULT_LIMIT, 1), FINDINGS_MAX_LIMIT);
   const offset = Math.max(filter.offset ?? 0, 0);
 
   const rows = await db
@@ -264,7 +338,7 @@ export async function listFindings(identityId: string, filter: FindingFilter = {
     .leftJoin(schema.sourceRegistry, eq(schema.findings.sourceId, schema.sourceRegistry.id))
     .leftJoin(schema.riskScores, eq(schema.riskScores.findingId, schema.findings.id))
     .where(and(...conds))
-    .orderBy(desc(schema.findings.riskScore), desc(schema.findings.confidenceScore))
+    .orderBy(...findingOrder(filter.sort))
     .limit(limit)
     .offset(offset);
 
@@ -399,7 +473,7 @@ const SUPPRESSION_THRESHOLD = 3;
  * finding toggled 3× could arm (and could never disarm). Flipping a finding back to
  * mine lowers the count and can deactivate the rule (audit F36).
  */
-export async function recordNotMine(
+export async function recomputeSuppression(
   identityId: string,
   signalType: string,
   signalValue: string,
@@ -446,6 +520,9 @@ export async function recordNotMine(
   }
 }
 
+/** @deprecated Use recomputeSuppression — it is a recount, valid for any ownership change. */
+export const recordNotMine = recomputeSuppression;
+
 // ── Exposure history ─────────────────────────────────────────────────────────
 
 export async function insertExposure(input: {
@@ -480,15 +557,26 @@ export async function exposureHistory(identityId: string) {
   return rows.reverse();
 }
 
-/** Aggregates for the exposure computation + dashboard summary. */
+/**
+ * Aggregates for the dashboard / score endpoint. `removed` counts VERIFIED removals
+ * only: status `removed` whose latest verification is `verified_removed` — a status a
+ * user (or a stale row) set without verification earns nothing and still counts as
+ * unresolved.
+ */
 export async function findingStats(identityId: string) {
+  const verified = sql`(${schema.findings.findingStatus} = 'removed' and (
+    select v.status from verifications v
+    where v.finding_id = ${schema.findings.id}
+    order by v.checked_at desc limit 1) = 'verified_removed')`;
   const rows = await db
     .select({
       total: sql<number>`count(*)::int`,
-      highRiskConfirmed: sql<number>`count(*) filter (where ${schema.findings.riskScore} >= ${HIGH_RISK_THRESHOLD} and ${schema.findings.ownershipStatus} = 'mine')::int`,
-      unresolved: sql<number>`count(*) filter (where ${schema.findings.findingStatus} in ('new','monitoring','action_pending','action_in_progress'))::int`,
-      removed: sql<number>`count(*) filter (where ${schema.findings.findingStatus} = 'removed')::int`,
+      highRiskConfirmed: sql<number>`count(*) filter (where ${schema.findings.riskScore} >= ${HIGH_RISK_THRESHOLD} and ${schema.findings.ownershipStatus} = 'mine' and not ${verified})::int`,
+      unresolved: sql<number>`count(*) filter (where ${schema.findings.ownershipStatus} <> 'not_mine' and ${schema.findings.findingStatus} <> 'ignored' and not ${verified})::int`,
+      removed: sql<number>`count(*) filter (where ${verified})::int`,
       avgRisk: sql<number>`coalesce(avg(${schema.findings.riskScore}) filter (where ${schema.findings.ownershipStatus} <> 'not_mine'), 0)::int`,
+      confirmedMine: sql<number>`count(*) filter (where ${schema.findings.ownershipStatus} = 'mine' and not ${verified})::int`,
+      needsReview: sql<number>`count(*) filter (where ${schema.findings.ownershipStatus} in ('unreviewed','unsure') and ${schema.findings.findingStatus} <> 'ignored' and not ${verified})::int`,
     })
     .from(schema.findings)
     .where(eq(schema.findings.identityId, identityId));

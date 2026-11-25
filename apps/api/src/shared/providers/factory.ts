@@ -12,6 +12,7 @@ import type {
 import { NoopInfrastructureProvider, ShodanProvider } from './shodan.js';
 import {
   MockAccountDiscoveryProvider,
+  NoopAccountDiscoveryProvider,
   MockBreachProvider,
   MockEmailProvider,
   MockScreenshotProvider,
@@ -23,14 +24,20 @@ import { HibpPasteProvider, NoopPasteProvider } from './hibp-paste.js';
 import { LeakCheckBreachProvider } from './leakcheck.js';
 import { HoleheAccountProvider } from './holehe.js';
 import { EmailRepAccountProvider } from './emailrep.js';
+import { PostmarkEmailProvider, ResendEmailProvider } from './email-http.js';
+import { DisabledScreenshotProvider, HtmlSnapshotProvider } from './page-snapshot.js';
 import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } from './search.js';
 
 /**
  * Resolves the concrete provider implementations from config (§4: "wrap every
- * external dependency behind an internal interface"). MVP ships mock providers;
- * real adapters (SerpAPI/Bing, Browserless/ScrapingBee, HIBP, Postmark/SES) are
- * added here without touching domain code. Singletons so the mock email provider's
- * `sent` buffer is inspectable in tests.
+ * external dependency behind an internal interface"). Real adapters: search
+ * (SerpAPI / Brave / DuckDuckGo), breaches (HIBP / LeakCheck) + HIBP catalogue and
+ * pastes, account discovery (EmailRep / Holehe), email (Postmark / Resend), page
+ * capture (HTML snapshot), infrastructure (Shodan). Mock providers exist for dev, CI
+ * and tests ONLY: config.ts refuses to start a production process on one
+ * (production-guard.ts) and this factory independently refuses to construct one in
+ * production. Singletons so the mock email provider's `sent` buffer is inspectable in
+ * tests.
  */
 
 let searchProvider: SearchProvider | undefined;
@@ -42,11 +49,26 @@ let emailProvider: EmailProvider | undefined;
 let infrastructureProvider: InfrastructureProvider | undefined;
 let accountDiscoveryProvider: AccountDiscoveryProvider | undefined;
 
+/** Second line of defence behind config.ts's boot guard: no mock object in production. */
+function refuseMockInProd(envVar: string): void {
+  if (config.isProd) {
+    throw new Error(`${envVar} resolves to a mock provider, which must not run in production.`);
+  }
+}
+
 /**
- * A provider named in config but with no real adapter yet must NOT silently fall
- * back to mock in production — that would ship fabricated "findings" and route
- * removal/auth emails into an in-memory array with no error (audit F09). Fail loud
- * at first use in prod; in dev, mock is the intended offline behavior.
+ * True when verification can re-check the LIVE page. Findings produced by the mock
+ * search provider point at synthetic URLs, so with it a re-check is only SIMULATED
+ * (dev/CI/demo). A production process can never be in simulated mode: the mock
+ * search provider is refused at boot, and this returns true there regardless.
+ */
+export function supportsLiveVerification(): boolean {
+  return config.isProd || config.providers.search !== 'mock';
+}
+
+/**
+ * Resolve a provider by its configured name. Unknown names never silently fall back
+ * to mock (audit F09), and the mock itself is refused in production.
  */
 function resolveOrFail<T>(
   kind: string,
@@ -56,12 +78,13 @@ function resolveOrFail<T>(
 ): T {
   const factoryFn = implemented[configured];
   if (factoryFn) return factoryFn();
-  if (configured !== 'mock' && config.isProd) {
+  const envVar = `${kind.toUpperCase()}_PROVIDER`;
+  if (configured !== 'mock') {
     throw new Error(
-      `${kind} provider "${configured}" has no implementation. ` +
-        `Set a valid ${kind.toUpperCase()}_PROVIDER or wire the adapter before production use.`,
+      `${envVar}="${configured}" has no implementation. Valid values: ${[...Object.keys(implemented), 'mock (dev/CI only)'].join(', ')}.`,
     );
   }
+  refuseMockInProd(envVar);
   return mock();
 }
 
@@ -96,7 +119,9 @@ export function getScreenshotProvider(): ScreenshotProvider {
       'screenshot',
       config.providers.screenshot,
       {
-        // 'browserless': () => new BrowserlessScreenshotProvider(),
+        // Real capture without a headless browser: SSRF-safe fetch → HTML in object storage.
+        'html-snapshot': () => new HtmlSnapshotProvider(),
+        none: () => new DisabledScreenshotProvider(),
       },
       () => new MockScreenshotProvider(),
     );
@@ -119,6 +144,7 @@ export function getBreachProvider(): BreachProvider {
     } else {
       // No real breach source configured → mock (local dev / CI). Real breach data:
       // BREACH_PROVIDER=leakcheck (free, keyless) or =hibp + HIBP_API_KEY (commercial).
+      refuseMockInProd('BREACH_PROVIDER');
       breachProvider = new MockBreachProvider();
     }
   }
@@ -168,8 +194,21 @@ export function getEmailProvider(): EmailProvider {
       'email',
       config.providers.email,
       {
-        // 'postmark': () => new PostmarkEmailProvider(),
-        // 'ses': () => new SesEmailProvider(),
+        postmark: () => {
+          const token = process.env.POSTMARK_SERVER_TOKEN;
+          if (!token || token === 'CHANGE_ME') {
+            throw new Error('EMAIL_PROVIDER=postmark requires POSTMARK_SERVER_TOKEN.');
+          }
+          return new PostmarkEmailProvider(token, {
+            defaultFrom: config.providers.emailFrom,
+            messageStream: process.env.POSTMARK_MESSAGE_STREAM || undefined,
+          });
+        },
+        resend: () => {
+          const key = process.env.RESEND_API_KEY;
+          if (!key || key === 'CHANGE_ME') throw new Error('EMAIL_PROVIDER=resend requires RESEND_API_KEY.');
+          return new ResendEmailProvider(key, { defaultFrom: config.providers.emailFrom });
+        },
       },
       () => new MockEmailProvider(),
     );
@@ -180,8 +219,7 @@ export function getEmailProvider(): EmailProvider {
 export function getAccountDiscoveryProvider(): AccountDiscoveryProvider {
   if (!accountDiscoveryProvider) {
     if (config.providers.account === 'holehe') {
-      // DEV-REAL: requires the holehe CLI on PATH (or HOLEHE_PATH). Never the default,
-      // so CI/prod images without holehe fall through to the deterministic mock.
+      // Requires the holehe CLI on PATH (or HOLEHE_PATH) — never the default.
       accountDiscoveryProvider = new HoleheAccountProvider(config.providers.holehePath);
     } else if (config.providers.account === 'emailrep') {
       // Pure HTTPS (works in CI/prod when keyed). Free without a key but rate-limited;
@@ -190,7 +228,10 @@ export function getAccountDiscoveryProvider(): AccountDiscoveryProvider {
       accountDiscoveryProvider = new EmailRepAccountProvider(
         key && key !== 'CHANGE_ME' ? key : undefined,
       );
+    } else if (config.providers.account === 'none') {
+      accountDiscoveryProvider = new NoopAccountDiscoveryProvider();
     } else {
+      refuseMockInProd('ACCOUNT_PROVIDER');
       accountDiscoveryProvider = new MockAccountDiscoveryProvider();
     }
   }

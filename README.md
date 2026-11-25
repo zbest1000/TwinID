@@ -27,7 +27,7 @@ apps/
 packages/
   db/             Drizzle schema (full §6 data model) + migrations + broker seed
   shared/         API envelope, confidence engine, risk engine (with tests)
-  jobs/           BullMQ workers (scaffold only — workers not built yet)
+  jobs/           Job contract: queue names + per-queue retry policy (used by the API dispatcher/worker)
 infra/            docker-compose for local Postgres/Redis/OpenSearch/MinIO
 SECURITY.md       disclosure policy, guardrails, legal gates, breach runbook
 ```
@@ -131,9 +131,10 @@ fetches, a fail-fast provider factory, and health/readiness + graceful shutdown.
 - **Real search / screenshot / email providers** — mock-only today. The factory throws
   in production rather than silently mocking, but no real adapter exists yet for these
   three (HIBP breach data and Shodan OSINT are the two live integrations).
-- **Async workers + scheduler** — discovery runs synchronously in the request path;
-  `packages/jobs` is scaffold-only, so weekly monitoring and the weekly digest run
-  on demand, not on a schedule.
+- **Scheduling** — recurring sweeps (weekly monitoring re-scan, weekly digest,
+  re-listing detector, account purge, source health) run from the BullMQ worker in
+  `JOBS_MODE=redis` (`pnpm --filter @twinid/api worker`) and from an in-process
+  scheduler in the API in `JOBS_MODE=inline` (`INLINE_SCHEDULER=false` disables it).
 - **S3 binary evidence** — evidence today is hashed, timestamped URL/note records; no
   binary upload to object storage yet (MinIO is provisioned in compose but unused).
 - **Real Stripe keys** — billing is a stub gateway (no SDK installed, no real checkout,

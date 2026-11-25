@@ -14,7 +14,9 @@ import { config } from './config.js';
 import { GuardrailViolation } from './shared/guardrails.js';
 import { AppError } from './shared/http/errors.js';
 import { authPlugin } from './shared/authz/plugin.js';
-import { registerJobProcessors } from './shared/jobs/processors.js';
+import { dispatcher } from './shared/jobs/dispatcher.js';
+import { registerJobProcessors, scheduledSweeps } from './shared/jobs/processors.js';
+import { startInlineScheduler, type InlineScheduler } from './shared/jobs/inline-scheduler.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIdentityRoutes } from './modules/identity/identity.routes.js';
 import { registerConsentRoutes } from './modules/consent/consent.routes.js';
@@ -143,8 +145,32 @@ export async function buildServer() {
   return app;
 }
 
+/**
+ * Inline mode has no worker process, so the API itself ticks the recurring sweeps
+ * (monitoring, weekly digest, re-listing, purge, source health). Started only from
+ * the real entrypoint — never from buildServer(), so tests/smoke stay timer-free.
+ * In redis mode the worker owns scheduling and this returns null.
+ */
+function startSchedulerIfInline(logger: {
+  info: (o: unknown, m?: string) => void;
+  error: (o: unknown, m?: string) => void;
+}): InlineScheduler | null {
+  if (config.jobs.mode !== 'inline' || !config.jobs.inlineScheduler) return null;
+  const sweeps = scheduledSweeps();
+  return startInlineScheduler({
+    sweeps: sweeps.map((s) => ({ name: s.queue, everyMs: s.everyMs })),
+    run: (name) => {
+      const sweep = sweeps.find((s) => s.queue === name);
+      if (!sweep) throw new Error(`Unknown scheduled sweep "${name}"`);
+      return dispatcher.dispatch(sweep.queue, {});
+    },
+    logger,
+  });
+}
+
 async function main() {
   const app = await buildServer();
+  let scheduler: InlineScheduler | null = null;
 
   // Graceful shutdown: stop accepting new connections and drain in-flight
   // requests before the process exits, so a rolling deploy / SIGTERM doesn't
@@ -155,8 +181,9 @@ async function main() {
       if (shuttingDown) return;
       shuttingDown = true;
       app.log.info({ signal }, 'shutting down');
-      app
-        .close()
+      // Stop scheduling first (no new sweeps; brief wait for one in flight), then drain HTTP.
+      Promise.resolve(scheduler?.stop())
+        .then(() => app.close())
         .then(() => process.exit(0))
         .catch((err) => {
           app.log.error(err, 'error during shutdown');
@@ -166,6 +193,10 @@ async function main() {
   }
 
   await app.listen({ port: config.port, host: '0.0.0.0' });
+  scheduler = startSchedulerIfInline({
+    info: (o, m) => app.log.info(o, m),
+    error: (o, m) => app.log.error(o, m),
+  });
 }
 
 // Run only when this file is the process entrypoint. Compare resolved URLs so it

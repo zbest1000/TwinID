@@ -13,7 +13,7 @@ Docker containers on a managed platform — **AWS ECS/Fargate or Render** — in
 | API (`apps/api`) | ECS Fargate service / Render web service — image from `apps/api/Dockerfile` |
 | Web (`apps/web`) | ECS Fargate service / Render web service — image from `apps/web/Dockerfile` |
 | Postgres | Managed Postgres 16 **with pgvector** (RDS PG16 supports it; `db:migrate` runs `CREATE EXTENSION vector` and `uuid-ossp`, which the default RDS master user may run) |
-| Redis | Managed Redis 7 (ElastiCache / Render Redis). **Not yet consumed by the API** — BullMQ workers (`packages/jobs`) are still to be built. Provision when they land. |
+| Redis | Managed Redis 7 (ElastiCache / Render Redis). Required only when `JOBS_MODE=redis`: the API enqueues to BullMQ and the worker (`apps/api/src/worker.ts`) consumes the queues and schedules the recurring sweeps. With the default `JOBS_MODE=inline` the API runs jobs and sweeps in-process and Redis is unused. |
 | Object storage | S3 (screenshots + evidence; server-side encryption). Not yet wired — MinIO in local compose is a placeholder for later milestones. |
 | Search index | OpenSearch — later milestone; not required to run M1. |
 | Email | Transactional ESP (Postmark/SES). **No real adapter exists yet** — see Launch blockers. |

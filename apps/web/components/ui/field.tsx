@@ -17,7 +17,7 @@ export const Field = React.forwardRef<HTMLInputElement, FieldProps>(
       .join(' ');
     return (
       <div className={cn('space-y-1.5', className)}>
-        <label htmlFor={id} className="block text-sm font-medium text-foreground">
+        <label htmlFor={id} className="block text-13 font-medium text-foreground">
           {label}
         </label>
         <Input
@@ -28,12 +28,13 @@ export const Field = React.forwardRef<HTMLInputElement, FieldProps>(
           {...props}
         />
         {hint && !error && (
-          <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          <p id={`${id}-hint`} className="text-xs text-subtle-foreground">
             {hint}
           </p>
         )}
         {error && (
-          <p id={`${id}-error`} className="text-xs font-medium text-destructive">
+          <p id={`${id}-error`} className="flex items-start gap-1.5 text-xs font-medium text-critical">
+            <span aria-hidden className="text-[9px] leading-4">◆</span>
             {error}
           </p>
         )}
@@ -42,3 +43,36 @@ export const Field = React.forwardRef<HTMLInputElement, FieldProps>(
   },
 );
 Field.displayName = 'Field';
+
+/** Label + hint/error wrapper for controls that are not a plain <Input> (Select, Textarea…). */
+export function FieldGroup({
+  label,
+  htmlFor,
+  hint,
+  error,
+  className,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  hint?: string;
+  error?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={cn('space-y-1.5', className)}>
+      <label htmlFor={htmlFor} className="block text-13 font-medium text-foreground">
+        {label}
+      </label>
+      {children}
+      {hint && !error && <p className="text-xs text-subtle-foreground">{hint}</p>}
+      {error && (
+        <p role="alert" className="flex items-start gap-1.5 text-xs font-medium text-critical">
+          <span aria-hidden className="text-[9px] leading-4">◆</span>
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

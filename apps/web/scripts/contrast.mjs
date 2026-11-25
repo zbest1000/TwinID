@@ -1,26 +1,41 @@
 /**
- * WCAG contrast harness for the "Quiet Confidence" tokens.
+ * WCAG contrast harness for the TwinID tokens, both themes.
  *
- * Verifies that every text/background pair actually used in the UI meets WCAG AA
- * (4.5:1 for normal text, 3:1 for large/graphical). Tokens are alpha-blended onto
- * their real base (badges use e.g. `bg-success/15` over a white card) before the
- * ratio is computed, because alpha changes the effective background.
+ * Reads the token blocks straight out of app/globals.css (between the
+ * `tokens:<theme>:start/end` markers) so the values can never drift from the CSS.
  *
- * Run: node apps/web/scripts/contrast.mjs   (exit 1 if any normal-text pair < 4.5)
+ * Checks, per theme:
+ *  - the three text tiers and the accent ≥ 4.5:1 on every surface
+ *  - every severity colour ≥ 4.5:1 on every surface and on its own -soft tint
+ *  - solid buttons (primary / destructive / success) ≥ 4.5:1
+ *  - the control border ≥ 3:1 on every surface (WCAG 1.4.11)
+ *  - the two light blocks (media query + [data-theme]) are identical
+ *
+ * Run: node apps/web/scripts/contrast.mjs   (exit 1 on any failure)
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
-// --- colour math ---------------------------------------------------------------
-function hslToRgb(h, s, l) {
+const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../app/globals.css'), 'utf8');
+
+function block(name) {
+  const m = css.match(new RegExp(`/\\* tokens:${name}:start \\*/([\\s\\S]*?)/\\* tokens:${name}:end \\*/`));
+  if (!m) throw new Error(`globals.css: token block "${name}" not found`);
+  const out = {};
+  for (const d of m[1].matchAll(/--([a-z0-9-]+):\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%/g)) {
+    out[d[1]] = [Number(d[2]), Number(d[3]), Number(d[4])];
+  }
+  return out;
+}
+
+function hslToRgb([h, s, l]) {
   s /= 100;
   l /= 100;
   const k = (n) => (n + h / 30) % 12;
   const a = s * Math.min(l, 1 - l);
   const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
   return [f(0), f(8), f(4)].map((v) => Math.round(v * 255));
-}
-// Composite a foreground (with alpha) over an opaque background → opaque rgb.
-function over(fg, bg, alpha) {
-  return fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
 }
 function relLum([r, g, b]) {
   const lin = [r, g, b].map((c) => {
@@ -30,84 +45,56 @@ function relLum([r, g, b]) {
   return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
 }
 function ratio(fg, bg) {
-  const a = relLum(fg) + 0.05;
-  const b = relLum(bg) + 0.05;
-  return (Math.max(a, b) / Math.min(a, b));
+  const a = relLum(hslToRgb(fg)) + 0.05;
+  const b = relLum(hslToRgb(bg)) + 0.05;
+  return Math.max(a, b) / Math.min(a, b);
 }
 
-// --- tokens (mirror globals.css) ----------------------------------------------
-const T = {
-  background: [240, 6, 98],
-  foreground: [240, 7, 9],
-  card: [0, 0, 100],
-  muted: [240, 5, 96],
-  mutedForeground: [240, 4, 40],
-  primary: [174, 82, 26],
-  primarySoft: [174, 52, 96],
-  secondary: [240, 7, 11],
-  destructive: [358, 70, 46],
-  success: [152, 58, 28],
-  warning: [36, 92, 46],
-  warningForeground: [33, 90, 31],
-  white: [0, 0, 100],
+// Foregrounds that are NOT in the parsed blocks (declared as aliases in globals.css).
+const EXTRA = {
+  dark: { 'destructive-foreground': [5, 60, 8], 'success-foreground': [99, 50, 8] },
+  light: { 'destructive-foreground': [0, 0, 100], 'success-foreground': [0, 0, 100] },
 };
-const rgb = (t) => hslToRgb(t[0], t[1], t[2]);
 
-// Each check: label, foreground token, base token, alpha of an overlay tone on the
-// base (1 = opaque base), and the minimum ratio required (4.5 normal / 3 large).
-const checks = [
-  // badges (text-xs = normal text → 4.5)
-  ['badge neutral  (muted-fg / muted)', T.mutedForeground, T.muted, 1, 4.5],
-  ['badge primary  (primary / primary@.10 on card)', T.primary, T.card, 0.1, 4.5, T.primary],
-  ['badge success  (success / success@.15 on card)', T.success, T.card, 0.15, 4.5, T.success],
-  ['badge warning  (warning-fg / warning@.15 on card)', T.warningForeground, T.card, 0.15, 4.5, T.warning],
-  ['badge danger   (destructive / destructive@.10 on card)', T.destructive, T.card, 0.1, 4.5, T.destructive],
-  // sidebar
-  ['sidebar group label (muted-fg, solid, on card)', T.mutedForeground, T.card, 1, 4.5],
-  ['sidebar inactive item (muted-fg on card)', T.mutedForeground, T.card, 1, 4.5],
-  ['active nav (primary on primary-soft)', T.primary, T.primarySoft, 1, 4.5],
-  // misc
-  ['body muted text (muted-fg on background)', T.mutedForeground, T.background, 1, 4.5],
-  ['inline success text (success on card)', T.success, T.card, 1, 4.5],
-  ['dashboard warning text (warning-fg on card)', T.warningForeground, T.card, 1, 4.5],
-  ['primary button (white on primary)', T.white, T.primary, 1, 4.5],
-  ['destructive button (white on destructive)', T.white, T.destructive, 1, 4.5],
-  ['secondary button (white on secondary)', T.white, T.secondary, 1, 4.5],
-];
+const SURFACES = ['background', 'surface-1', 'surface-2', 'surface-3'];
+const TEXT = ['foreground', 'muted-foreground', 'subtle-foreground', 'primary'];
+const SEVERITY = ['critical', 'high', 'medium', 'low', 'resolved'];
 
 let failed = 0;
-console.log('PAIR'.padEnd(52), 'RATIO', ' AA');
-for (const [label, fgT, baseT, alpha, min, toneT, fgAlpha] of checks) {
-  const base = rgb(baseT);
-  const bg = toneT ? over(rgb(toneT), base, alpha) : base;
-  const fg = fgAlpha ? over(rgb(fgT), bg, fgAlpha) : rgb(fgT);
+function check(label, fg, bg, min) {
   const r = ratio(fg, bg);
   const ok = r >= min;
   if (!ok) failed++;
-  console.log(label.padEnd(52), r.toFixed(2).padStart(5), ok ? ' ✓' : ` ✗ (<${min})`);
+  console.log('  ' + label.padEnd(46), r.toFixed(2).padStart(5), ok ? ' ok' : ` FAIL (<${min})`);
 }
 
-// --- solver: for a fg token on a given (toned) bg, find the darkest-but-minimal L
-// that reaches 4.5:1, keeping hue/sat. Helps pick corrected token values. ---------
-function solve(name, fgT, baseT, alpha, toneT, min = 4.5) {
-  const base = rgb(baseT);
-  const bg = toneT ? over(rgb(toneT), base, alpha) : base;
-  for (let l = fgT[2]; l >= 0; l--) {
-    const fg = hslToRgb(fgT[0], fgT[1], l);
-    if (ratio(fg, bg) >= min) {
-      return `${name}: L ${fgT[2]}% → ${l}% (ratio ${ratio(fg, bg).toFixed(2)})`;
-    }
+const themes = { dark: block('dark'), light: block('light') };
+
+for (const [name, T] of Object.entries(themes)) {
+  console.log(`\n${name.toUpperCase()}`);
+  const X = { ...T, ...EXTRA[name] };
+  for (const fg of TEXT) for (const bg of SURFACES) check(`text ${fg} on ${bg}`, X[fg], X[bg], 4.5);
+  for (const s of SEVERITY) {
+    for (const bg of SURFACES) check(`severity ${s} on ${bg}`, X[s], X[bg], 4.5);
+    check(`severity ${s} on ${s}-soft`, X[s], X[`${s}-soft`], 4.5);
   }
-  return `${name}: no L reaches ${min}`;
+  check('primary on primary-soft', X.primary, X['primary-soft'], 4.5);
+  check('foreground on primary-soft', X.foreground, X['primary-soft'], 4.5);
+  check('button primary (primary-foreground on primary)', X['primary-foreground'], X.primary, 4.5);
+  check('button destructive (fg on critical)', X['destructive-foreground'], X.critical, 4.5);
+  check('solid success (fg on resolved)', X['success-foreground'], X.resolved, 4.5);
+  for (const bg of SURFACES) check(`control border on ${bg}`, X.control, X[bg], 3);
+  for (const bg of SURFACES) check(`focus ring on ${bg}`, X.ring, X[bg], 3);
 }
-console.log('\nSUGGESTED CORRECTIONS (darken fg L until AA):');
-console.log(' ', solve('success text', T.success, T.card, 0.15, T.success));
-console.log(' ', solve('danger text', T.destructive, T.card, 0.1, T.destructive));
-console.log(' ', solve('inline success on white', T.success, T.card, 1, null));
-console.log(' ', solve('muted-fg on card (sidebar)', T.mutedForeground, T.card, 1, null));
+
+// The light palette is declared twice; both copies must match.
+const a = JSON.stringify(block('light'));
+const b = JSON.stringify(block('light-attr'));
+console.log('\nlight blocks identical'.padEnd(49), a === b ? '       ok' : '       FAIL');
+if (a !== b) failed++;
 
 if (failed) {
-  console.log(`\n${failed} pair(s) fail AA.`);
+  console.log(`\n${failed} check(s) failed.`);
   process.exit(1);
 }
-console.log('\nAll pairs pass AA.');
+console.log('\nAll pairs pass.');

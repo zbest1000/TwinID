@@ -434,3 +434,54 @@ export const accountApi = {
   cancelDeletion: (input: { email: string; password: string; totp?: string }) =>
     api.post<DeletionCancelResult>('/account/delete/cancel', input),
 };
+
+// ── Auth helpers ─────────────────────────────────────────────────────────────
+
+export const authApi = {
+  /**
+   * Re-send the email-verification link to the signed-in user.
+   * NOTE: the API route does not exist yet (apps/api/src/modules/auth/auth.routes.ts
+   * has only POST /auth/email/verify). Until it lands this rejects with an ApiError
+   * and the shell banner says so plainly. Path agreed here so wiring is one line.
+   */
+  resendVerification: () => api.post<{ ok: boolean }>('/auth/email/verify/resend'),
+  logout: () => api.post<unknown>('/auth/logout'),
+};
+
+// ── Full scan (background job) ───────────────────────────────────────────────
+// POST /discover/start answers 202 { jobId, status: 'queued' }; poll
+// GET /discover/jobs/:id for REAL progress counts and, when done, the summary.
+// A 409 `scan_in_progress` carries the running job's id in error.details.jobId.
+
+export interface ScanHandle {
+  jobId: string;
+  status: string;
+}
+
+export interface ScanProgress {
+  checked: number;
+  total: number;
+  currentSource: string | null;
+  found: number;
+}
+
+export interface ScanJobView {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  progress: ScanProgress | null;
+  summary: ScanSummary | null;
+  error: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export const scanApi = {
+  start: () => api.post<ScanHandle>('/discover/start'),
+  status: (jobId: string) => api.get<ScanJobView>(`/discover/jobs/${encodeURIComponent(jobId)}`),
+  cancel: (jobId: string) =>
+    api.post<{ cancelled: boolean; status: string }>(`/discover/jobs/${encodeURIComponent(jobId)}/cancel`),
+};
+
+/** Fired on `window` when data behind the open page changed elsewhere (e.g. a scan
+ *  started from the command palette). Pages may listen and refetch. */
+export const DATA_CHANGED_EVENT = 'twinid:data-changed';

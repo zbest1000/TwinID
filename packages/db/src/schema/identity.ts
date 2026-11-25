@@ -28,6 +28,9 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash'), // null if passkey-only
   mfaEnabled: boolean('mfa_enabled').default(false).notNull(),
   mfaSecret: text('mfa_secret'), // [ENC]
+  // Last accepted TOTP time-step (RFC 6238 §5.2): a code is single-use — any code at
+  // or before this step is rejected, so an observed code can't be replayed in-window.
+  mfaLastStep: integer('mfa_last_step'),
   role: roleEnum('role').default('owner').notNull(),
   accountStatus: accountStatusEnum('account_status').default('active').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),

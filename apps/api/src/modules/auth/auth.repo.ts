@@ -1,7 +1,8 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { encryptField, decryptField } from '../../shared/crypto/field-encryption.js';
 import { hashToken } from '../../shared/auth/tokens.js';
+import { matchTotpStep } from '../../shared/auth/totp.js';
 
 /**
  * All DB access for the auth module. Per the repository rules, the [ENC] field
@@ -86,7 +87,8 @@ export async function setPasswordHash(userId: string, passwordHash: string): Pro
 export async function setMfaSecret(userId: string, plaintextSecret: string): Promise<void> {
   await db
     .update(schema.users)
-    .set({ mfaSecret: encryptField(plaintextSecret), updatedAt: new Date() })
+    // A new secret starts a new code sequence: forget the last accepted step.
+    .set({ mfaSecret: encryptField(plaintextSecret), mfaLastStep: null, updatedAt: new Date() })
     .where(eq(schema.users.id, userId));
 }
 
@@ -98,6 +100,33 @@ export async function getMfaSecret(userId: string): Promise<string | null> {
     .limit(1);
   const enc = rows[0]?.mfaSecret;
   return enc ? decryptField(enc) : null;
+}
+
+/**
+ * Verify a TOTP code AND consume it, so the same code (or an older one) can never be
+ * accepted again — closing the replay window (a code observed in transit or over a
+ * shoulder stayed valid for up to ~90s and for any number of logins).
+ *
+ * The consume is one conditional UPDATE: it only succeeds if the matched time-step is
+ * strictly newer than the last accepted one, so two concurrent requests presenting
+ * the same code cannot both pass.
+ */
+export async function verifyAndConsumeTotp(userId: string, code: string): Promise<boolean> {
+  const secret = await getMfaSecret(userId);
+  if (!secret) return false;
+  const step = matchTotpStep(secret, code);
+  if (step === null) return false;
+  const rows = await db
+    .update(schema.users)
+    .set({ mfaLastStep: step, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.users.id, userId),
+        or(isNull(schema.users.mfaLastStep), lt(schema.users.mfaLastStep, step)),
+      ),
+    )
+    .returning({ id: schema.users.id });
+  return rows.length > 0;
 }
 
 export async function enableMfa(userId: string): Promise<void> {

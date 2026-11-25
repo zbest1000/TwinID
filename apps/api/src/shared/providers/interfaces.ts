@@ -24,6 +24,10 @@ export interface ScreenshotResult {
   storageUrl: string; // where the captured image was stored (encrypted bucket)
   hash: string; // sha256 of the image bytes
   capturedAt: string; // ISO
+  /** false when nothing was captured (page unreachable / capture disabled). Absent = captured. */
+  captured?: boolean;
+  /** What the stored artefact actually is. */
+  kind?: 'image' | 'html_snapshot' | 'none';
 }
 
 export interface ScreenshotProvider {

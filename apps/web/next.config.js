@@ -48,6 +48,10 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // @twinid/shared ships TypeScript source (main: src/index.ts). The web app imports
+  // only the dependency-free band definitions (`@twinid/shared/src/bands`), which
+  // Next must transpile like first-party code.
+  transpilePackages: ['@twinid/shared'],
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

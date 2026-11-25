@@ -1,24 +1,38 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+/*
+ * Dashboard — FOUNDATION PASS ONLY. This page was converted just far enough to prove
+ * the design system (PageHeader, ScoreRing, Kpi, SeverityBadge, ConfidenceMeter,
+ * ProgressBar, Sparkline, Card tones). The page engineer owns the full rebuild.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth-context';
 import {
   api,
   ApiError,
+  DATA_CHANGED_EVENT,
+  scanApi,
   type ConsentState,
   type ExposureScore,
   type Finding,
   type IdentitySnapshot,
-  type RiskBand,
+  type ScanProgress,
   type ScanSummary,
 } from '../../lib/api';
-import { Button, buttonClasses } from '../../components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
-import { Badge } from '../../components/ui/badge';
+import { scoreBandFor, severityForFinding } from '../../lib/severity';
 import { Alert } from '../../components/ui/alert';
+import { Button, buttonClasses } from '../../components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
+import { ConfidenceMeter } from '../../components/ui/confidence-meter';
+import { EmptyState } from '../../components/ui/empty-state';
+import { Kpi } from '../../components/ui/kpi';
+import { PageHeader } from '../../components/ui/page-header';
+import { ProgressBar } from '../../components/ui/progress-bar';
+import { ScoreRing } from '../../components/ui/score-ring';
+import { SeverityBadge } from '../../components/ui/severity-badge';
 import { LoadingRows } from '../../components/ui/skeleton';
-import { cn } from '../../lib/utils';
+import { Sparkline } from '../../components/ui/sparkline';
 
 interface Step {
   label: string;
@@ -28,12 +42,12 @@ interface Step {
   detail: string;
 }
 
-const RISK_TONE: Record<RiskBand, 'danger' | 'warning' | 'neutral'> = {
-  high: 'danger',
-  moderate: 'warning',
-  low: 'neutral',
-};
-const RISK_LABEL: Record<RiskBand, string> = { high: 'High', moderate: 'Moderate', low: 'Low' };
+interface HistoryPoint {
+  score: number;
+  computedAt: string;
+}
+
+const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -41,117 +55,193 @@ export default function Dashboard() {
   const [consentCount, setConsentCount] = useState(0);
   const [firstName, setFirstName] = useState<string | null>(null);
   const [exposure, setExposure] = useState<ExposureScore | null>(null);
+  const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [recent, setRecent] = useState<Finding[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanResult, setScanResult] = useState<ScanSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const alive = useRef(true);
 
-  // Fetch failures surface as an error Alert instead of pristine-looking zeros (F54).
+  // Fetch failures surface as an error Alert instead of pristine-looking zeros.
   const refresh = useCallback(async () => {
     if (!user.emailVerified) {
       setLoading(false);
       return;
     }
-    const [identities, consents, exposureScore, findings] = await Promise.allSettled([
+    const [identities, consents, exposureScore, findings, hist] = await Promise.allSettled([
       api.get<IdentitySnapshot[]>('/identities'),
       api.get<ConsentState[]>('/consent'),
       api.get<ExposureScore>('/exposure/score'),
       api.get<Finding[]>('/findings'),
+      api.get<HistoryPoint[]>('/exposure/history'),
     ]);
     if (identities.status === 'fulfilled') {
       setSignals(identities.value[0]?.signalCount ?? 0);
       setFirstName(
-        identities.value[0]?.identity?.preferredName ||
-          identities.value[0]?.identity?.legalFirstName ||
-          null,
+        identities.value[0]?.identity?.preferredName || identities.value[0]?.identity?.legalFirstName || null,
       );
     }
-    if (consents.status === 'fulfilled') {
-      setConsentCount(consents.value.filter((x) => x.granted).length);
-    }
+    if (consents.status === 'fulfilled') setConsentCount(consents.value.filter((x) => x.granted).length);
     if (exposureScore.status === 'fulfilled') setExposure(exposureScore.value);
-    if (findings.status === 'fulfilled') setRecent(findings.value.slice(0, 7));
+    if (findings.status === 'fulfilled' && Array.isArray(findings.value)) setRecent(findings.value.slice(0, 6));
+    // History is optional decoration: a failure here is not worth an error banner.
+    if (hist.status === 'fulfilled' && Array.isArray(hist.value)) setHistory(hist.value);
     const firstFailure = [identities, consents, exposureScore, findings].find(
       (r): r is PromiseRejectedResult => r.status === 'rejected',
     );
-    if (firstFailure) {
-      setLoadError(
-        firstFailure.reason instanceof ApiError
+    setLoadError(
+      firstFailure
+        ? firstFailure.reason instanceof ApiError
           ? firstFailure.reason.message
-          : 'Some of your dashboard data could not be loaded. Refresh to try again.',
-      );
-    } else {
-      setLoadError(null);
-    }
+          : 'Some of your dashboard data could not be loaded. Refresh to try again.'
+        : null,
+    );
     setLoading(false);
   }, [user.emailVerified]);
 
   useEffect(() => {
+    alive.current = true;
     void refresh();
+    const onChanged = () => void refresh();
+    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
+    return () => {
+      alive.current = false;
+      window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
+    };
   }, [refresh]);
 
   const steps: Step[] = [
     { label: 'Verify your email', done: user.emailVerified, href: '/app', cta: 'Check inbox', detail: 'Confirm your address to unlock scans.' },
-    { label: 'Build your identity profile', done: signals >= 3, href: '/app/identity', cta: 'Add details', detail: `${signals} of 3 signals added.` },
-    { label: 'Choose what to scan', done: consentCount > 0, href: '/app/consent', cta: 'Set consent', detail: 'Nothing is scanned without consent.' },
-    { label: 'Add a second factor', done: user.mfaEnabled, href: '/app/security', cta: 'Enable MFA', detail: 'Authenticator app or passkey.' },
+    { label: 'Build your identity profile', done: signals >= 3, href: '/app/identity', cta: 'Add details', detail: `${Math.min(signals, 3)} of 3 details added.` },
+    { label: 'Choose what to scan', done: consentCount > 0, href: '/app/consent', cta: 'Set consent', detail: 'Nothing is scanned without your consent.' },
+    { label: 'Add a second factor', done: user.mfaEnabled, href: '/app/security', cta: 'Turn on', detail: 'Authenticator app or passkey.' },
   ];
   const completed = steps.filter((s) => s.done).length;
-  const pct = Math.round((completed / steps.length) * 100);
   const canScan = signals >= 3 && consentCount > 0;
   const onboarding = completed < steps.length;
+
+  /** Follow a scan job to the end. Progress numbers are the API's real source counts. */
+  async function follow(jobId: string) {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (!alive.current) return;
+      const job = await scanApi.status(jobId);
+      if (job.progress) setProgress(job.progress);
+      if (job.status === 'completed') {
+        setScanResult(job.summary);
+        return;
+      }
+      if (job.status === 'failed') throw new ApiError('scan_failed', job.error ?? 'The scan failed. Please try again.');
+      if (job.status === 'cancelled') return;
+    }
+  }
 
   async function runScan() {
     setScanning(true);
     setError(null);
     setScanResult(null);
+    setProgress(null);
     try {
-      const summary = await api.post<ScanSummary>('/discover/start');
-      setScanResult(summary);
+      const started = (await scanApi.start()) as unknown as Partial<ScanSummary> & { jobId?: string; status?: string };
+      if (typeof started.found === 'number') setScanResult(started as ScanSummary); // legacy inline response
+      else if (started.jobId) await follow(started.jobId);
       await refresh();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Scan failed. Please try again.');
+      const runningId =
+        e instanceof ApiError && e.code === 'scan_in_progress'
+          ? (e.details as { jobId?: string } | undefined)?.jobId
+          : undefined;
+      if (runningId) {
+        try {
+          await follow(runningId);
+          await refresh();
+        } catch (inner) {
+          setError(inner instanceof ApiError ? inner.message : 'The scan failed. Please try again.');
+        }
+      } else {
+        setError(e instanceof ApiError ? e.message : 'The scan did not start. Please try again.');
+      }
     } finally {
-      setScanning(false);
+      if (alive.current) {
+        setScanning(false);
+        setProgress(null);
+      }
     }
   }
 
   const score = exposure?.score ?? null;
-  const scoreTone = score === null ? 'neutral' : score >= 70 ? 'success' : score >= 40 ? 'warning' : 'danger';
+  const band = score === null ? null : scoreBandFor(score);
   const t = exposure?.totals;
+  const first = history[0];
+  const last = history[history.length - 1];
+  const components: Array<[string, number | null | undefined]> = [
+    ['Privacy', exposure?.privacyComponent],
+    ['Security', exposure?.securityComponent],
+    ['Reputation', exposure?.reputationComponent],
+  ];
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {firstName ? `Welcome back, ${firstName}` : 'Welcome to TwinID'}
-          </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {onboarding
-              ? 'A few quick steps and your first scan will be accurate and consent-gated.'
-              : 'Your digital footprint at a glance.'}
-          </p>
-        </div>
-        <Button onClick={runScan} loading={scanning} disabled={!canScan}>
-          {score === null ? 'Run your first scan' : 'Run scan again'}
-        </Button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title={firstName ? `Welcome back, ${firstName}` : 'Welcome to TwinID'}
+        description={
+          onboarding
+            ? 'A few steps to go. Each one makes your scan more accurate.'
+            : 'Your footprint at a glance. The score counts only findings you confirmed are yours.'
+        }
+        actions={
+          <Button variant={score === null ? 'primary' : 'outline'} onClick={runScan} loading={scanning} disabled={!canScan}>
+            {scanning ? 'Scanning' : score === null ? 'Run your first scan' : 'Run scan'}
+          </Button>
+        }
+      />
 
       {loadError && (
-        <Alert tone="error" title="Some data failed to load">
+        <Alert tone="error" title="Some data did not load" action={<Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>}>
           {loadError}
         </Alert>
       )}
       {error && <Alert tone="error">{error}</Alert>}
+
+      {scanning && (
+        <Card>
+          <CardContent className="space-y-2 pt-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-sm font-medium">
+                {progress && progress.total > 0 ? (
+                  <>
+                    <span className="font-mono">{progress.checked}</span> of{' '}
+                    <span className="font-mono">{progress.total}</span> sources checked
+                  </>
+                ) : (
+                  'Starting the scan'
+                )}
+              </p>
+              {progress?.currentSource && <p className="truncate text-xs text-subtle-foreground">Checking {progress.currentSource}</p>}
+            </div>
+            {progress && progress.total > 0 && (
+              <ProgressBar
+                value={progress.checked}
+                max={progress.total}
+                label="Scan progress"
+                valueText={`${progress.checked} of ${progress.total} sources checked`}
+                size="lg"
+              />
+            )}
+            <p className="text-xs text-subtle-foreground">You can leave this page; the scan keeps running.</p>
+          </CardContent>
+        </Card>
+      )}
+
       {scanResult && (
-        <Alert tone="success" title={`Scan complete — ${scanResult.found} findings`}>
-          {(scanResult.byBand.very_high ?? 0) + (scanResult.byBand.high ?? 0)} high-confidence matches.{' '}
-          {scanResult.suppressed > 0 && `Hid ${scanResult.suppressed} likely-false matches. `}
-          <Link href="/app/findings" className="font-medium underline">
-            Review them →
+        <Alert tone="success" title={`Scan finished: ${scanResult.found} findings`}>
+          {(scanResult.byBand?.very_high ?? 0) + (scanResult.byBand?.high ?? 0)} are very likely you.{' '}
+          {scanResult.suppressed > 0 && `We hid ${scanResult.suppressed} that are probably someone else. `}
+          <Link href="/app/findings" className="font-medium text-primary underline underline-offset-[3px]">
+            Review them
           </Link>
         </Alert>
       )}
@@ -163,186 +253,173 @@ export default function Dashboard() {
         </>
       ) : (
         <>
-      {/* KPI row */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Exposure score" value={score ?? '—'} suffix={score !== null ? '/100' : undefined} bar={score} barTone={scoreTone} />
-        <Kpi label="Findings" value={t?.total ?? 0} />
-        <Kpi label="High risk (yours)" value={t?.highRiskConfirmed ?? 0} accent={(t?.highRiskConfirmed ?? 0) > 0 ? 'danger' : undefined} />
-        <Kpi label="Removed" value={t?.removed ?? 0} accent={(t?.removed ?? 0) > 0 ? 'success' : undefined} />
-      </div>
+          <div className="grid grid-cols-12 gap-3">
+            {/* The one hero panel: raised surface, no border. */}
+            <Card tone="raised" className="col-span-12 lg:col-span-7">
+              <CardHeader>
+                <CardTitle variant="label">Protection score</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid items-center gap-5 sm:grid-cols-[148px_minmax(0,1fr)]">
+                  <ScoreRing score={score} />
+                  <div className="min-w-0">
+                    {band ? (
+                      <>
+                        <p className="text-base font-semibold">{band.label}</p>
+                        <p className="mt-0.5 text-sm text-muted-foreground">{band.description} Higher is better.</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-base font-semibold">No score yet</p>
+                        <p className="mt-0.5 text-sm text-muted-foreground">Run a scan and we will calculate it from what we find.</p>
+                      </>
+                    )}
+                    {score !== null && (
+                      <dl className="mt-3 grid gap-2">
+                        {components.map(([label, v]) => (
+                          <div key={label} className="grid grid-cols-[minmax(0,1fr)_84px_28px] items-center gap-2.5 text-13 text-muted-foreground">
+                            <dt>{label}</dt>
+                            <dd className="contents">
+                              <ProgressBar value={v ?? 0} label={`${label} component`} tone="neutral" size="sm" />
+                              <span className="text-right font-mono text-xs text-foreground">{v ?? '—'}</span>
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-subtle-foreground">
+                  The score is one signal. It cannot see sources we could not reach.
+                </p>
+              </CardContent>
+            </Card>
 
-      {/* Main grid */}
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Card className="min-w-0 xl:col-span-2">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle>Recent findings</CardTitle>
-              <Link href="/app/findings" className={buttonClasses('outline', 'sm')}>
-                View all
-              </Link>
-            </div>
-            <CardDescription>Highest-risk first.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
+            {onboarding ? (
+              <Card className="col-span-12 lg:col-span-5">
+                <CardHeader
+                  action={
+                    <span className="font-mono text-xs text-subtle-foreground">
+                      {completed} of {steps.length}
+                    </span>
+                  }
+                >
+                  <CardTitle variant="label">Getting started</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <ProgressBar value={completed} max={steps.length} label="Setup progress" valueText={`${completed} of ${steps.length} steps done`} />
+                  <ul className="divide-y divide-border">
+                    {steps.map((s) => (
+                      <li key={s.label} className="flex items-center justify-between gap-3 py-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <SeverityBadge level={s.done ? 'resolved' : 'low'} iconOnly className="mt-1">
+                            {s.done ? 'Done' : 'To do'}
+                          </SeverityBadge>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium">{s.label}</p>
+                            <p className="text-xs text-subtle-foreground">{s.detail}</p>
+                          </div>
+                        </div>
+                        {!s.done && (
+                          <Link href={s.href} className={buttonClasses('outline', 'sm')}>
+                            {s.cta}
+                          </Link>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="col-span-12 lg:col-span-5">
+                <CardHeader
+                  action={
+                    first && last && history.length > 1 ? (
+                      <span className="font-mono text-xs text-subtle-foreground">
+                        {first.score} → {last.score}
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  <CardTitle variant="label">Score over time</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {first && last && history.length > 1 ? (
+                    <Sparkline
+                      data={history.map((h) => h.score)}
+                      min={0}
+                      max={100}
+                      height={110}
+                      startLabel={dayFmt.format(new Date(first.computedAt))}
+                      endLabel={dayFmt.format(new Date(last.computedAt))}
+                      ariaLabel={`Score went from ${first.score} on ${dayFmt.format(new Date(first.computedAt))} to ${last.score} on ${dayFmt.format(new Date(last.computedAt))}`}
+                    />
+                  ) : (
+                    <p className="text-13 text-muted-foreground">The trend appears after your second scan.</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Kpi label="Findings" value={t?.total ?? '—'} hint="Everything we matched to you" href="/app/findings" />
+            <Kpi
+              label="High risk, confirmed yours"
+              value={t?.highRiskConfirmed ?? '—'}
+              severity={(t?.highRiskConfirmed ?? 0) > 0 ? 'high' : undefined}
+              hint="Worth acting on first"
+            />
+            <Kpi label="Unresolved" value={t?.unresolved ?? '—'} hint="Still visible or not reviewed" />
+            <Kpi label="Verified gone" value={t?.removed ?? '—'} hint="Re-checked by us" href="/app/actions" />
+          </div>
+
+          <Card>
+            <CardHeader
+              action={
+                <Link href="/app/findings" className={buttonClasses('link')}>
+                  All findings
+                </Link>
+              }
+            >
+              <CardTitle variant="label">Recent findings</CardTitle>
+            </CardHeader>
             {recent.length === 0 ? (
-              <p className="px-4 pb-4 text-sm text-muted-foreground">
-                {canScan
-                  ? 'Run a scan to see where you appear online.'
-                  : 'Add identity signals and grant consent to enable scanning.'}
-              </p>
+              <CardContent>
+                <EmptyState
+                  bare
+                  title="No findings yet"
+                  description={
+                    canScan
+                      ? 'Run a scan to see where your details appear online.'
+                      : 'Add at least three identity details and choose what we may scan. Then you can run your first scan.'
+                  }
+                />
+              </CardContent>
             ) : (
               <ul className="divide-y divide-border border-t border-border">
                 {recent.map((f) => (
                   <li key={f.id}>
                     <Link
                       href="/app/findings"
-                      className="row-hover flex items-center gap-3 px-4 py-2 hover:bg-muted/60"
+                      className="row-hover grid grid-cols-[76px_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 px-4 py-2.5 hover:bg-surface-2 sm:grid-cols-[76px_minmax(0,1fr)_auto]"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{f.title ?? 'Public mention'}</p>
-                        <p className="truncate text-xs text-muted-foreground">
+                      <SeverityBadge level={severityForFinding(f)} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium">{f.title ?? 'Public mention'}</span>
+                        <span className="block truncate text-xs text-subtle-foreground">
                           {f.sourceName ?? f.sourceType ?? 'Unknown source'}
-                        </p>
-                      </div>
-                      <Badge tone="neutral" glyph={false}>
-                        {f.confidenceScore}%
-                      </Badge>
-                      <Badge tone={RISK_TONE[f.riskBand]}>{RISK_LABEL[f.riskBand]}</Badge>
+                        </span>
+                      </span>
+                      <ConfidenceMeter score={f.confidenceScore} variant="inline" className="max-sm:col-start-2" />
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
-          </CardContent>
-        </Card>
-
-        {onboarding ? (
-          <Card className="min-w-0">
-            <CardHeader>
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle>Getting started</CardTitle>
-                <Badge tone="primary" glyph={false}>
-                  {completed}/{steps.length}
-                </Badge>
-              </div>
-              <CardDescription>Complete these for an accurate scan.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div
-                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-                role="progressbar"
-                aria-valuenow={pct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Onboarding progress"
-              >
-                <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
-              </div>
-              <ul className="space-y-2.5">
-                {steps.map((s) => (
-                  <li key={s.label} className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px]',
-                          s.done ? 'bg-success text-success-foreground' : 'border border-input text-muted-foreground',
-                        )}
-                      >
-                        {s.done ? '✓' : ''}
-                      </span>
-                      <div>
-                        <p className="text-sm font-medium">
-                          {s.label}
-                          {s.done && <span className="sr-only"> (completed)</span>}
-                        </p>
-                        <p className="text-xs text-muted-foreground">{s.detail}</p>
-                      </div>
-                    </div>
-                    {!s.done && (
-                      <Link href={s.href} className={buttonClasses('ghost', 'sm')}>
-                        {s.cta}
-                      </Link>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
           </Card>
-        ) : (
-          <Card className="min-w-0">
-            <CardHeader>
-              <CardTitle>Exposure breakdown</CardTitle>
-              <CardDescription>Where your risk concentrates.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Bar label="Privacy" value={exposure?.privacyComponent} />
-              <Bar label="Security" value={exposure?.securityComponent} />
-              <Bar label="Reputation" value={exposure?.reputationComponent} />
-              <Link href="/app/reports" className={cn(buttonClasses('outline', 'sm'), 'mt-1 w-full')}>
-                View full report
-              </Link>
-            </CardContent>
-          </Card>
-        )}
-      </div>
         </>
       )}
-    </div>
-  );
-}
-
-function Kpi({
-  label,
-  value,
-  suffix,
-  bar,
-  barTone,
-  accent,
-}: {
-  label: string;
-  value: number | string;
-  suffix?: string;
-  bar?: number | null;
-  barTone?: string;
-  accent?: 'danger' | 'success';
-}) {
-  const accentColor = accent === 'danger' ? 'text-destructive' : accent === 'success' ? 'text-success' : '';
-  const barColor =
-    barTone === 'success'
-      ? 'bg-success'
-      : barTone === 'warning'
-        ? 'bg-warning'
-        : barTone === 'danger'
-          ? 'bg-destructive'
-          : 'bg-primary';
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 text-2xl font-bold tabular-nums tracking-tight', accentColor)}>
-        {value}
-        {suffix && <span className="text-base font-medium text-muted-foreground">{suffix}</span>}
-      </p>
-      {typeof bar === 'number' && (
-        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-muted">
-          <div className={cn('h-full', barColor)} style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Bar({ label, value }: { label: string; value: number | null | undefined }) {
-  const v = value ?? 0;
-  return (
-    <div>
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-medium tabular-nums">{v}</span>
-      </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-        <div className="h-full bg-primary" style={{ width: `${Math.min(100, v)}%` }} />
-      </div>
     </div>
   );
 }

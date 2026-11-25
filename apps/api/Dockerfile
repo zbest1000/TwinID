@@ -50,6 +50,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # Sources for the api and its workspace deps only.
 COPY packages/db packages/db
 COPY packages/shared packages/shared
+COPY packages/jobs packages/jobs
 COPY apps/api apps/api
 
 # db first (mirrors `pnpm -r build` topological order), then the api → dist.
@@ -85,6 +86,7 @@ COPY --from=prod-deps --chown=node:node /app ./
 # Workspace deps run from TypeScript source at runtime (see header note).
 COPY --from=build --chown=node:node /app/packages/db/src packages/db/src
 COPY --from=build --chown=node:node /app/packages/shared/src packages/shared/src
+COPY --from=build --chown=node:node /app/packages/jobs/src packages/jobs/src
 # The compiled API.
 COPY --from=build --chown=node:node /app/apps/api/dist apps/api/dist
 

@@ -70,6 +70,68 @@ describe('match verification (§7.1 step 6 — F01)', () => {
   });
 });
 
+describe('word-boundary matching (no substring credit)', () => {
+  const sig = (type: MatchedSignal['type'], value: string): MatchedSignal => ({ type, value });
+
+  it('does not match name tokens inside longer words ("dan" in "danger")', () => {
+    expect(verifyResultSignals([sig('name_full', 'Dan Li')], 'Danger: linen sale this weekend')).toHaveLength(0);
+    expect(verifyResultSignals([sig('name_full', 'Ann Lee')], 'Joanne Leeds, staff directory')).toHaveLength(0);
+    expect(verifyResultSignals([sig('name_full', 'Dana Rivera')], 'Danae Riverados profile')).toHaveLength(0);
+  });
+
+  it('still matches whole-word names in any order, case and punctuation', () => {
+    const name = sig('name_full', 'Dan Li');
+    expect(verifyResultSignals([name], 'Profile: Dan Li, Austin TX')).toHaveLength(1);
+    expect(verifyResultSignals([name], 'LI, DAN (age 41)')).toHaveLength(1);
+    expect(verifyResultSignals([name], 'Dan Q. Li — public records')).toHaveLength(1);
+    expect(verifyResultSignals([name], '"dan li"')).toHaveLength(1);
+    expect(verifyResultSignals([name], 'Dan\n   Li')).toHaveLength(1);
+  });
+
+  it('requires EVERY name token as a whole word', () => {
+    expect(verifyResultSignals([sig('name_full', 'Dana Rivera')], 'Dana Smith lives on Riverside')).toHaveLength(0);
+  });
+
+  it('is Unicode-aware (accents, non-Latin scripts)', () => {
+    expect(verifyResultSignals([sig('name_full', 'José Núñez')], 'Perfil de José Núñez')).toHaveLength(1);
+    expect(verifyResultSignals([sig('name_full', 'José Núñez')], 'NÚÑEZ, JOSÉ')).toHaveLength(1);
+    // "Jos" must not match inside "José" — ASCII \\b would wrongly see a boundary before é.
+    expect(verifyResultSignals([sig('name_full', 'Jos Nu')], 'José Nuñez')).toHaveLength(0);
+    expect(verifyResultSignals([sig('name_full', 'Zoë Müller')], 'Zoë Müllerová')).toHaveLength(0);
+    expect(verifyResultSignals([sig('name_full', '王 伟')], '联系人: 王 伟')).toHaveLength(1);
+  });
+
+  it('handles regex metacharacters and hyphen/apostrophe names literally', () => {
+    expect(verifyResultSignals([sig('name_full', "Mary-Jane O'Neil")], "Mary-Jane O'Neil, 34")).toHaveLength(1);
+    expect(verifyResultSignals([sig('name_full', 'A.J. (Al) Smith')], 'Contact A.J. (Al) Smith today')).toHaveLength(1);
+    expect(verifyResultSignals([sig('name_full', 'A.J. Smith')], 'AxJx Smithers')).toHaveLength(0);
+  });
+
+  it('matches city / employer / school as whole words only', () => {
+    expect(verifyResultSignals([sig('location_city', 'Austin')], 'Lives in Austin, TX')).toHaveLength(1);
+    expect(verifyResultSignals([sig('location_city', 'Austin')], 'Lives in Austintown, OH')).toHaveLength(0);
+    expect(verifyResultSignals([sig('employer', 'Acme')], 'Works at ACME Corp.')).toHaveLength(1);
+    expect(verifyResultSignals([sig('employer', 'Acme')], 'Pacmental Ltd')).toHaveLength(0);
+  });
+
+  it('matches an email only as the exact address', () => {
+    const e = sig('email_exact', 'dana@example.com');
+    expect(verifyResultSignals([e], 'Contact: Dana@Example.com.')).toHaveLength(1);
+    expect(verifyResultSignals([e], '<a href="mailto:dana@example.com">')).toHaveLength(1);
+    expect(verifyResultSignals([e], 'jordana@example.com')).toHaveLength(0);
+    expect(verifyResultSignals([e], 'dana@example.com.au')).toHaveLength(0);
+    expect(verifyResultSignals([e], 'dana@example.community')).toHaveLength(0);
+  });
+
+  it('matches a username only as a whole handle', () => {
+    const u = sig('username_unique', 'drivera');
+    expect(verifyResultSignals([u], 'twitter.com/drivera')).toHaveLength(1);
+    expect(verifyResultSignals([u], '@drivera posted')).toHaveLength(1);
+    expect(verifyResultSignals([u], 'drivera1987')).toHaveLength(0);
+    expect(verifyResultSignals([u], 'screwdrivera_set')).toHaveLength(0);
+  });
+});
+
 describe('query generation (§7.1)', () => {
   const profile = buildProfile({
     firstName: 'Dana',
