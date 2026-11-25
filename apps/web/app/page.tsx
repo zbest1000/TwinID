@@ -7,6 +7,7 @@ import { ThemeToggle } from '../components/ui/theme-toggle';
 import { SiteHeader } from '../components/site-header';
 import { VisitPing } from '../components/visit-ping';
 import { FootprintHero } from './_components/footprint-hero';
+import styles from './_components/landing.module.css';
 import { EvidenceIllustration } from './_components/evidence-illustration';
 import { cn } from '../lib/utils';
 
@@ -287,10 +288,24 @@ export default function Home() {
       <SiteHeader />
 
       <main id="main" className="flex-1">
-        {/* Hero */}
-        <section aria-labelledby="hero-title" className="border-b border-border">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pb-16 pt-12 sm:px-6 md:pt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-14 lg:pb-20 lg:pt-20">
-            <div className="min-w-0">
+        {/* Hero: the "digital twin" portrait. The band stays dark in both themes. */}
+        <section aria-labelledby="hero-title" className={`relative overflow-hidden border-b border-border ${styles.heroDark}`}>
+          {/* Decorative: an illustration of a person and the data trail that describes them. */}
+          <picture aria-hidden="true">
+            <source media="(max-width: 700px)" srcSet="/hero-twin-960.webp" type="image/webp" />
+            <img
+              src="/hero-twin-1672.webp"
+              alt=""
+              width={1672}
+              height={941}
+              fetchPriority="high"
+              decoding="async"
+              className={`absolute inset-x-0 top-0 h-[300px] w-full object-cover object-[78%_30%] sm:h-[380px] lg:inset-y-0 lg:left-auto lg:right-0 lg:h-full lg:w-[66%] lg:object-[70%_center] ${styles.heroPhoto}`}
+            />
+          </picture>
+          <div aria-hidden="true" className={`absolute inset-x-0 top-0 h-[300px] sm:h-[380px] lg:inset-0 lg:h-auto ${styles.heroShade}`} />
+          <div className="relative mx-auto max-w-6xl px-4 pb-14 pt-[236px] sm:px-6 sm:pt-[300px] lg:pb-24 lg:pt-24">
+            <div className="min-w-0 max-w-xl">
               <Eyebrow>Your digital footprint, under your control</Eyebrow>
               <h1
                 id="hero-title"
@@ -322,9 +337,10 @@ export default function Home() {
                   We promise visibility, control, evidence, and verification.
                 </span>
               </p>
+              <p className="mt-4 text-xs text-subtle-foreground">
+                Illustration. TwinID searches by the details you give it and never uses face recognition.
+              </p>
             </div>
-
-            <FootprintHero />
           </div>
         </section>
 
@@ -349,6 +365,23 @@ export default function Home() {
               </div>
             ))}
           </dl>
+        </section>
+
+        {/* Product preview */}
+        <section aria-labelledby="preview-title" className="border-b border-border">
+          <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 sm:px-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-14 lg:py-20">
+            <div className="min-w-0">
+              <Eyebrow>Your footprint, mapped</Eyebrow>
+              <h2 id="preview-title" className="mt-3 text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-foreground">
+                Every place your details show up, traced back to you.
+              </h2>
+              <p className="mt-4 max-w-md text-base leading-7 text-muted-foreground">
+                The map starts with the details you give us and shows where each one appears. Pick a
+                place to see the evidence, how sure we are it is you, and what you can do about it.
+              </p>
+            </div>
+            <FootprintHero />
+          </div>
         </section>
 
         {/* How it works */}
