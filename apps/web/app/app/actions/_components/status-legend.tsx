@@ -12,7 +12,7 @@ const ITEMS: Array<{ status: RemovalStatus; text: string }> = [
   { status: 'still_present', text: 'We re-checked and your details are still on the page.' },
   { status: 'reappeared', text: 'It was gone and came back. The history is kept and you can send it again.' },
   { status: 'unverifiable', text: 'We could not load the page to check, so we cannot say either way yet.' },
-  { status: 'not_applicable', text: 'Breach data has no page to take down. Securing the account is what helps.' },
+  { status: 'not_applicable', text: 'Breach data has no page to take down, and public records generally stay public. Securing the account, or the protection plan, is what helps.' },
 ];
 
 const KEY = 'twinid_removals_legend';

@@ -81,6 +81,17 @@ export function displayStatusOf(a: ActionWithStatus): DisplayStatus {
   return isRemovalType(a.actionType) ? 'not_submitted' : 'not_requested';
 }
 
+/**
+ * A `not_applicable` that is a public record (county / state filing), not breach data.
+ * GET /actions carries no reason code, so read the API's own detail sentence; the
+ * finding detail (`nonRemovablePublicRecord`) or a re-check (`reason`) confirm it in the drawer.
+ */
+export function isPublicRecordNotApplicable(a: Pick<ActionWithStatus, 'displayStatus' | 'displayDetail'>): boolean {
+  return a.displayStatus === 'not_applicable' && /\bpublic (property |business )?record\b/i.test(a.displayDetail ?? '');
+}
+
+export const PUBLIC_RECORD_LABEL = 'Not removable — public record';
+
 export type Bucket = 'needs_you' | 'in_progress' | 'done';
 
 export function needsApproval(a: ActionWithStatus): boolean {
@@ -174,7 +185,9 @@ export function nextLine(a: ActionWithStatus, monitoring: MonitoringRule | null,
     case 'verified_gone':
       return `Re-checked ${fmtDay(a.lastCheckedAt ?? a.verification?.checkedAt)}. ${nextText || 'Kept under monitoring.'}`;
     case 'not_applicable':
-      return 'Breach data cannot be taken down. Change the password and turn on two-factor.';
+      return isPublicRecordNotApplicable(a)
+        ? 'A public record generally stays public. The protection plan shows what you can change and which copies can be removed.'
+        : 'Breach data cannot be taken down. Change the password and turn on two-factor.';
     case 'not_requested':
     default:
       return a.actionType === 'monitor' ? `Watching for changes. ${nextText}`.trim() : 'You chose to keep this. Nothing is sent.';

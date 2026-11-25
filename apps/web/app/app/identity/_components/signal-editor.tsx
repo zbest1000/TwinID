@@ -23,7 +23,7 @@ export function LockGlyph({ className }: { className?: string }) {
 
 /**
  * One reusable editor for every list-shaped detail (other names, emails, phones,
- * places, work, schools): why it helps, what is on file, remove with confirmation,
+ * places, work, schools, businesses, properties): why it helps, what is on file, remove with confirmation,
  * and an add form with visible labels. Nothing saves until the user presses Add.
  */
 export function SignalEditor({
@@ -71,8 +71,16 @@ export function SignalEditor({
     if (error) setError(null);
   };
 
-  const textFields = kind.fields.filter((f) => f.control !== 'checkbox');
+  const textFields = kind.fields.filter((f) => f.control !== 'checkbox' && f.control !== 'radio');
   const checkFields = kind.fields.filter((f) => f.control === 'checkbox');
+  const radioFields = kind.fields.filter((f) => f.control === 'radio');
+  // Short forms keep the button on the field row; longer ones put it after every control.
+  const inlineSubmit = textFields.length <= 3 && radioFields.length === 0;
+  const submitButton = (
+    <Button type="submit" loading={busy} className="max-sm:w-full">
+      Add {kind.noun}
+    </Button>
+  );
 
   return (
     <div className="space-y-4">
@@ -84,6 +92,12 @@ export function SignalEditor({
           </span>
         )}
       </p>
+      {kind.scope && (
+        <p className="flex items-start gap-1.5 text-13 font-medium text-foreground">
+          <span aria-hidden className="mt-px text-muted-foreground">ⓘ</span>
+          {kind.scope}
+        </p>
+      )}
 
       {items.length > 0 ? (
         <ul className="divide-y divide-border rounded-md border border-border" aria-label={kind.label}>
@@ -161,10 +175,37 @@ export function SignalEditor({
               />
             );
           })}
-          <Button type="submit" loading={busy} className="max-sm:w-full">
-            Add {kind.noun}
-          </Button>
+          {inlineSubmit && submitButton}
         </div>
+        {radioFields.map((f) => {
+          const id = `${formId}-${f.name}`;
+          const current = values[f.name] ?? f.defaultValue ?? '';
+          return (
+            <fieldset key={f.name} className="min-w-0">
+              <legend id={`${id}-legend`} className="text-13 font-medium text-foreground">
+                {f.label}
+              </legend>
+              <div className="mt-1 flex flex-wrap gap-x-5">
+                {f.options?.map((o) => (
+                  <label
+                    key={o.value || 'unset'}
+                    className="flex min-h-9 cursor-pointer items-center gap-2 text-13 text-muted-foreground max-sm:min-h-11"
+                  >
+                    <input
+                      type="radio"
+                      name={id}
+                      value={o.value}
+                      checked={current === o.value}
+                      onChange={() => set(f.name, o.value)}
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-primary"
+                    />
+                    {o.label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          );
+        })}
         {checkFields.length > 0 && (
           <div className="flex flex-wrap gap-x-5">
             {checkFields.map((f) => (
@@ -178,6 +219,7 @@ export function SignalEditor({
             ))}
           </div>
         )}
+        {!inlineSubmit && <div>{submitButton}</div>}
         {kind.note && (
           <p className="flex items-start gap-1.5 text-xs text-subtle-foreground">
             <span aria-hidden className="mt-px">ⓘ</span>

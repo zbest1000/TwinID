@@ -134,7 +134,7 @@ const STEPS: Array<{ n: string; title: string; body: string; demo: React.ReactNo
   {
     n: '01',
     title: 'Find',
-    body: 'You give us a few details and choose which kinds of search to allow. We check search results, people-search sites, breach records and public forums for them.',
+    body: 'You give us a few details and choose which kinds of search to allow. We check search results, people-search sites, breach records and public forums for them, plus county property records for a home you add, state registrations for a business you run, and breaches that included a government ID number (we never ask for it). Public records usually stay public, so we show what they expose and which copies can be removed.',
     demo: <StepFind />,
   },
   {
@@ -191,7 +191,7 @@ const DIFFERENT: Array<{ title: string; body: string; icon: React.ReactNode }> =
   },
   {
     title: 'Consent before each kind of scan',
-    body: 'Search engines, forums, blogs, breach records and data brokers are separate switches, off until you turn them on. Turn one off and we stop looking there.',
+    body: 'Search engines, forums, blogs, breach records, data brokers, property records and business records are separate switches, off until you turn them on. Turn one off and we stop looking there.',
     icon: (
       <>
         <rect x="3" y="8" width="18" height="8" rx="4" />

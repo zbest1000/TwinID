@@ -20,6 +20,12 @@ export const NAV_ICONS = {
   ),
   scan: <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" />,
   actions: <path d="M5 12l4.5 4.5L19 7" />,
+  protect: (
+    <>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4V3h6v1M8.5 11l1.8 1.8 3.4-3.4M8.5 16.5h7" />
+    </>
+  ),
   alerts: <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9M10.3 20a2 2 0 0 0 3.4 0" />,
   reports: <path d="M7 3h7l4 4v14H7zM14 3v4h4M10 13h5M10 17h5" />,
   phone: <path d="M5 4h3.5l1.7 4.5-2.2 1.4a11 11 0 0 0 6.1 6.1l1.4-2.2L20 15.5V19a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 1-2z" />,
@@ -107,6 +113,12 @@ export function navGroupsFor(role: string): NavGroup[] {
       label: 'Take action',
       items: [
         { href: '/app/actions', label: 'Actions', icon: 'actions', keywords: 'removals requests opt out' },
+        {
+          href: '/app/protect',
+          label: 'Protection plans',
+          icon: 'protect',
+          keywords: 'ssn social security tax irs identity theft government id property business credit freeze guidance',
+        },
         { href: '/app/alerts', label: 'Alerts', icon: 'alerts', keywords: 'monitoring notifications' },
         { href: '/app/reports', label: 'Reports', icon: 'reports', keywords: 'export pdf summary' },
       ],

@@ -99,7 +99,7 @@ export function FilterBar({
         <option value="">All sources</option>
         {SOURCE_TYPES.map((s) => (
           <option key={s.value} value={s.value}>
-            {s.label}
+            {s.filterLabel ?? s.label}
           </option>
         ))}
       </FilterSelect>

@@ -155,6 +155,8 @@ function IdentityWorkspace({ snap, onChange }: { snap: IdentitySnapshot; onChang
               value={tab}
               onChange={setTab}
               items={SIGNAL_KINDS.map((k) => ({ value: k.key, label: k.label, count: k.items(snap).length }))}
+              // Eight tabs: on phones the row scrolls inside itself instead of wrapping into three lines.
+              className="max-sm:-mx-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-1"
             />
             <TabPanel id="signals" value={tab} active={tab} className="outline-none">
               <SignalEditor
@@ -193,7 +195,11 @@ function PrivacyNote() {
       <ul className="mt-2 space-y-2 text-13 text-muted-foreground">
         <li className="flex items-start gap-2">
           <LockGlyph className="mt-1 text-subtle-foreground" />
-          <span>Phone numbers and your date of birth are stored encrypted.</span>
+          <span>Phone numbers, property addresses and your date of birth are stored encrypted.</span>
+        </li>
+        <li className="flex items-start gap-2">
+          <Dot />
+          <span>We never ask for your Social Security number or any other government ID number.</span>
         </li>
         <li className="flex items-start gap-2">
           <Dot />

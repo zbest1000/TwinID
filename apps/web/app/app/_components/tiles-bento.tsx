@@ -48,7 +48,15 @@ export function NextActionTile({ res }: { res: Resource<ExposureSummary> }) {
             <p className="mt-2 text-13 text-muted-foreground">{a.detail}</p>
             <div className="mt-auto flex flex-wrap gap-2 pt-5">
               <Link href={a.href} className={buttonClasses('primary', 'lg')}>
-                {a.kind === 'request_removal' ? 'Review the request' : a.kind === 'review_findings' ? 'Start reviewing' : a.kind === 'change_password' ? 'See the steps' : 'Open'}
+                {a.kind === 'request_removal'
+                  ? 'Review the request'
+                  : a.kind === 'review_findings'
+                    ? 'Start reviewing'
+                    : a.kind === 'change_password'
+                      ? 'See the steps'
+                      : a.kind === 'protect_government_id'
+                        ? 'Protect your identity'
+                        : 'Open'}
               </Link>
             </div>
           </>

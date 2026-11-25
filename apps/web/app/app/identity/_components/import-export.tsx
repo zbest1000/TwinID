@@ -69,6 +69,8 @@ function toImportPayload(json: Record<string, unknown>): IdentityImportPayload {
       locations?: unknown;
       employers?: unknown;
       schools?: unknown;
+      businesses?: unknown;
+      properties?: unknown;
     };
     return {
       legalFirstName: s.identity?.legalFirstName ?? undefined,
@@ -89,12 +91,33 @@ function toImportPayload(json: Record<string, unknown>): IdentityImportPayload {
         schoolName: sc.schoolName,
         degree: sc.degree ?? undefined,
       })),
+      // Server-assigned fields are dropped; nulls become "not provided".
+      businesses: arr<Record<string, unknown>>(s.businesses)
+        .filter((b) => typeof b.legalName === 'string' && b.legalName)
+        .map((b) => clean(b, ['legalName', 'dbaName', 'state', 'entityType', 'role', 'usesHomeAddress', 'website']) as { legalName: string }),
+      properties: arr<Record<string, unknown>>(s.properties)
+        .filter((x) => typeof x.addressLine1 === 'string' && x.addressLine1 && x.city && x.relationship)
+        .map(
+          (x) =>
+            clean(x, ['addressLine1', 'city', 'state', 'postalCode', 'relationship', 'isPrimaryResidence']) as {
+              addressLine1: string;
+              city: string;
+              relationship: string;
+            },
+        ),
     };
   }
   return root as IdentityImportPayload;
 }
 
 const n = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+/** Keeps only the listed keys that have a value. */
+function clean(o: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (o[k] !== null && o[k] !== undefined && o[k] !== '') out[k] = o[k];
+  return out;
+}
 
 /** Drops everything already on the profile so the import only ever appends new details. */
 function onlyNew(p: IdentityImportPayload, snap: IdentitySnapshot | null) {
@@ -119,17 +142,27 @@ function onlyNew(p: IdentityImportPayload, snap: IdentitySnapshot | null) {
     cities: has(p.cities, (c) => `${n(c.city)}|${n(c.state)}`, new Set(s?.locations.map((l) => `${n(l.city)}|${n(l.state)}`))),
     employers: has(p.employers, (e) => n(e.employerName), new Set(s?.employers.map((e) => n(e.employerName)))),
     schools: has(p.schools, (x) => n(x.schoolName), new Set(s?.schools.map((x) => n(x.schoolName)))),
+    businesses: has(
+      p.businesses,
+      (b) => `${n(b.legalName)}|${n(b.state as string)}`,
+      new Set((s?.businesses ?? []).map((b) => `${n(b.legalName)}|${n(b.state)}`)),
+    ),
+    properties: has(
+      p.properties,
+      (x) => `${n(x.addressLine1)}|${n(x.city)}`,
+      new Set((s?.properties ?? []).map((x) => `${n(x.addressLine1)}|${n(x.city)}`)),
+    ),
   };
   // A name is only used when there is no profile yet; the API never changes an existing name.
   if (!s?.identity) {
     payload.legalFirstName = p.legalFirstName;
     payload.legalLastName = p.legalLastName;
   }
-  const total = (['emails', 'usernames', 'phones', 'cities', 'employers', 'schools'] as const).reduce(
+  const total = (['emails', 'usernames', 'phones', 'cities', 'employers', 'schools', 'businesses', 'properties'] as const).reduce(
     (t, k) => t + (payload[k]?.length ?? 0),
     0,
   );
-  const incoming = (['emails', 'usernames', 'phones', 'cities', 'employers', 'schools'] as const).reduce(
+  const incoming = (['emails', 'usernames', 'phones', 'cities', 'employers', 'schools', 'businesses', 'properties'] as const).reduce(
     (t, k) => t + (p[k]?.length ?? 0),
     0,
   );
@@ -143,6 +176,8 @@ const LABELS: Array<[keyof IdentityImportPayload, string, string]> = [
   ['cities', 'place', 'places'],
   ['employers', 'employer', 'employers'],
   ['schools', 'school', 'schools'],
+  ['businesses', 'business', 'businesses'],
+  ['properties', 'property', 'properties'],
 ];
 
 /** Picks a TwinID JSON file, shows exactly what will be added, and imports only on confirm. */

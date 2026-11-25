@@ -159,6 +159,19 @@ export default function FindingsPage() {
 Rhythm: `space-y-5` between sections, `gap-3` between tiles, `p-4` inside cards.
 Rows: `flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-0`.
 
+## Protection plans (guidance pattern)
+
+For what TwinID can find but cannot remove (an exposed government ID number, tax identity, public
+property and business records), link to a plan at `/app/protect/<topic>` instead of offering
+"Request removal". The plan page (`app/app/protect/[topic]`) renders the API's steps
+(`GET /guidance/:topic`) as a checklist: title, detail, effort, optional tag, official link
+(`target="_blank" rel="noopener noreferrer"`) and a "Mark done" / "Undo" control that updates
+optimistically and confirms with a toast. A `ProgressBar` shows real steps done; "What this cannot
+do" lists the API's `limits` verbatim; a finished plan gets one quiet "✓ Plan complete" line. Pages
+that point at a plan use a primary "See what you can do" (or "Protect your identity" for
+government ID) link. Wherever government ID comes up, say TwinID never asks for or stores the number;
+for public records say "find it, show what it exposes, remove the copies that can be removed".
+
 ## Copy rules
 
 - Plain, specific, calm, from the user's side. Sentence case. No exclamation marks.

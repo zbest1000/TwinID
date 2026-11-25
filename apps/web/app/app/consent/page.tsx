@@ -20,7 +20,7 @@ type Category = ConsentState['category'];
  * never does. "Forums" and "Blogs" are the same web search with one topical word
  * added (apps/api discovery/queries.ts WEB_TOPICS) — there is no separate index.
  */
-const META: Record<Category, { title: string; tag?: string; checks: React.ReactNode; never: string }> = {
+const META: Partial<Record<Category, { title?: string; tag?: string; checks: React.ReactNode; never: string }>> = {
   search_engines: {
     title: 'Web search',
     checks:
@@ -61,9 +61,41 @@ const META: Record<Category, { title: string; tag?: string; checks: React.ReactN
       'We look for listings with your full name on people-search and data-broker sites such as Spokeo and Whitepages, one site at a time.',
     never: 'We never contact a site or send a removal request without your approval.',
   },
+  // New categories take their title from the API's label; the lines below say exactly what runs.
+  property_records: {
+    checks: (
+      <>
+        We look for the addresses you added under{' '}
+        <Link href="/app/identity" className="text-primary underline decoration-transparent underline-offset-[3px] hover:decoration-current">
+          Properties
+        </Link>{' '}
+        on county assessor and recorder sites and real-estate portals, and for public lien records under your name.
+        County records usually cannot be removed; we show what they expose and which copies can be removed.
+      </>
+    ),
+    never: 'We never look up other owners or neighbours, and never promise a public record can be removed.',
+  },
+  business_records: {
+    checks: (
+      <>
+        We look for the businesses you added under{' '}
+        <Link href="/app/identity" className="text-primary underline decoration-transparent underline-offset-[3px] hover:decoration-current">
+          Businesses
+        </Link>{' '}
+        on state business registries and business directories, including whether your home address appears on them.
+        Official filings usually cannot be removed; we show what they expose and which copies can be removed.
+      </>
+    ),
+    never: 'We never look up other owners or officers, and never promise a public record can be removed.',
+  },
 };
 
-const ORDER: Category[] = ['search_engines', 'forums', 'blogs', 'breach', 'data_brokers'];
+const ORDER: Category[] = ['search_engines', 'forums', 'blogs', 'breach', 'data_brokers', 'property_records', 'business_records'];
+
+/** Title for a category: the page's own wording, else the API's label, else a readable key. */
+function titleOf(c: { category: Category; label?: string }): string {
+  return META[c.category]?.title ?? c.label ?? c.category.replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
+}
 
 type RowState = { phase: 'idle' | 'saving' | 'saved' | 'failed' };
 
@@ -113,7 +145,7 @@ export default function ConsentPage() {
       const updated = await api.patch<ConsentState[]>('/consent', { [category]: next });
       setConsent(updated);
       setRow(category, 'saved');
-      const title = META[category].title;
+      const title = titleOf(updated.find((c) => c.category === category) ?? { category });
       toast({
         tone: 'success',
         title: next ? `${title} turned on` : `${title} turned off`,
@@ -125,7 +157,7 @@ export default function ConsentPage() {
       setRow(category, 'failed');
       toast({
         tone: 'error',
-        title: `${META[category].title} was not changed`,
+        title: `${titleOf(consent?.find((c) => c.category === category) ?? { category })} was not changed`,
         description: e instanceof ApiError ? e.message : 'We could not save that. Try again.',
       });
     }
@@ -149,7 +181,13 @@ export default function ConsentPage() {
     );
   }
 
-  const ordered = consent ? ORDER.map((c) => consent.find((x) => x.category === c)).filter((x): x is ConsentState => !!x) : [];
+  // Known categories in our order, then anything new the API adds (shown with its own label and description).
+  const ordered = consent
+    ? [
+        ...ORDER.map((c) => consent.find((x) => x.category === c)).filter((x): x is ConsentState => !!x),
+        ...consent.filter((x) => !ORDER.includes(x.category)),
+      ]
+    : [];
   const onCount = ordered.filter((c) => c.granted).length;
 
   return (
@@ -201,6 +239,7 @@ export default function ConsentPage() {
             <ul className="divide-y divide-border">
               {ordered.map((c) => {
                 const meta = META[c.category];
+                const title = titleOf(c);
                 const phase = rows[c.category]?.phase ?? 'idle';
                 const titleId = `consent-${c.category}`;
                 return (
@@ -208,20 +247,24 @@ export default function ConsentPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <h3 id={titleId} className="text-sm font-medium text-foreground">
-                          {meta.title}
+                          {title}
                         </h3>
-                        {meta.tag && (
+                        {meta?.tag && (
                           <span className="rounded-full border border-border px-1.5 text-xs leading-[18px] text-muted-foreground">
                             {meta.tag}
                           </span>
                         )}
                       </div>
-                      <dl className="mt-1.5 grid gap-1 text-13 sm:grid-cols-[96px_minmax(0,1fr)] sm:gap-x-3">
-                        <dt className="text-subtle-foreground">What we check</dt>
-                        <dd className="text-muted-foreground">{meta.checks}</dd>
-                        <dt className="mt-1 text-subtle-foreground sm:mt-0">Never</dt>
-                        <dd className="text-muted-foreground">{meta.never}</dd>
-                      </dl>
+                      {meta ? (
+                        <dl className="mt-1.5 grid gap-1 text-13 sm:grid-cols-[96px_minmax(0,1fr)] sm:gap-x-3">
+                          <dt className="text-subtle-foreground">What we check</dt>
+                          <dd className="text-muted-foreground">{meta.checks}</dd>
+                          <dt className="mt-1 text-subtle-foreground sm:mt-0">Never</dt>
+                          <dd className="text-muted-foreground">{meta.never}</dd>
+                        </dl>
+                      ) : (
+                        c.description && <p className="mt-1.5 text-13 text-muted-foreground">{c.description}</p>
+                      )}
                     </div>
                     <div className="flex shrink-0 flex-col items-end">
                       <Switch

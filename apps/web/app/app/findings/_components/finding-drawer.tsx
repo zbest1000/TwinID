@@ -21,6 +21,7 @@ import {
 import {
   ApiError,
   findingsApi,
+  removalNotSupportedDetails,
   type ActionDisplayState,
   type FindingDetail,
   type FindingListItem,
@@ -38,12 +39,23 @@ import {
   httpUrl,
   indicatorLabel,
   isBreachLike,
+  isPublicRecordType,
   signalLabel,
   sourceLine,
   stripRiskPrefix,
 } from './format';
 
 type SettableOwnership = Exclude<OwnershipStatus, 'unreviewed'>;
+
+/** A removal the API refused because the source does not remove this kind of public record. */
+type RemovalBlocked = { message: string; href: string; sourceName: string };
+
+/** Where the plan for this finding lives; only our own /app/protect routes. */
+function planHref(d: FindingDetail): string {
+  return d.guidanceTopic ? `/app/protect/${d.guidanceTopic}` : '/app/protect';
+}
+
+const isGovernmentId = (d: FindingDetail) => d.guidanceTopic === 'government-id';
 
 /**
  * Finding detail, in the order a person decides: what we found → why we think it
@@ -81,6 +93,7 @@ export function FindingDrawer({
   const [busy, setBusy] = React.useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = React.useState(false);
   const [guideOpen, setGuideOpen] = React.useState(false);
+  const [removalBlocked, setRemovalBlocked] = React.useState<RemovalBlocked | null>(null);
   const guideRef = React.useRef<HTMLDivElement>(null);
   const lastId = React.useRef<string | null>(null);
 
@@ -97,6 +110,7 @@ export function FindingDrawer({
       setDetail(null);
       setActionState(null);
       setGuideOpen(false);
+      setRemovalBlocked(null);
     }
     setLoading(true);
     setError(null);
@@ -201,7 +215,19 @@ export function FindingDrawer({
   async function requestRemoval() {
     if (!d) return;
     // Throwing keeps the ConfirmDialog open with the message.
-    await findingsApi.requestRemoval(d.id);
+    try {
+      await findingsApi.requestRemoval(d.id);
+    } catch (e) {
+      const blocked = removalNotSupportedDetails(e);
+      if (!blocked) throw e;
+      // Not an error the user caused: close the dialog and explain calmly in the drawer.
+      setRemovalBlocked({
+        message: e instanceof ApiError ? e.message : '',
+        href: blocked.guidanceHref,
+        sourceName: blocked.sourceName || d.source?.name || 'This site',
+      });
+      return;
+    }
     onChanged();
     setReloadTick((t) => t + 1);
     toast({
@@ -273,6 +299,7 @@ export function FindingDrawer({
             onOwnership={changeOwnership}
             guideOpen={guideOpen}
             guideRef={guideRef}
+            removalBlocked={removalBlocked}
           />
         )}
       </Drawer>
@@ -319,6 +346,7 @@ function DetailBody({
   onOwnership,
   guideOpen,
   guideRef,
+  removalBlocked,
 }: {
   d: FindingDetail;
   actionState: ActionDisplayState | null;
@@ -327,6 +355,7 @@ function DetailBody({
   onOwnership: (o: SettableOwnership) => void;
   guideOpen: boolean;
   guideRef: React.RefObject<HTMLDivElement | null>;
+  removalBlocked: RemovalBlocked | null;
 }) {
   const ids = React.useId();
   const level = severityForFinding(d);
@@ -351,6 +380,21 @@ function DetailBody({
         </div>
       )}
 
+      {isGovernmentId(d) && <GovernmentIdBlock />}
+      {removalBlocked && (
+        <Alert
+          tone="info"
+          title={`${removalBlocked.sourceName} does not remove this kind of record`}
+          action={
+            <Link href={removalBlocked.href} className={buttonClasses('outline', 'sm')}>
+              See what you can do
+            </Link>
+          }
+        >
+          {removalBlocked.message || 'This is a public record, so TwinID will not prepare a removal request for it.'}
+        </Alert>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge level={level} suffix={level === 'resolved' ? undefined : 'risk'} variant="soft" />
         {d.ownershipStatus !== 'unreviewed' && (
@@ -359,6 +403,8 @@ function DetailBody({
           </Badge>
         )}
       </div>
+
+      {d.nonRemovablePublicRecord && !removalBlocked && <PublicRecordBlock d={d} />}
 
       <Section title="What we found" id={`${ids}-found`}>
         {d.maskedSnippet ? (
@@ -642,7 +688,11 @@ function Footer({
   const monitoring = s === 'monitoring';
   const removalOpen = d.openAction?.actionType === 'request_removal';
   const breach = isBreachLike(d.sourceType);
-  const canRemove = d.sourceType === 'broker' && d.source?.removalSupported === true;
+  // Brokers, and the copies of a public record that a site will remove. Never the record itself.
+  const canRemove =
+    (d.sourceType === 'broker' || isPublicRecordType(d.sourceType)) &&
+    d.source?.removalSupported === true &&
+    !d.nonRemovablePublicRecord;
   const disabled = busy !== null;
 
   const monitorBtn = (variant: 'primary' | 'outline') =>
@@ -680,6 +730,27 @@ function Footer({
     );
   } else if (s === 'removed') {
     note = 'Verified gone. We keep checking in case it comes back.';
+  } else if (isGovernmentId(d)) {
+    actions = (
+      <>
+        <Link href="/app/protect/government-id" className={buttonClasses('primary', 'md')}>
+          Protect your identity
+        </Link>
+        <Button variant="outline" aria-expanded={guideOpen} onClick={onToggleGuide}>
+          {guideOpen ? 'Hide account steps' : 'See account steps'}
+        </Button>
+        {monitorBtn('outline')}
+      </>
+    );
+  } else if (d.nonRemovablePublicRecord) {
+    actions = (
+      <>
+        <Link href={planHref(d)} className={buttonClasses('primary', 'md')}>
+          See what you can do
+        </Link>
+        {monitorBtn('outline')}
+      </>
+    );
   } else if (canRemove) {
     actions = (
       <>
@@ -799,7 +870,67 @@ function RemovalConfirm({
   );
 }
 
+// ── Government ID + public record blocks ──────────────────────────────────────
+
+function GovernmentIdBlock() {
+  return (
+    <section
+      aria-labelledby="gov-id-title"
+      className="rounded-lg border border-border bg-surface-1 px-4 py-3.5"
+    >
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <SeverityBadge level="critical" variant="soft" />
+        <h3 id="gov-id-title" className="text-sm font-semibold text-foreground">
+          A government ID number was part of this breach
+        </h3>
+      </div>
+      <p className="mt-2 text-13 text-muted-foreground">
+        The breach report lists a government ID number, such as a Social Security, passport, driver&rsquo;s licence or
+        tax ID number, among the data exposed. It cannot be pulled back from copies already in circulation, but a few
+        free steps make it much harder to misuse: a credit freeze, an IRS Identity Protection PIN, and securing your
+        Social Security and IRS online accounts.
+      </p>
+      <p className="mt-2 flex items-start gap-2 text-xs text-subtle-foreground">
+        <LockGlyph />
+        <span>
+          TwinID does not know or store the number itself. It only knows the breach reported that kind of data.
+        </span>
+      </p>
+    </section>
+  );
+}
+
+function PublicRecordBlock({ d }: { d: FindingDetail }) {
+  return (
+    <section aria-labelledby="public-record-title" className="rounded-lg border border-border bg-surface-1 px-4 py-3.5">
+      <h3 id="public-record-title" className="flex items-start gap-2 text-sm font-medium text-foreground">
+        <InfoGlyph />
+        This is a public record and generally cannot be removed
+      </h3>
+      {d.publicRecordDetail && <p className="mt-2 text-13 text-muted-foreground">{d.publicRecordDetail}</p>}
+      {d.source?.removalNotes && (
+        <p className="mt-2 text-13 text-muted-foreground">
+          <span className="text-foreground">About {d.source.name}:</span> {d.source.removalNotes}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-subtle-foreground">
+        We still show it so you know what it exposes. The plan lists what you can change and the copies that can be
+        removed.
+      </p>
+    </section>
+  );
+}
+
 // ── Bits ────────────────────────────────────────────────────────────────────────
+
+function LockGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden className="mt-0.5 shrink-0">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 015 0v2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 function DetailSkeleton() {
   return (

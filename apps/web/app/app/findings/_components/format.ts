@@ -6,20 +6,28 @@ import type {
   RiskBand,
 } from '../../../../lib/api';
 
-/** Source types the API knows about, in the order the filter lists them. */
-export const SOURCE_TYPES: Array<{ value: string; label: string }> = [
+/** Source types the API knows about, in the order the filter lists them.
+ *  `label` names one row's source; `filterLabel` (when set) is the plural used in the Source filter. */
+export const SOURCE_TYPES: Array<{ value: string; label: string; filterLabel?: string }> = [
   { value: 'broker', label: 'Data broker' },
   { value: 'breach', label: 'Data breach' },
   { value: 'paste', label: 'Paste site' },
   { value: 'search_engine', label: 'Search result' },
   { value: 'forum', label: 'Forum' },
   { value: 'blog', label: 'Blog' },
+  { value: 'property_record', label: 'Property record', filterLabel: 'Property records' },
+  { value: 'business_record', label: 'Business record', filterLabel: 'Business records' },
 ];
 
 export function sourceTypeLabel(type: string | null | undefined): string {
   if (!type) return 'Web';
-  return SOURCE_TYPES.find((s) => s.value === type)?.label ?? type.replace(/_/g, ' ');
+  const known = SOURCE_TYPES.find((s) => s.value === type)?.label;
+  if (known) return known;
+  const words = type.replace(/_/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+export const isPublicRecordType = (type: string | null | undefined) => type === 'property_record' || type === 'business_record';
 
 /** "Data broker · Spokeo". Drops a source name that just repeats the type. */
 export function sourceLine(type: string | null | undefined, name: string | null | undefined): string {
@@ -87,6 +95,7 @@ const SIGNAL_LABEL: Record<string, string> = {
   city: 'City',
   school: 'School',
   address: 'Address',
+  business: 'Business',
   dob: 'Birth date',
   age: 'Age',
 };
@@ -107,7 +116,12 @@ const INDICATOR_LABEL: Record<string, string> = {
   employer: 'Employer',
   location: 'City',
   ssn: 'ID number',
+  government_id: 'Government ID number',
   financial: 'Financial details',
+  property_ownership: 'Property ownership',
+  home_address_on_business_record: 'Home address on a business filing',
+  business_officer: 'Named as owner or officer',
+  city: 'City',
 };
 
 export function indicatorLabel(key: string): string {

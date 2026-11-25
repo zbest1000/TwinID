@@ -6,7 +6,7 @@ import { SeverityBadge } from '../../../../components/ui/severity-badge';
 import { Button, buttonClasses } from '../../../../components/ui/button';
 import { SEVERITY, SEVERITY_ORDER, severityForFinding } from '../../../../lib/severity';
 import { cn, safeHref } from '../../../../lib/utils';
-import { ATTR_HELP, SIGNAL_HELP, sourceHelp } from './guidance';
+import { ATTR_HELP, SIGNAL_HELP, planFor, sourceHelp } from './guidance';
 import { signalWord, sourceTypeLabel, type Layout, type MapNode, type Model } from './model';
 import { exposesWords } from './describe';
 
@@ -37,6 +37,15 @@ export function nodeHeading(model: Model, node: MapNode): { title: string; kind:
     default:
       return { title: 'You', kind: '' };
   }
+}
+
+function PlanLink({ plan }: { plan: { href: string; label: string } | null }) {
+  if (!plan) return null;
+  return (
+    <Link href={plan.href} className={buttonClasses('link')}>
+      {plan.label}
+    </Link>
+  );
 }
 
 function Section({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
@@ -155,6 +164,7 @@ export function NodeDetail({
         <Section title="What you can do">
           {worst?.riskExplanation && <p className="text-13 text-foreground">{worst.riskExplanation}</p>}
           <p className="text-13 text-muted-foreground">{sourceHelp(node.raw?.sourceType)}</p>
+          <PlanLink plan={planFor('source', node.raw?.sourceType)} />
         </Section>
 
         <Section title={`Related findings${total ? ` (${total})` : ''}`}>
@@ -231,6 +241,7 @@ export function NodeDetail({
     node.kind === 'attribute'
       ? (node.raw?.attrKind && ATTR_HELP[node.raw.attrKind]) || null
       : (node.raw?.signalType && SIGNAL_HELP[node.raw.signalType]) || null;
+  const plan = node.kind === 'attribute' ? planFor('attribute', node.raw?.attrKind) : planFor('signal', node.raw?.signalType);
   const topFindings = places
     .flatMap((p) => p.findings.slice(0, 1))
     .slice(0, 3);
@@ -245,9 +256,10 @@ export function NodeDetail({
         </span>
       </div>
 
-      {help && (
+      {(help || plan) && (
         <Section title="What you can do">
-          <p className="text-13 text-foreground">{help}</p>
+          {help && <p className="text-13 text-foreground">{help}</p>}
+          <PlanLink plan={plan} />
         </Section>
       )}
 

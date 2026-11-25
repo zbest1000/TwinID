@@ -60,14 +60,17 @@ export function statusMeta(status: DisplayStatus | string): { label: string; exp
 export function ActionStatus({
   status,
   explain,
+  label,
   className,
 }: {
   status: DisplayStatus | string;
   explain?: boolean;
+  /** Overrides the shared word, e.g. "Not removable — public record". */
+  label?: string;
   className?: string;
 }) {
   if (isCanonical(status) || !EXTRA[status]) {
-    return <StatusPill status={status} explain={explain} className={className} />;
+    return <StatusPill status={status} explain={explain} label={label} className={className} />;
   }
   const e = EXTRA[status]!;
   const pill = (

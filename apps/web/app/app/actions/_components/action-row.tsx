@@ -4,7 +4,7 @@ import * as React from 'react';
 import { ProgressBar } from '../../../../components/ui/progress-bar';
 import type { ActionWithStatus, MonitoringRule } from '../../../../lib/api';
 import { ActionStatus } from './action-status';
-import { actionTypeLabel, displayStatusOf, fmtDay, needsApproval, nextLine } from './model';
+import { PUBLIC_RECORD_LABEL, actionTypeLabel, displayStatusOf, fmtDay, isPublicRecordNotApplicable, needsApproval, nextLine } from './model';
 
 /** "Day N of 45" with a determinate bar (real elapsed days, never a timer). */
 export function DeadlineClock({ action, className }: { action: ActionWithStatus; className?: string }) {
@@ -75,7 +75,7 @@ export function ActionRow({
               Needs your approval
             </span>
           ) : (
-            <ActionStatus status={status} />
+            <ActionStatus status={status} label={isPublicRecordNotApplicable(action) ? PUBLIC_RECORD_LABEL : undefined} />
           )}
         </span>
         <span className="col-span-2 min-w-0 text-xs text-muted-foreground">

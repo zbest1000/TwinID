@@ -301,8 +301,70 @@ export interface IdentitySnapshot {
   locations: Array<{ id: string; city: string | null; state: string | null; current: boolean }>;
   employers: Array<{ id: string; employerName: string; title: string | null; current?: boolean }>;
   schools: Array<{ id: string; schoolName: string; degree: string | null }>;
+  /** Businesses the user owns or runs (optional for older APIs). */
+  businesses?: IdentityBusiness[];
+  /** Places the user owns, rents or owned (optional for older APIs). addressLine1 is encrypted at rest. */
+  properties?: IdentityProperty[];
   signalCount: number;
 }
+
+export type BusinessEntityType = 'llc' | 'corporation' | 'sole_proprietorship' | 'partnership' | 'nonprofit' | 'other';
+export type BusinessRole = 'owner' | 'officer' | 'registered_agent' | 'other';
+export type PropertyRelationship = 'own' | 'rent' | 'previously_owned';
+
+export interface IdentityBusiness {
+  id: string;
+  legalName: string;
+  dbaName: string | null;
+  state: string | null;
+  entityType: BusinessEntityType | null;
+  role: BusinessRole | null;
+  /** "Is your home address on the registration?" null = not answered. */
+  usesHomeAddress: boolean | null;
+  website: string | null;
+}
+
+export interface IdentityProperty {
+  id: string;
+  addressLine1: string;
+  city: string;
+  state: string | null;
+  postalCode: string | null;
+  relationship: PropertyRelationship;
+  isPrimaryResidence: boolean;
+}
+
+/** POST /identities/:id/businesses body. */
+export interface BusinessInput {
+  legalName: string;
+  dbaName?: string;
+  state?: string;
+  entityType?: BusinessEntityType;
+  role?: BusinessRole;
+  usesHomeAddress?: boolean;
+  website?: string;
+}
+
+/** POST /identities/:id/properties body. */
+export interface PropertyInput {
+  addressLine1: string;
+  city: string;
+  state?: string;
+  postalCode?: string;
+  relationship: PropertyRelationship;
+  isPrimaryResidence?: boolean;
+}
+
+export const identityRecordsApi = {
+  addBusiness: (identityId: string, body: BusinessInput) =>
+    api.post<IdentitySnapshot>(`/identities/${encodeURIComponent(identityId)}/businesses`, body),
+  removeBusiness: (identityId: string, itemId: string) =>
+    api.del<IdentitySnapshot>(`/identities/${encodeURIComponent(identityId)}/businesses/${encodeURIComponent(itemId)}`),
+  addProperty: (identityId: string, body: PropertyInput) =>
+    api.post<IdentitySnapshot>(`/identities/${encodeURIComponent(identityId)}/properties`, body),
+  removeProperty: (identityId: string, itemId: string) =>
+    api.del<IdentitySnapshot>(`/identities/${encodeURIComponent(identityId)}/properties/${encodeURIComponent(itemId)}`),
+};
 
 /** GET /identities/documents — uploaded résumés (original file is user-deletable). */
 export interface IdentityDocument {
@@ -323,6 +385,8 @@ export interface IdentityImportPayload {
   cities?: Array<{ city: string; state?: string }>;
   employers?: Array<{ employerName: string; title?: string }>;
   schools?: Array<{ schoolName: string; degree?: string }>;
+  businesses?: Array<Record<string, unknown> & { legalName: string }>;
+  properties?: Array<Record<string, unknown> & { addressLine1: string; city: string; relationship: string }>;
 }
 
 /** GET /auth/passkey/list */
@@ -331,9 +395,21 @@ export interface PasskeyList {
   credentials: Array<{ id: string; createdAt: string }>;
 }
 
+export type ConsentCategory =
+  | 'search_engines'
+  | 'forums'
+  | 'blogs'
+  | 'breach'
+  | 'data_brokers'
+  | 'property_records'
+  | 'business_records';
+
 export interface ConsentState {
-  category: 'search_engines' | 'forums' | 'blogs' | 'breach' | 'data_brokers';
+  category: ConsentCategory;
   granted: boolean;
+  /** Plain name and description from the API (optional for older APIs). */
+  label?: string;
+  description?: string;
 }
 
 export type ConfidenceBand = 'very_high' | 'high' | 'medium' | 'low';
@@ -385,6 +461,9 @@ export interface ActionStep {
 export interface ActionFindingContext {
   id: string;
   contentType: string | null;
+  /** True for a public record that cannot be removed; then `guidanceTopic` names the plan to follow. */
+  nonRemovablePublicRecord?: boolean;
+  guidanceTopic?: GuidanceTopic | null;
   source: {
     id: string;
     name: string;
@@ -466,9 +545,12 @@ export interface VerificationOutcome extends DerivedRemovalStatus {
   httpStatus: number | null;
   identifyingTextPresent: boolean | null;
   checkedAt: string;
+  /** e.g. 'public_record_not_removable' with status 'not_applicable'. */
   reason: string;
   /** True only for the dev/demo simulation. */
   simulated: boolean;
+  /** Set for a public record that cannot be removed: the plan to follow instead. */
+  guidanceTopic?: GuidanceTopic | null;
 }
 
 /** GET /monitoring: the user's re-scan schedule rule. */
@@ -735,6 +817,32 @@ export interface FindingDetail {
   latestAction: FindingActionRef | null;
   verifications: FindingVerification[];
   removalVerified: boolean;
+  /** True for a public record (county / state filing, or a site that republishes one) that cannot be removed. */
+  nonRemovablePublicRecord?: boolean;
+  /** Why it cannot be removed and what helps instead. */
+  publicRecordDetail?: string | null;
+  /** The protection plan that fits this finding (`/app/protect/<topic>`). */
+  guidanceTopic?: GuidanceTopic | null;
+}
+
+/** error.details on a 400 `removal_not_supported` from POST /actions. */
+export interface RemovalNotSupportedDetails {
+  sourceName: string;
+  sourceType: string;
+  guidanceTopic: GuidanceTopic;
+  guidanceHref: string;
+}
+
+export function removalNotSupportedDetails(e: unknown): RemovalNotSupportedDetails | null {
+  if (!(e instanceof ApiError) || e.code !== 'removal_not_supported') return null;
+  const d = e.details as Partial<RemovalNotSupportedDetails> | undefined;
+  if (!d || typeof d !== 'object') return null;
+  return {
+    sourceName: String(d.sourceName ?? ''),
+    sourceType: String(d.sourceType ?? ''),
+    guidanceTopic: (d.guidanceTopic ?? 'property-records') as GuidanceTopic,
+    guidanceHref: typeof d.guidanceHref === 'string' && d.guidanceHref.startsWith('/app/protect/') ? d.guidanceHref : '/app/protect',
+  };
 }
 
 /** The derived removal display state on GET /actions/:id (subset). */
@@ -1071,4 +1179,49 @@ export const lookupProfileApi = {
     const list = await api.get<IdentitySnapshot[]>('/identities');
     return list[0] ?? null;
   },
+};
+
+// ── Protection plans (GET /guidance, /guidance/:topic, step completion) ──────────
+
+export type GuidanceTopic = 'government-id' | 'tax-identity' | 'property-records' | 'business-records';
+export const GUIDANCE_TOPICS: GuidanceTopic[] = ['government-id', 'tax-identity', 'property-records', 'business-records'];
+export const isGuidanceTopic = (v: unknown): v is GuidanceTopic =>
+  typeof v === 'string' && (GUIDANCE_TOPICS as string[]).includes(v);
+
+/** GET /guidance item. */
+export interface GuidanceSummary {
+  topic: GuidanceTopic;
+  title: string;
+  summary: string;
+  stepCount: number;
+}
+
+export interface GuidanceStep {
+  id: string;
+  title: string;
+  detail: string;
+  link?: { label: string; url: string } | null;
+  effort: string;
+  optional: boolean;
+}
+
+/** GET /guidance/:topic (and the step complete / undo responses). */
+export interface GuidancePlan {
+  topic: GuidanceTopic;
+  title: string;
+  summary: string;
+  steps: GuidanceStep[];
+  limits: string[];
+  /** Ids of steps this user marked done. */
+  completed: string[];
+  planComplete: boolean;
+}
+
+export const guidanceApi = {
+  list: () => api.get<GuidanceSummary[]>('/guidance'),
+  get: (topic: GuidanceTopic) => api.get<GuidancePlan>(`/guidance/${encodeURIComponent(topic)}`),
+  complete: (topic: GuidanceTopic, stepId: string) =>
+    api.post<GuidancePlan>(`/guidance/${encodeURIComponent(topic)}/steps/${encodeURIComponent(stepId)}/complete`),
+  undo: (topic: GuidanceTopic, stepId: string) =>
+    api.del<GuidancePlan>(`/guidance/${encodeURIComponent(topic)}/steps/${encodeURIComponent(stepId)}/complete`),
 };

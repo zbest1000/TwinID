@@ -49,13 +49,15 @@ export interface Model {
 
 const YOU = 'you';
 
-const SIGNAL_ORDER = ['email', 'phone', 'name', 'username', 'address', 'location', 'employer', 'school', 'dob'];
+const SIGNAL_ORDER = ['email', 'phone', 'name', 'username', 'address', 'business', 'location', 'employer', 'school', 'dob'];
 const SIGNAL_WORD: Record<string, string> = {
   email: 'Email',
   phone: 'Phone',
   name: 'Name',
   username: 'Username',
-  address: 'Address',
+  // The masked street address of a property the user added (county / real-estate / business records).
+  address: 'Property',
+  business: 'Business',
   location: 'Location',
   employer: 'Employer',
   school: 'School',
@@ -64,7 +66,10 @@ const SIGNAL_WORD: Record<string, string> = {
 const ATTR_WORD: Record<string, string> = {
   credential: 'Password',
   malware: 'Malware',
-  ssn: 'SSN',
+  ssn: 'Gov. ID',
+  government_id: 'Gov. ID',
+  property: 'Property',
+  business: 'Business',
   payment: 'Payment',
   security_qa: 'Q&A',
   address: 'Address',
@@ -78,6 +83,9 @@ export const SOURCE_TYPE_LABEL: Record<string, string> = {
   search_engine: 'Search result',
   forum: 'Forum',
   blog: 'Blog',
+  paste: 'Paste site',
+  property_record: 'Property record',
+  business_record: 'Business record',
   social: 'Social profile',
   web: 'Web page',
   account: 'Account',
@@ -89,6 +97,13 @@ export const sourceTypeLabel = (t?: string | null) =>
   (t && SOURCE_TYPE_LABEL[t]) || (t ? t.charAt(0).toUpperCase() + t.slice(1).replace(/_/g, ' ') : 'Source');
 
 const rank = (s: SeverityLevel) => SEVERITY_ORDER.indexOf(s);
+
+/** A government ID number in exposed data is the most serious kind (matches the dashboard's critical contributor). */
+const CRITICAL_ATTRS = new Set(['ssn', 'government_id']);
+function attributeSeverity(kind: string | undefined, severity: string | undefined): SeverityLevel {
+  if (kind && CRITICAL_ATTRS.has(kind)) return 'critical';
+  return severity === 'high' ? 'high' : 'medium';
+}
 
 /** Worst level; Resolved only when everything is resolved. */
 export function worstSeverity(levels: SeverityLevel[]): SeverityLevel {
@@ -131,7 +146,7 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
         kind: n.type,
         label: n.label,
         short: n.type === 'signal' ? signalWord(n.signalType) : (n.attrKind && ATTR_WORD[n.attrKind]) || 'Data',
-        severity: n.type === 'attribute' ? (n.severity === 'high' ? 'high' : 'medium') : 'low',
+        severity: n.type === 'attribute' ? attributeSeverity(n.attrKind, n.severity) : 'low',
         raw: n,
         parents: [],
         children: [],

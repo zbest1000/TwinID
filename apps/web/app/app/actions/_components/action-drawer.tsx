@@ -23,7 +23,19 @@ import { ActionStatus, statusMeta } from './action-status';
 import { DeadlineClock } from './action-row';
 import { EvidenceSection, RequestTemplate, Section, StepChecklist, TrailTimeline } from './sections';
 import { buildTrail, exportEvidence } from './trail';
-import { actionTypeLabel, displayStatusOf, fmtUtc, isRemovalType, needsApproval, sharedDetails, joinAnd, VERIFICATION_LABEL, labelFor } from './model';
+import {
+  PUBLIC_RECORD_LABEL,
+  actionTypeLabel,
+  displayStatusOf,
+  fmtUtc,
+  isPublicRecordNotApplicable,
+  isRemovalType,
+  needsApproval,
+  sharedDetails,
+  joinAnd,
+  VERIFICATION_LABEL,
+  labelFor,
+} from './model';
 
 const SENT_STATES = new Set(['submitting', 'submitted', 'awaiting_response', 'responded', 'rejected']);
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -110,6 +122,18 @@ export function ActionDrawer({
   const canRecheck = status !== 'not_applicable';
   const useRetry = action.verification?.status === 'unverifiable';
   const shared = sharedDetails(action.emailTemplate);
+  const recheckPublicRecord = recheck?.status === 'not_applicable' && recheck.reason === 'public_record_not_removable';
+  const publicRecord =
+    status === 'not_applicable' && (isPublicRecordNotApplicable(action) || ctx?.nonRemovablePublicRecord === true || recheckPublicRecord);
+  const planTopic = recheck?.guidanceTopic ?? ctx?.guidanceTopic ?? null;
+  const planLink = planTopic ? (
+    <Link
+      href={`/app/protect/${planTopic}`}
+      className="font-medium text-primary underline decoration-transparent underline-offset-[3px] hover:decoration-current"
+    >
+      See what you can do
+    </Link>
+  ) : null;
 
   async function runRecheck() {
     if (!action) return;
@@ -211,9 +235,10 @@ export function ActionDrawer({
           {approvalNeeded ? (
             <p className="text-13 font-medium text-primary">Needs your approval</p>
           ) : (
-            <ActionStatus status={status} />
+            <ActionStatus status={status} label={publicRecord ? PUBLIC_RECORD_LABEL : undefined} />
           )}
           <p className="text-13 text-foreground">{action.displayDetail ?? statusMeta(status).explanation}</p>
+          {publicRecord && planLink && <p className="text-13">{planLink}</p>}
           {status === 'awaiting_response' && <DeadlineClock action={action} />}
           {sent && (status === 'reappeared' || status === 'still_present' || status === 'broker_declined') && (
             <p className="text-13 text-muted-foreground">
@@ -247,9 +272,13 @@ export function ActionDrawer({
                   Re-check just now · <span className="font-mono tabular-nums">{fmtUtc(recheck.checkedAt)}</span>
                 </p>
                 <div className="mt-1.5">
-                  <ActionStatus status={recheck.status === 'verified_removed' ? 'verified_gone' : recheck.status === 'not_applicable' ? 'not_applicable' : recheck.status} />
+                  <ActionStatus
+                    status={recheck.status === 'verified_removed' ? 'verified_gone' : recheck.status === 'not_applicable' ? 'not_applicable' : recheck.status}
+                    label={recheckPublicRecord ? PUBLIC_RECORD_LABEL : undefined}
+                  />
                 </div>
                 <p className="mt-1 text-13 text-foreground">{recheck.displayDetail}</p>
+                {recheckPublicRecord && planLink && <p className="mt-1 text-13">{planLink}</p>}
                 <p className="mt-1 font-mono text-2xs tabular-nums text-subtle-foreground">
                   {recheck.httpStatus ? `HTTP ${recheck.httpStatus}` : 'No HTTP response'}
                   {recheck.identifyingTextPresent != null && ` · your details ${recheck.identifyingTextPresent ? 'found' : 'not found'} on the page`}

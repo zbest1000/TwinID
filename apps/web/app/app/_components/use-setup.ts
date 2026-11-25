@@ -11,9 +11,19 @@ export const CONSENT_COPY: Record<ConsentState['category'], { label: string; det
   breach: { label: 'Breach records', detail: 'Known data breaches and paste dumps that include your email.' },
   forums: { label: 'Forums', detail: 'Public forum posts and profiles that match your details.' },
   blogs: { label: 'Blogs and news', detail: 'Articles and blog posts that mention you.' },
+  property_records: { label: 'Property records', detail: 'County and real-estate pages that show the addresses you added.' },
+  business_records: { label: 'Business records', detail: 'State registries and directories that list the businesses you added.' },
 };
 
-export const CONSENT_ORDER: ConsentState['category'][] = ['search_engines', 'data_brokers', 'breach', 'forums', 'blogs'];
+export const CONSENT_ORDER: ConsentState['category'][] = [
+  'search_engines',
+  'data_brokers',
+  'breach',
+  'forums',
+  'blogs',
+  'property_records',
+  'business_records',
+];
 
 export interface SetupState {
   signals: number | null;
