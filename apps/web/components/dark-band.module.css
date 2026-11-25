@@ -1,0 +1,52 @@
+/*
+ * Dark photographic band. The digital-twin artwork is rendered on pure black, so
+ * any band that shows it stays dark in BOTH themes: this class re-declares the
+ * dark colour tokens locally (copied from app/globals.css `tokens:dark`) so text,
+ * buttons and pills inside keep their dark-theme contrast. Used by the landing
+ * hero, "Meet your digital twin", the final CTA and the auth side pane.
+ */
+.darkBand {
+  color-scheme: dark;
+  --surface-1: 204 13% 7.6%;
+  --surface-2: 206 13% 10.4%;
+  --surface-3: 207 13% 13.9%;
+  --border: 207 13% 16.7%;
+  --control: 208 8% 44.5%;
+  --foreground: 200 9% 93.1%;
+  --muted-foreground: 210 8% 67.5%;
+  --subtle-foreground: 210 7% 57.6%;
+  --primary: 174 55% 52.9%;
+  --primary-foreground: 176 69% 7.6%;
+  --primary-soft: 180 30% 13.6%;
+  --ring: 174 55% 52.9%;
+  --critical: 5 100% 68.4%;
+  --critical-soft: 0 22% 16.1%;
+  --high: 34 88% 58.8%;
+  --high-soft: 36 29% 14.8%;
+  --medium: 50 63% 60.2%;
+  --medium-soft: 58 18% 15%;
+  --low: 218 10% 58.8%;
+  --low-soft: 210 10% 14.8%;
+  --resolved: 99 55% 62.4%;
+  --resolved-soft: 116 16% 15.8%;
+  --overlay: 200 12% 2%;
+  --destructive-foreground: 5 60% 8%;
+  --success-foreground: 99 50% 8%;
+  --shadow-lg: 0 16px 48px -12px rgb(0 0 0 / 0.6);
+  /* Aliases resolve var() where they are declared (:root), so re-point them here too. */
+  --card: var(--surface-1);
+  --card-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --input: var(--control);
+  --secondary: var(--surface-3);
+  --secondary-foreground: var(--foreground);
+  --destructive: var(--critical);
+  --danger: var(--critical);
+  --success: var(--resolved);
+  --warning: var(--high);
+  --warning-foreground: var(--high);
+  /* The artwork's own black (#000001), so photo edges never show a seam. */
+  --background: 240 100% 0.2%;
+  background: #000001;
+  color: hsl(var(--foreground));
+}
