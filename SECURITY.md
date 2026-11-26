@@ -20,7 +20,7 @@ Do not access, modify, or exfiltrate data belonging to other users. Do not run a
 - **Break-glass:** admin access to a user's personal content requires a documented justification, is written to the tamper-evident audit log, and notifies the affected user.
 - **Audit log:** append-only and **HMAC-chained** (`apps/api/src/shared/audit/audit-chain.ts`). Each row's hash is `HMAC-SHA256(AUDIT_HMAC_KEY, prevHash + payload)`; the key is held by the app process and never by the database role, so a DB-only compromise cannot forge or rewrite history. Never `UPDATE` or `DELETE` audit rows. (Residual: tail-truncation detection needs an external high-water-mark anchor — tracked for the ops layer.)
 - **Rate limiting:** global 100 req/min per IP, tightened per route — auth endpoints (login, MFA verify, passkey, reset) 5/min, account export 5/min, discovery start 10/min, monitoring 10/min, removal submit 20/min.
-- **Proxy trust:** the API trusts a fixed number of proxy hops (`TRUST_PROXY`; default 1 in production, none in dev) — never a blanket "trust all" — so client IPs, and therefore IP-keyed rate limits, cannot be spoofed via `X-Forwarded-For`.
+- **Proxy trust:** the API trusts only the proxies named in `TRUST_PROXY` (an IP/CIDR list or preset; default `uniquelocal` in production, none in dev) — never a blanket "trust all" — so client IPs, and therefore IP-keyed rate limits, cannot be spoofed via `X-Forwarded-For`.
 - **Cookies:** the session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default in production; any internet-facing non-prod env sets `COOKIE_SECURE=true` explicitly.
 - **CSRF (defence in depth):** every non-GET/HEAD/OPTIONS request must carry an `Origin` (or, failing that, `Referer`) equal to `WEB_BASE_URL` or a `CSRF_TRUSTED_ORIGINS` entry; `Origin: null` is refused. In production (`CSRF_REQUIRE_ORIGIN`) a cookie-bearing request with neither header is refused too; requests without a session cookie and without origin headers (non-browser clients) are allowed because they carry no ambient authority. The two machine webhooks (`/webhooks/email/inbound`, secret-verified; `/billing/webhook`, a stub) are exempt (`apps/api/src/shared/authz/csrf.ts`).
 - **Security headers:** helmet on the API; the web app ships CSP (with `frame-ancestors 'none'`), `X-Frame-Options: DENY`, HSTS, `nosniff`, Referrer-Policy, and Permissions-Policy on every response (`apps/web/next.config.js`).
@@ -39,7 +39,7 @@ These are required posture, not (yet) all enforced by code in this repo:
 - **Encryption in transit:** TLS 1.3 at the edge. **At rest:** provider-managed AES-256 in addition to the application field-level encryption above.
 - **Secrets:** stored in a managed secret store. Never commit secrets. `.env` is git-ignored; only `.env.example` is tracked.
 - **MFA** required for admin accounts and evidence access.
-- **Supply chain:** dependencies are locked via the pnpm lockfile. CI (`.github/workflows/ci.yml`) runs `pnpm audit --prod` but report-only: on 2026-11-25 it reported 3 critical / 36 high advisories (audit F19), which must be closed — and the job made blocking — before production. No SBOM generation yet.
+- **Supply chain:** dependencies are locked via the pnpm lockfile. CI (`.github/workflows/ci.yml`) runs `pnpm audit --prod --audit-level high` and fails the build on a finding; accepted exceptions must be listed in `pnpm.auditConfig.ignoreCves` and explained in `docs/DEPENDENCY_NOTES.md` (none at present). No SBOM generation yet.
 
 ## Current posture — audit
 
@@ -50,7 +50,7 @@ limits (F17), proxy trust (F16), CSP/security headers (F45), SSRF + unbounded fe
 (F20), log redaction (F50), health/readiness + graceful shutdown (F49), CI (F21),
 TOTP single use (F42), CSRF defence in depth (F46), crash-safe removal submission
 (F07), async jobs + scheduler (F02/F03/F04/F24), reachable `reappeared` state (F13).
-Still open: dependency advisories (F19), billing webhook signature verification
+Dependency advisories (F19) are closed and gated in CI. Still open: billing webhook signature verification
 (F26/F58 — billing is a stub), audit-chain tail-truncation anchor, and the single
 global audit advisory lock (F08 — kept on purpose: it is what gives the chain one total
 order; the reasoning is in `apps/api/src/shared/audit/audit-service.ts`).

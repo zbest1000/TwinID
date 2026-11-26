@@ -188,8 +188,8 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
   usage events. Both are launch blockers (`DEPLOY.md`).
 - Legal pages (`/privacy`, `/terms`, `/security`) are drafts awaiting legal review; the
   placeholders and statements to confirm are in `docs/LEGAL_REVIEW.md`.
-- Dependency advisories are open (`pnpm audit --prod`: 3 critical, 36 high on
-  2026-11-25); the CI audit job is report-only.
+- Dependency advisories: none known in production dependencies as of 2026-11-26; CI fails
+  on new high or critical ones (`docs/DEPENDENCY_NOTES.md`).
 - OpenSearch is provisioned in compose but unused.
 - Public records usually cannot be removed. County property records, state business
   filings and SEC filings stay public; removal requests for registry sources marked

@@ -28,6 +28,7 @@ ready; what is not shows as "Coming soon", driven by `GET /features`.
 | `DATABASE_URL` | managed Postgres DSN |
 | `WEB_BASE_URL` | `https://app.<domain>` (CORS, CSRF, email links) |
 | `CSRF_TRUSTED_ORIGINS` | only extra web origins, if any (WEB_BASE_URL is always trusted) |
+| `TRUST_PROXY` | set to the load balancer subnet if it is not on a private network (default `uniquelocal`); a wrong value makes every visitor share one rate limit |
 | `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGIN` / `WEBAUTHN_RP_NAME` | `<domain>` / `https://app.<domain>` / `TwinID` |
 | `SEARCH_PROVIDER` + key | `serpapi` + `SERPAPI_KEY`, or `brave` + `BRAVE_API_KEY` |
 | `BREACH_PROVIDER` + key | `hibp` + `HIBP_API_KEY`, `HIBP_USER_AGENT`; `PASTE_PROVIDER=hibp` |
@@ -106,6 +107,6 @@ Also replace `security@twinid.example` in `SECURITY.md`.
 
 ## 6. Still blocking
 
-See `DEPLOY.md` → "Still blocking": dependency advisories, purge leaving stored files,
+See `DEPLOY.md` → "Still blocking": purge leaving stored files,
 partial export, legal review, the real-provider pass above, audit-chain anchor, Redis
 soak (or run inline).

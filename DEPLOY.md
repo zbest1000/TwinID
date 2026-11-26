@@ -82,9 +82,9 @@ environment.
 
 | Var | Default | Notes |
 |---|---|---|
-| `NODE_ENV` | set to `production` by the image | Enables fail-fast, secure cookies, `TRUST_PROXY=1` |
+| `NODE_ENV` | set to `production` by the image | Enables fail-fast, secure cookies, `TRUST_PROXY=uniquelocal` |
 | `PORT` | `4000` | |
-| `TRUST_PROXY` | `1` in prod | Number of proxy hops (ALB = 1). Never a bare "trust all" — IP rate limits depend on it. |
+| `TRUST_PROXY` | `uniquelocal` in prod | Which proxies to trust for the client IP: a comma-separated IP/CIDR list or a preset (`loopback`, `linklocal`, `uniquelocal`). The default assumes the load balancer is on a private network; if it is not, set this to its subnet, or every visitor shares one rate-limit bucket. A hop count or `true` stops the API at startup. |
 | `COOKIE_SECURE` | `true` in prod | Set explicitly only for TLS-terminated non-prod envs |
 | `SESSION_TTL_SECONDS` | 14 days | |
 | `EMAIL_VERIFY_TTL_SECONDS` / `PASSWORD_RESET_TTL_SECONDS` / `WEBAUTHN_CHALLENGE_TTL_SECONDS` | 24 h / 1 h / 5 m | |
@@ -180,9 +180,9 @@ the legal review list is `docs/LEGAL_REVIEW.md`.
 
 ### Still blocking (a "Coming soon" label cannot fix these)
 
-1. **Dependency advisories** (audit F19): `pnpm audit --prod` reported 3 critical / 36
-   high on 2026-11-25; the CI audit job is report-only. (Another engineer is upgrading
-   dependencies.)
+1. ~~Dependency advisories~~ — **resolved 2026-11-26.** `pnpm audit --prod` reports no
+   known vulnerabilities (zod upgraded to 4.x; see `docs/DEPENDENCY_NOTES.md`), and the CI
+   audit job now fails the build on high or critical advisories in production dependencies.
 2. **Account purge leaves stored files behind.** `purgeExpiredAccounts()` deletes every
    database row but not object-storage files (résumé originals, page snapshots, evidence
    uploads). The Privacy Policy discloses this and offers manual deletion; fix it (or
