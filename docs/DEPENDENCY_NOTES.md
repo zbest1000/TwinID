@@ -12,9 +12,11 @@ Toolchain: pnpm 9.0.0 (`packageManager`), Node 24 in CI.
 | `pnpm audit` scope | critical | high | moderate | low |
 | --- | --- | --- | --- | --- |
 | `--prod`, before | 3 | 36 | 23 | 5 |
-| `--prod`, after | 0 | 1 (accepted, see below) | 0 | 0 |
+| `--prod`, after | 0 | 1 (zod, then accepted) | 0 | 0 |
+| `--prod`, after zod 4 upgrade | 0 | 0 | 0 | 0 |
 | all deps, before | 6 | 40 | 37 | 8 |
-| all deps, after | 0 | 1 (same accepted one) | 1 (dev-only, see below) | 0 |
+| all deps, after | 0 | 1 (same zod one) | 1 (dev-only, see below) | 0 |
+| all deps, after zod 4 upgrade | 0 | 0 | 1 (dev-only, see below) | 0 |
 
 ## Direct upgrades (no override needed)
 
@@ -29,6 +31,7 @@ Toolchain: pnpm 9.0.0 (`packageManager`), Node 24 in CI.
 | tsx (dev) | apps/api, packages/db | 4.22.4 → 4.23.15 | esbuild 0.28.0 → 0.28.2 (low, Windows dev server). |
 | autoprefixer (dev) | apps/web | 10.5.0 → 10.6.2 | browserslist 4.28.2 → 4.29.x (2 high). |
 | postcss (dev) | apps/web | 8.5.15 → 8.5.32 | 1 high, 1 moderate. |
+| zod (**major**) | apps/api, packages/shared | 3.25.76 → 4.6.7 | High GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404 (DoS), fixed in `>=4.6.6`; no fixed 3.x exists. Was allowlisted until this upgrade, see "zod 4 upgrade" below. |
 | vitest (dev, **major**) | apps/api, packages/shared | 2.1.9 → 4.1.12 | 3 critical (vitest GHSA-5xrq-8626-4rwp, tinypool GHSA-5gmw-xhrv-c9v3 / GHSA-85c8-ppgw-ccpr) and the vite 5 / @vitest/mocker advisories. No 2.x/3.x line fixes all of them (vitest 3 still pulls vulnerable tinypool 1.x). The repo's usage (two tiny `defineConfig` files, `vi.fn/mock/hoisted/stubGlobal/useFakeTimers`) is unaffected by the 3.0/4.0 breaking changes; all 459 unit + 14 DB tests pass unchanged. vite now resolves to 6.4.5. |
 
 Transitive packages were refreshed in the lockfile to the first patched
@@ -61,28 +64,32 @@ dependencies **except** the CVEs listed here. pnpm 9.0.0 has no
 CVE-based (`auditConfig.ignoreCves`). Every entry needs an owner-visible reason
 and a removal condition; review this list at least monthly.
 
-### `CVE-2023-54404` — zod GHSA-mrhx-c7xc-m3w5 (high, CVSS 7.5, DoS)
+**Currently empty**: `auditConfig` is not set, so every high/critical
+production advisory fails the gate. To accept one, add
+`"auditConfig": { "ignoreCves": ["CVE-..."] }` under `pnpm` in the root
+`package.json` and document it here.
 
-- **What:** validating a large array accumulates one issue object per failing
-  element with no cap. Every zod `<4.6.6` is in range; there is **no fixed
-  3.x release** (repo uses zod 3.25.76 in apps/api, apps/web and
-  packages/shared).
-- **Measured exposure:** zod 3 keeps parsing every element even when `.max()`
-  already failed, so existing `.max(50)` limits do not help. Fastify's default
-  1 MiB `bodyLimit` caps one request at roughly 520k elements, about
-  **160 MB heap and 350 ms CPU** per request in a local measurement. Many
-  concurrent requests could exhaust a small container's memory. The routes
-  sit behind per-IP rate limits and (mostly) auth.
-- **Why not fixed now:** the only fix is zod 4, a major with breaking API
-  changes (error customisation, string formats, `z.record`, inferred types)
-  in the 16 files that import zod (API schemas, the shared package, and the
-  shared types consumed by the web) plus every caller of their error output. That is
-  too large to land safely right before launch.
-- **Recommended mitigation (source change, not done here):** lower `bodyLimit`
-  on JSON routes that do not need 1 MiB (e.g. 64 KiB), which reduces the worst
-  case per request by about 16×.
-- **Remove when:** zod is upgraded to `>=4.6.6` (or zod ships a fixed 3.x).
-  Delete the CVE from `auditConfig.ignoreCves` in the same PR.
+## zod 4 upgrade (removed the only accepted advisory)
+
+`CVE-2023-54404` (zod GHSA-mrhx-c7xc-m3w5, high, DoS: zod 3 kept validating,
+and collecting an issue for, every array element after `.max()` had already
+failed) was allowlisted until zod moved to **4.6.7** (first patched release is
+4.6.6; 4.6.7 is the latest and was over two weeks old). zod 4 now fails an
+oversized array on its size check without parsing any element. Regression test:
+`apps/api/src/shared/http/validation.test.ts`.
+
+- **Code change:** none in the schemas. The deprecated-but-supported zod 3 forms
+  (`z.string().email()`, string `message` arguments) still behave the same.
+  zod 4 rewords its default messages ("Invalid input: expected string, received
+  undefined" instead of "Required"), so `parse()` in
+  `apps/api/src/shared/http/validation.ts` passes an error map that renders the
+  zod 3 wording. Schema-level messages win over it. The `error.details`
+  envelope (`field` paths and messages) is unchanged for API clients.
+- **Client-visible differences:** an oversized array now yields one detail
+  (`Array must contain at most N element(s)`) instead of that plus one per bad
+  element. `z.string().uuid()` is stricter in zod 4 (RFC 9562 version and variant
+  bits). Every id the API issues is a Postgres v4 UUID, so real ids still pass.
+- The 128 KiB `bodyLimit` in `apps/api/src/main.ts` stays as general hygiene.
 
 ## Known, unresolved, not gating
 

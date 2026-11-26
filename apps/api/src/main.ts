@@ -42,10 +42,9 @@ import { registerFeatureRoutes } from './modules/features/features.routes.js';
  */
 export async function buildServer() {
   const app = Fastify({
-    // JSON bodies here are small (the largest is a profile import). A tight cap also
-    // bounds the cost of validating oversized arrays (zod 3 keeps checking every element
-    // after a length check fails — see docs/DEPENDENCY_NOTES.md). File uploads go through
-    // multipart, which has its own 8 MB limit.
+    // JSON bodies here are small (the largest is a profile import), so a tight cap
+    // limits the parse/validation work and memory any one request can cost. File
+    // uploads go through multipart, which has its own 8 MB limit.
     bodyLimit: 128 * 1024,
     logger: {
       level: config.isProd ? 'info' : 'debug',
