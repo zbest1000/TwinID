@@ -43,6 +43,10 @@ export default function PrivacyPage() {
             add a passkey we keep its public key. We use these to run your account, sign you in and keep it secure.
           </p>
           <p>
+            When you sign up you confirm that you are 18 or older, and we record when you confirmed it. We do not ask for
+            your date of birth for this.
+          </p>
+          <p>
             When you sign in we record the session with the IP address and browser it came from, so you can see and end your
             sessions and so we can protect your account.
           </p>
@@ -90,7 +94,9 @@ export default function PrivacyPage() {
           <p>
             Sensitive actions (sign-ins, changes to your details or consent, scans, exports, removal approvals, staff access,
             account deletion) are written to a tamper-evident log with the time, the IP address and browser they came from,
-            and the IDs of what changed. This log protects you and us against misuse.
+            and the IDs of what changed. It does not record the details themselves: no names, email addresses, phone numbers
+            or street addresses. When a staff member opens your account, the reason they give is recorded as written. This
+            log protects you and us against misuse.
           </p>
         </LegalSub>
         <LegalSub title="What we never collect">
@@ -174,19 +180,21 @@ export default function PrivacyPage() {
       <LegalSection id="retention" title="6. How long we keep it, and deleting it">
         <p>
           We keep your information while your account is open. You can remove individual details, uploaded résumés and
-          findings at any time; deleting a résumé deletes the file.
+          findings at any time; deleting a résumé deletes the file from our file storage.
         </p>
         <p>
           You can delete your account yourself from <DocLink href="/app/security">Security</DocLink>. You are signed out
-          everywhere straight away. For 7 days you can change your mind by signing in again; after that we permanently delete
-          your account and everything linked to it from our database, including your details, findings, evidence records,
-          removal requests, consent history and usage events.
+          everywhere straight away. For 7 days you can change your mind: sign in with your password and choose to cancel the
+          deletion. After that we permanently delete your account and everything linked to it, including your details,
+          findings, evidence records, removal requests, consent history and usage events, and the files we kept for you in
+          our file storage (résumé uploads, page captures and evidence uploads). Files are deleted before the database
+          records that point to them, so if our file storage is unavailable the deletion is retried until both are done.
         </p>
         <p>
-          Two things are handled differently. Entries in the security log are kept after deletion, because removing them
-          would break the log’s tamper protection; once your account is gone they no longer link to your name, email or
-          details. Files kept in our file storage (résumé uploads, page captures and evidence uploads) are not yet removed automatically when
-          your account is deleted: email [Contact email] and we will delete them.
+          One thing is handled differently. Entries in the security log are kept after deletion, because removing them would
+          break the log’s tamper protection. They hold the time, IP address, browser, the kind of action and record IDs (and,
+          for staff access, the reason given), not your name, email, phone number or address, and once your account is gone
+          the IDs no longer link to anything.
         </p>
       </LegalSection>
 
@@ -194,9 +202,11 @@ export default function PrivacyPage() {
         <Bullets
           items={[
             <>
-              <Em>Download a copy</Em> of your account, your details, consent choices, findings, exposure score history and
-              scan history as a file, from Your details (Export). For anything else we hold, such as removal requests and
-              evidence, ask us at [Contact email].
+              <Em>Download a copy</Em> of everything we hold about your account as one file, from Security (Download your
+              data) or Your details (Export): your account and sign-in records, your details, consent choices and their
+              history, findings, removal requests and replies, evidence, verifications, alerts, monitoring, guidance
+              progress, score history, scans and the searches they ran, usage events and your entries in the security log.
+              Stored files (résumés, page captures, evidence uploads) are listed with a link to download each one.
             </>,
             <>
               <Em>Correct</Em> your details at any time in Your details.

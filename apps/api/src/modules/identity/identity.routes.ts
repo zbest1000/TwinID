@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { z, ZodTypeAny } from 'zod';
-import { ok } from '@twinid/shared';
+import { importPayloadFromFile, isAccountExport, ok } from '@twinid/shared';
 import { parse } from '../../shared/http/validation.js';
 import { badRequest } from '../../shared/http/errors.js';
 import { requestContext } from '../../shared/http/request-context.js';
+import { sendAttachment } from '../../shared/http/attachment.js';
 import { requireVerified } from '../../shared/authz/plugin.js';
 import * as identityService from './identity.service.js';
 import * as importService from './import.service.js';
@@ -68,6 +69,15 @@ export async function registerIdentityRoutes(app: FastifyInstance): Promise<void
     return ok(await resumeService.listResumes(user.id), req.id);
   });
 
+  // Download the original résumé file (owner only, always as an attachment).
+  app.get('/identities/documents/:id/file', async (req, reply) => {
+    const user = requireVerified(req);
+    const { id } = req.params as { id: string };
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw badRequest('Invalid document id.');
+    const file = await resumeService.documentFile(user.id, id, requestContext(req));
+    return sendAttachment(reply, file);
+  });
+
   app.post('/identities/document/delete', async (req) => {
     const user = requireVerified(req);
     const id = (req.query as { id?: string }).id;
@@ -84,9 +94,17 @@ export async function registerIdentityRoutes(app: FastifyInstance): Promise<void
     return ok(result, req.id);
   });
 
-  app.post('/identities/import', async (req, reply) => {
+  // Accepts a raw import body OR a TwinID file as downloaded: the account export
+  // (v2 `sections.identity`, legacy v1 `identity`) or an identity snapshot — only the
+  // identity part is read (importPayloadFromFile). A whole export can exceed the global
+  // 128 KB body limit, so this route allows up to 8 MB and is throttled.
+  app.post('/identities/import', { bodyLimit: 8 * 1024 * 1024, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const user = requireVerified(req);
-    const input = parse(importIdentitySchema, req.body);
+    const body = req.body as unknown;
+    const isFile =
+      isAccountExport(body) ||
+      (!!body && typeof body === 'object' && 'identity' in (body as object) && 'signalCount' in (body as object));
+    const input = parse(importIdentitySchema, isFile ? importPayloadFromFile(body) : body);
     const result = await importService.importSignals(user.id, input, requestContext(req));
     reply.code(201);
     return ok(result, req.id);

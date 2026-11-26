@@ -19,6 +19,7 @@ Do not access, modify, or exfiltrate data belonging to other users. Do not run a
 - **Authorization:** RBAC (`owner`, `support_agent`, `admin`). Support agents have **no** access to personal content without break-glass.
 - **Break-glass:** admin access to a user's personal content requires a documented justification, is written to the tamper-evident audit log, and notifies the affected user.
 - **Audit log:** append-only and **HMAC-chained** (`apps/api/src/shared/audit/audit-chain.ts`). Each row's hash is `HMAC-SHA256(AUDIT_HMAC_KEY, prevHash + payload)`; the key is held by the app process and never by the database role, so a DB-only compromise cannot forge or rewrite history. Never `UPDATE` or `DELETE` audit rows. (Residual: tail-truncation detection needs an external high-water-mark anchor — tracked for the ops layer.)
+- **No personal data in audit rows.** Audit rows outlive account deletion, so `target_id` / `justification` carry row ids, categories and fixed text — never names, emails, phone digits or street addresses. Reference a person's detail by its row id (e.g. the phone attestation uses `target_type='identity_phone'`, `target_id=<phone row id>`), never by value. `shared/audit/pii-scan.ts` (`findPersonalDataInAudit`) checks rows for a known person's details; the smoke run applies it to every row it writes, and `phone-attestation.test.ts` pins the attestation entry. Exceptions by design: IP and user agent (stated in the Privacy Policy); the staff break-glass reason (free text, also sent to the user — do not put personal details in it); the staff-only Shodan lookup's domain. **History:** before 2026-11-26, `identity.phone_ownership_attested` rows recorded the attested number's **last four digits** in `justification`, and `removal.submitted_on_behalf` rows recorded the **authorized name**. Those rows are not rewritten (that would break the chain). Every pre-launch database must be reset (fresh migrate, no copied rows) before production so no production row contains them.
 - **Rate limiting:** global 100 req/min per IP, tightened per route — auth endpoints (login, MFA verify, passkey, reset) 5/min, account export 5/min, discovery start 10/min, monitoring 10/min, removal submit 20/min.
 - **Proxy trust:** the API trusts only the proxies named in `TRUST_PROXY` (an IP/CIDR list or preset; default `uniquelocal` in production, none in dev) — never a blanket "trust all" — so client IPs, and therefore IP-keyed rate limits, cannot be spoofed via `X-Forwarded-For`.
 - **Cookies:** the session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default in production; any internet-facing non-prod env sets `COOKIE_SECURE=true` explicitly.
@@ -92,9 +93,19 @@ Keep contact details for legal counsel, cyber-insurance carrier, and any data-pr
 
 ## Data retention & user controls
 
-Users can delete identity attributes, reference data, uploaded résumés, and findings
-state; export all account data as JSON (`GET /account/export`, audited and
-rate-limited) and import it back; and delete their account themselves
-(`POST /account/delete`): sessions are revoked at once, the request can be cancelled
-by signing in during the 7-day grace period (`POST /account/delete/cancel`), and a
-scheduled purge then erases the account.
+Users can delete identity attributes, reference data, uploaded résumés (the stored
+object is deleted before the row; a storage error leaves both and returns 503), and
+findings state; export everything held about the account as one JSON document
+(`GET /account/export`, audited, 5/min — `exportVersion` 2 with a `sections` map; stored
+files are listed with owner-only, audited, attachment-only download routes
+`GET /evidence/:id/file` and `GET /identities/documents/:id/file`) and import it back
+(`POST /identities/import` accepts the export file); and delete their account themselves
+(`POST /account/delete`): sessions are revoked at once and no new session can start
+(password sign-in answers `deletion_scheduled` after a correct password so the login page
+can offer the cancel; passkey sign-in is refused); the request can be cancelled with the
+password (+ TOTP) during the 7-day grace period (`POST /account/delete/cancel`); then the
+scheduled purge deletes the account's stored objects (résumés, page snapshots, evidence
+uploads — enumerated from `identity_documents.file_url` and `evidence.storage_url`) and
+only after all are gone deletes its rows. A storage failure defers that account to the
+next run with its rows intact, so no file is orphaned; the purge is audited with counts
+only. Signup requires an 18+ attestation (`users.age_confirmed_at`, `auth.age_attested`).

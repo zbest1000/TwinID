@@ -29,10 +29,11 @@ const envelope = (details: Array<{ field: string; message: string }>) => ({
 
 describe('parse() validation envelope', () => {
   it('returns parsed data (with defaults) on success', () => {
-    expect(parse(registerSchema, { email: 'a@example.com', password: 'correct horse battery' })).toEqual({
+    expect(parse(registerSchema, { email: 'a@example.com', password: 'correct horse battery', ageConfirmed: true })).toEqual({
       email: 'a@example.com',
       password: 'correct horse battery',
       countryCode: 'US',
+      ageConfirmed: true,
     });
   });
 
@@ -41,6 +42,7 @@ describe('parse() validation envelope', () => {
       envelope([
         { field: 'email', message: 'Required' },
         { field: 'password', message: 'Required' },
+        { field: 'ageConfirmed', message: 'Confirm that you are 18 or older to create an account.' },
       ]),
     );
   });
@@ -55,7 +57,7 @@ describe('parse() validation envelope', () => {
   });
 
   it('invalid email keeps the schema message; short password keeps its message', () => {
-    expect(envelopeError(registerSchema, { email: 'not-an-email', password: 'short' })).toEqual(
+    expect(envelopeError(registerSchema, { email: 'not-an-email', password: 'short', ageConfirmed: true })).toEqual(
       envelope([
         { field: 'email', message: 'Enter a valid email' },
         { field: 'password', message: 'Use at least 12 characters' },

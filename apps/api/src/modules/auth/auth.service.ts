@@ -58,11 +58,21 @@ export async function register(
   const existing = await repo.findUserByEmail(input.email);
   if (existing) throw conflict('An account with that email already exists.');
 
+  // Defence in depth: the route schema already requires ageConfirmed === true, but
+  // any other caller of register() must not be able to skip the 18+ attestation.
+  if ((input as { ageConfirmed?: unknown }).ageConfirmed !== true) {
+    throw badRequest('Validation failed', [
+      { field: 'ageConfirmed', message: 'Confirm that you are 18 or older to create an account.' },
+    ]);
+  }
+  const ageConfirmedAt = new Date();
+
   const passwordHash = await argon2.hash(input.password, ARGON2_OPTS);
   const user = await repo.createUser({
     email: input.email,
     passwordHash,
     displayName: input.displayName ?? null,
+    ageConfirmedAt,
   });
 
   // Email verification link (consumed by verifyEmail).
@@ -77,6 +87,16 @@ export async function register(
     userId: user.id,
     actor: 'user',
     action: 'auth.register',
+    targetType: 'user',
+    targetId: user.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  // The 18+ attestation gets its own entry (no date of birth, no age — just the fact).
+  await writeAudit({
+    userId: user.id,
+    actor: 'user',
+    action: 'auth.age_attested',
     targetType: 'user',
     targetId: user.id,
     ipAddress: ctx.ipAddress,
@@ -135,10 +155,29 @@ export async function login(
   const user = await repo.findUserByEmail(input.email);
   // Uniform failure to avoid account enumeration.
   if (!user || !user.passwordHash) throw unauthorized('Invalid email or password.');
-  if (user.accountStatus !== 'active') throw unauthorized('This account is not active.');
 
   const valid = await argon2.verify(user.passwordHash, input.password);
   if (!valid) throw unauthorized('Invalid email or password.');
+
+  // Account state is only revealed to someone who knows the password.
+  if (user.accountStatus !== 'active') {
+    // Deletion scheduled and the grace period still running: no session, but tell the
+    // owner so they can cancel (POST /account/delete/cancel re-checks the password and
+    // the one-time code itself, so none is consumed here).
+    if (
+      user.accountStatus === 'deleted' &&
+      user.deletionScheduledAt &&
+      user.deletionScheduledAt.getTime() > Date.now()
+    ) {
+      throw new AppError(
+        403,
+        'deletion_scheduled',
+        'This account is scheduled for deletion. Cancel the deletion to keep it and sign in.',
+        { purgeAt: user.deletionScheduledAt.toISOString(), mfaRequired: user.mfaEnabled },
+      );
+    }
+    throw unauthorized('This account is not active.');
+  }
 
   if (user.mfaEnabled) {
     if (!input.totp) {

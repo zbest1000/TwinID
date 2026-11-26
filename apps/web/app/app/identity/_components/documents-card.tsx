@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { ApiError, uploadsApi, type IdentityDocument } from '../../../../lib/api';
+import { apiUrl, ApiError, uploadsApi, type IdentityDocument } from '../../../../lib/api';
 import { Badge } from '../../../../components/ui/badge';
-import { Button } from '../../../../components/ui/button';
+import { Button, buttonClasses } from '../../../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../../components/ui/card';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { Skeleton } from '../../../../components/ui/skeleton';
@@ -33,7 +33,7 @@ export function DocumentsCard({
     <Card>
       <CardHeader action={docs && docs.length > 0 ? <span className="font-mono text-xs text-subtle-foreground">{docs.length}</span> : undefined}>
         <CardTitle>Uploaded files</CardTitle>
-        <CardDescription>The original files you uploaded. Delete them any time.</CardDescription>
+        <CardDescription>The original files you uploaded. Download or delete them any time.</CardDescription>
       </CardHeader>
       <CardContent>
         {error ? (
@@ -67,6 +67,15 @@ export function DocumentsCard({
                     )}
                   </p>
                 </div>
+                <div className="flex shrink-0 items-center gap-1">
+                <a
+                  href={apiUrl(`/identities/documents/${d.id}/file`)}
+                  download
+                  className={buttonClasses('ghost', 'sm', 'text-muted-foreground hover:text-foreground max-sm:min-h-11')}
+                  aria-label={`Download ${TYPE_LABEL[d.documentType] ?? 'file'} uploaded ${fmt(d.createdAt)}`}
+                >
+                  Download
+                </a>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -76,6 +85,7 @@ export function DocumentsCard({
                 >
                   Delete
                 </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -88,7 +98,7 @@ export function DocumentsCard({
         tone="destructive"
         title="Delete this uploaded file?"
         item={target ? `${TYPE_LABEL[target.documentType] ?? 'File'} uploaded ${fmt(target.createdAt)}` : ''}
-        consequence="Deletes the original file and the text we read from it. Details you already added to your profile stay."
+        consequence="Deletes the original file from storage and the text we read from it. Details you already added to your profile stay."
         reversibility={{ reversible: false, text: 'The file cannot be recovered here. You can upload it again.' }}
         next="It is deleted from your account right away."
         confirmLabel="Delete file"

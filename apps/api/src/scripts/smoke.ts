@@ -16,8 +16,16 @@ import { getEmailProvider } from '../shared/providers/factory.js';
 import { MockEmailProvider } from '../shared/providers/mock.js';
 import { generateTotp } from '../shared/auth/totp.js';
 import { verifyChain, type AuditPayload } from '../shared/audit/audit-chain.js';
+import { findPersonalDataInAudit } from '../shared/audit/pii-scan.js';
 
 const COOKIE = 'twinid_session';
+// The test person's personal data. The audit log must contain none of it (its rows
+// outlive account deletion) — checked over every row this run writes.
+const PROFILE_PHONE = '+15125550199';
+const ATTESTED_PHONE = '(512) 555-0123';
+const STREET = '412 Oak Hollow Dr';
+const WORK_EMAIL = 'dana.rivera@work.example';
+const FULL_NAME = 'Dana Rivera';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`ASSERT FAILED: ${msg}`);
@@ -72,7 +80,7 @@ async function main() {
   let res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { email, password, countryCode: 'US' },
+    payload: { email, password, countryCode: 'US', ageConfirmed: true },
   });
   assert(res.statusCode === 201, `register status ${res.statusCode}: ${res.body}`);
   const sessionCookie = res.cookies.find((c) => c.name === COOKIE)?.value;
@@ -127,7 +135,7 @@ async function main() {
     method: 'POST',
     url: `/identities/${identityId}/emails`,
     cookies,
-    payload: { email: 'dana.rivera@work.example' },
+    payload: { email: WORK_EMAIL },
   });
   res = await app.inject({
     method: 'POST',
@@ -144,7 +152,7 @@ async function main() {
     method: 'POST',
     url: `/identities/${identityId}/phones`,
     cookies,
-    payload: { phoneNumber: '+15125550199' },
+    payload: { phoneNumber: PROFILE_PHONE },
   });
   const phoneRows = await db
     .select()
@@ -329,6 +337,26 @@ async function main() {
     `✓ phone lookup (async): ${phoneResult.sources.length} sources list ${phoneResult.phoneMasked} (scanned ${phoneResult.scannedSources} brokers)`,
   );
 
+  // 7c-1. A number NOT on the profile, with the "this is my number" attestation: it is
+  // added to the profile and checked; the audit entry must carry no digits of it (the
+  // audit-wide personal-data scan at the end checks every row this run wrote).
+  res = await app.inject({
+    method: 'POST',
+    url: '/discover/phone',
+    cookies,
+    payload: { phone: ATTESTED_PHONE, attestOwnership: true },
+  });
+  assert(res.statusCode === 200, `attested phone lookup failed: ${res.statusCode} ${res.body}`);
+  const attestedJob = (res.json().data as { jobId: string }).jobId;
+  for (let i = 0; i < 60; i++) {
+    const poll = await app.inject({ method: 'GET', url: `/lookups/${attestedJob}`, cookies });
+    const st = (poll.json().data as { status: string }).status;
+    if (st === 'completed') break;
+    assert(st !== 'failed' && st !== 'cancelled', `attested phone lookup ${st}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  console.log('✓ attested phone lookup: number added to the profile and checked');
+
   // 7b-2. Action workflow → approve → verify → removed
   const target = findings.find((f) => f.matchExplanation.includes('email')) ?? findings[0]!;
   res = await app.inject({
@@ -486,11 +514,36 @@ async function main() {
     console.log(`✓ broker reply linked to the request (status: ${thread2.status})`);
   }
 
-  // 7c. Data export
+  // 7c. Data export — one document, every section, no secrets.
   res = await app.inject({ method: 'GET', url: '/account/export', cookies });
-  const exported = res.json().data as { identity: unknown; findings: unknown[]; consent: unknown[] };
-  assert(exported.identity && Array.isArray(exported.findings) && exported.findings.length > 0, 'export incomplete');
-  console.log(`✓ account export includes identity + ${exported.findings.length} findings`);
+  assert(res.statusCode === 200, `export failed: ${res.statusCode} ${res.body}`);
+  const exported = res.json().data as {
+    exportVersion: number;
+    generatedAt: string;
+    sections: Record<string, unknown> & {
+      identity: { phones: Array<{ phoneNumber: string }> } | null;
+      findings: unknown[];
+      actions: unknown[];
+      evidence: unknown[];
+      scansAndLookups: unknown[];
+      auditLog: unknown[];
+      usageEvents: unknown[];
+      signIn: { sessions: unknown[] };
+    };
+    meta: { sections: Record<string, { truncated: boolean }> };
+  };
+  const sec = exported.sections;
+  assert(exported.exportVersion === 2 && exported.generatedAt, `bad export header: ${JSON.stringify(Object.keys(exported))}`);
+  assert(sec.identity && sec.findings.length > 0, 'export missing identity/findings');
+  assert(sec.identity.phones.some((p) => p.phoneNumber === PROFILE_PHONE), 'export phones not decrypted for the owner');
+  assert(sec.actions.length > 0 && sec.evidence.length > 0, 'export missing actions/evidence');
+  assert(sec.scansAndLookups.length > 0 && sec.auditLog.length > 0 && sec.usageEvents.length > 0, 'export missing activity');
+  assert(sec.signIn.sessions.length > 0, 'export missing sessions');
+  assert(!/passwordHash|mfaSecret|tokenHash|rowHash/.test(res.body), 'export leaked a credential/integrity field');
+  assert(Object.values(exported.meta.sections).every((m) => !m.truncated), 'export unexpectedly truncated');
+  console.log(
+    `✓ account export v2: ${Object.keys(sec).length} sections (${sec.findings.length} findings, ${sec.evidence.length} evidence, ${sec.auditLog.length} audit entries)`,
+  );
 
   // 7d. Monitoring + alerts (M4)
   res = await app.inject({ method: 'POST', url: '/monitoring/run', cookies });
@@ -653,6 +706,18 @@ async function main() {
   assert(chainResult.valid, `audit chain broken at index ${chainResult.brokenAtIndex}`);
   console.log(`✓ audit log: ${auditRows.length} entries for user, hash chain intact (${allAudit.length} total rows)`);
 
+  // No personal data in ANY audit row this run wrote (they are kept after deletion).
+  assert(actions.includes('identity.phone_ownership_attested'), 'attestation was not audited');
+  assert(actions.includes('auth.age_attested'), 'age attestation was not audited');
+  const piiHits = findPersonalDataInAudit(allAudit, {
+    emails: [email, WORK_EMAIL],
+    phones: [PROFILE_PHONE, ATTESTED_PHONE],
+    streetAddresses: [STREET],
+    names: [FULL_NAME],
+  });
+  assert(piiHits.length === 0, `audit rows contain personal data: ${JSON.stringify(piiHits)}`);
+  console.log(`✓ audit log holds none of the test person's email, phone digits, street address or name (${allAudit.length} rows scanned)`);
+
   // 9. Analytics funnel — completed_identity_entry must have fired exactly once
   const events = await db
     .select()
@@ -674,7 +739,7 @@ async function main() {
   let iso = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { email: email2, password, countryCode: 'US' },
+    payload: { email: email2, password, countryCode: 'US', ageConfirmed: true },
   });
   assert(iso.statusCode === 201, `second register failed: ${iso.statusCode}`);
   const cookie2 = iso.cookies.find((c) => c.name === COOKIE)?.value ?? '';

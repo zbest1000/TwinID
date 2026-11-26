@@ -39,6 +39,10 @@ export const users = pgTable('users', {
   // (account_status flips to 'deleted'); the purge job hard-deletes once this
   // moment passes. Cleared if the user cancels within the window.
   deletionScheduledAt: timestamp('deletion_scheduled_at', { withTimezone: true }),
+  // When the user attested at signup that they are 18 or older (Terms §2). An
+  // attestation only — no date of birth is collected for it. Null for accounts
+  // created before the attestation existed (pre-launch environments only).
+  ageConfirmedAt: timestamp('age_confirmed_at', { withTimezone: true }),
   ...timestamps,
   ...softDelete,
 });

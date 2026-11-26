@@ -1,4 +1,4 @@
-import { bigserial, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { auditActorEnum, labelEnum, primaryId, timestamps } from './_shared.js';
 import { findings } from './discovery.js';
 
@@ -27,7 +27,11 @@ export const auditLogs = pgTable('audit_logs', {
   prevHash: text('prev_hash'),
   rowHash: text('row_hash').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => ({
+  // Per-account reads (the account export's security-log section). An index does not
+  // touch row contents, so the hash chain is unaffected.
+  userIdx: index('idx_audit_logs_user_id').on(t.userId),
+}));
 
 // Activation funnel + product analytics. Instrumented from the first commit (§2.2).
 export const analyticsEvents = pgTable('analytics_events', {
@@ -37,7 +41,10 @@ export const analyticsEvents = pgTable('analytics_events', {
   eventName: text('event_name').notNull(),
   properties: jsonb('properties'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => ({
+  // Per-account reads/deletes (account export, account purge).
+  userIdx: index('idx_analytics_events_user_id').on(t.userId),
+}));
 
 // Internal labeling tool output → feeds matching-engine evaluation (§9).
 export const findingLabels = pgTable('finding_labels', {

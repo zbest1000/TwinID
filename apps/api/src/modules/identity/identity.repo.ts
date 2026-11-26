@@ -114,10 +114,16 @@ export async function listEmails(identityId: string) {
 export async function addPhone(
   identityId: string,
   v: { phoneNumber: string; countryCode: string; isPrimary: boolean; historical: boolean },
+  opts: { id?: string } = {},
 ) {
   const rows = await db
     .insert(schema.identityPhones)
-    .values({ identityId, ...v, phoneNumber: encryptField(v.phoneNumber) })
+    .values({
+      ...(opts.id ? { id: opts.id } : {}),
+      identityId,
+      ...v,
+      phoneNumber: encryptField(v.phoneNumber),
+    })
     .returning();
   const row = rows[0]!;
   return { ...row, phoneNumber: decryptField(row.phoneNumber) };

@@ -6,6 +6,8 @@ import { Button } from '../../../../components/ui/button';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { useToast } from '../../../../components/ui/toast';
 import { normalizeUsPhone } from './signal-kinds';
+// Deep import: import-payload.ts is dependency-free (the package index pulls in zod).
+import { importPayloadFromFile } from '@twinid/shared/src/import-payload';
 
 /** Downloads GET /account/export as a JSON file. */
 export async function downloadAccountExport(): Promise<void> {
@@ -40,7 +42,11 @@ export function ExportButton({
         setBusy(true);
         try {
           await downloadAccountExport();
-          toast({ tone: 'success', title: 'Export downloaded', description: 'A JSON file with everything TwinID holds about you.' });
+          toast({
+            tone: 'success',
+            title: 'Export downloaded',
+            description: 'A JSON file with everything TwinID holds about your account. Stored files are listed with download links.',
+          });
         } catch (e) {
           toast({ tone: 'error', title: 'Export failed', description: e instanceof ApiError ? e.message : 'Try again in a moment.' });
         } finally {
@@ -53,71 +59,13 @@ export function ExportButton({
   );
 }
 
-// Accept a raw import payload, an identity snapshot, or a full account export file.
+// Accept a raw import payload, an identity snapshot, or a full account export file
+// (v2 `sections.identity` or legacy v1). Shared with the API so both read it the same way.
 function toImportPayload(json: Record<string, unknown>): IdentityImportPayload {
-  const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
-  const root = (json.identity && typeof json.identity === 'object' && 'emails' in (json.identity as object)
-    ? json.identity
-    : json) as Record<string, unknown>;
-  const looksLikeSnapshot = Array.isArray(root.emails) && root.emails.some((e) => e && typeof e === 'object');
-  if (looksLikeSnapshot || (root.identity && typeof root.identity === 'object')) {
-    const s = root as {
-      identity?: { legalFirstName?: string; legalLastName?: string };
-      emails?: unknown;
-      aliases?: unknown;
-      phones?: unknown;
-      locations?: unknown;
-      employers?: unknown;
-      schools?: unknown;
-      businesses?: unknown;
-      properties?: unknown;
-    };
-    return {
-      legalFirstName: s.identity?.legalFirstName ?? undefined,
-      legalLastName: s.identity?.legalLastName ?? undefined,
-      emails: arr<{ email: string }>(s.emails).map((e) => e.email).filter(Boolean),
-      usernames: arr<{ aliasType: string; value: string }>(s.aliases)
-        .filter((a) => a.aliasType === 'username' || a.aliasType === 'handle')
-        .map((a) => a.value),
-      phones: arr<{ phoneNumber: string }>(s.phones).map((p) => p.phoneNumber).filter(Boolean),
-      cities: arr<{ city?: string | null; state?: string | null }>(s.locations)
-        .filter((l) => l.city)
-        .map((l) => ({ city: String(l.city), state: l.state ?? undefined })),
-      employers: arr<{ employerName: string; title?: string | null }>(s.employers).map((e) => ({
-        employerName: e.employerName,
-        title: e.title ?? undefined,
-      })),
-      schools: arr<{ schoolName: string; degree?: string | null }>(s.schools).map((sc) => ({
-        schoolName: sc.schoolName,
-        degree: sc.degree ?? undefined,
-      })),
-      // Server-assigned fields are dropped; nulls become "not provided".
-      businesses: arr<Record<string, unknown>>(s.businesses)
-        .filter((b) => typeof b.legalName === 'string' && b.legalName)
-        .map((b) => clean(b, ['legalName', 'dbaName', 'state', 'entityType', 'role', 'usesHomeAddress', 'website']) as { legalName: string }),
-      properties: arr<Record<string, unknown>>(s.properties)
-        .filter((x) => typeof x.addressLine1 === 'string' && x.addressLine1 && x.city && x.relationship)
-        .map(
-          (x) =>
-            clean(x, ['addressLine1', 'city', 'state', 'postalCode', 'relationship', 'isPrimaryResidence']) as {
-              addressLine1: string;
-              city: string;
-              relationship: string;
-            },
-        ),
-    };
-  }
-  return root as IdentityImportPayload;
+  return importPayloadFromFile(json) as IdentityImportPayload;
 }
 
 const n = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
-
-/** Keeps only the listed keys that have a value. */
-function clean(o: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of keys) if (o[k] !== null && o[k] !== undefined && o[k] !== '') out[k] = o[k];
-  return out;
-}
 
 /** Drops everything already on the profile so the import only ever appends new details. */
 function onlyNew(p: IdentityImportPayload, snap: IdentitySnapshot | null) {

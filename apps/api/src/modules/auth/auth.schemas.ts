@@ -12,6 +12,9 @@ export const registerSchema = z.object({
   displayName: z.string().min(1).max(120).optional(),
   // ISO-3166 alpha-2; enforced against the US-only guardrail server-side.
   countryCode: z.string().length(2).default('US'),
+  // Terms §2: users must be 18 or older. A required attestation (true only) — no date
+  // of birth is collected for it. Missing, false or any other value → field error.
+  ageConfirmed: z.literal(true, { error: 'Confirm that you are 18 or older to create an account.' }),
 });
 
 export const loginSchema = z.object({

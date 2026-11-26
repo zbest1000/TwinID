@@ -18,6 +18,7 @@ export interface UserRow {
   role: 'owner' | 'support_agent' | 'admin';
   accountStatus: 'active' | 'suspended' | 'deleted';
   emailVerifiedAt: Date | null;
+  deletionScheduledAt: Date | null;
 }
 
 function toUserRow(u: typeof schema.users.$inferSelect): UserRow {
@@ -29,6 +30,7 @@ function toUserRow(u: typeof schema.users.$inferSelect): UserRow {
     role: u.role,
     accountStatus: u.accountStatus,
     emailVerifiedAt: u.emailVerifiedAt,
+    deletionScheduledAt: u.deletionScheduledAt,
   };
 }
 
@@ -54,11 +56,17 @@ export async function createUser(input: {
   email: string;
   passwordHash: string;
   displayName?: string | null;
+  /** When the user attested they are 18 or older (required at signup). */
+  ageConfirmedAt: Date;
 }): Promise<UserRow> {
   return db.transaction(async (tx) => {
     const inserted = await tx
       .insert(schema.users)
-      .values({ email: input.email.toLowerCase(), passwordHash: input.passwordHash })
+      .values({
+        email: input.email.toLowerCase(),
+        passwordHash: input.passwordHash,
+        ageConfirmedAt: input.ageConfirmedAt,
+      })
       .returning();
     const user = inserted[0]!;
     await tx

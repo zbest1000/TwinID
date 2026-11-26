@@ -6,15 +6,16 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 - `apps/web/app/privacy/page.tsx` → `/privacy`
 - `apps/web/app/terms/page.tsx` → `/terms`
 - `apps/web/app/security/page.tsx` → `/security`
-- Register page consent line: `apps/web/app/register/page.tsx` ("By creating an account you
-  agree to the Terms and acknowledge the Privacy Policy")
+- Register page: required "I am 18 or older" checkbox plus the consent line
+  (`apps/web/app/register/page.tsx`: "By creating an account you agree to the Terms and
+  acknowledge the Privacy Policy")
 
 ## 1. Placeholders to fill
 
 | Placeholder | Where |
 |---|---|
 | `[Company legal name]` | Privacy §1, §11; Terms §1, §15 |
-| `[Contact email]` | Privacy §1, §6 (stored-file deletion), §7 (rights requests, export of other data), §11; Terms §15 |
+| `[Contact email]` | Privacy §1, §7 (rights requests), §11; Terms §15 |
 | `[Postal address]` | Privacy §1, §11; Terms §15 |
 | `[Security contact email]` | Security §9 (also replace `security@twinid.example` in `SECURITY.md`) |
 | `[Effective date]` | Privacy, Terms (Effective), Security (Last updated) |
@@ -22,24 +23,69 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 
 ## 2. Decisions for counsel (the code does not settle these)
 
-1. **Age.** Terms §2 and Privacy §9 say 18+. Signup has **no age check or attestation**
-   (`apps/api/src/modules/auth/auth.service.ts` register; `apps/web/app/register/page.tsx`).
-   Decide whether an attestation checkbox is required.
-2. **Stored files after account deletion.** The purge deletes database rows only;
-   object-storage files (résumé originals `resume/<identityId>/…`, page snapshots,
-   evidence uploads `evidence/<findingId>/…`) remain
-   (`apps/api/src/modules/account/account.service.ts` `purgeExpiredAccounts`). Privacy §6
-   discloses this and offers deletion on request. Engineering blocker 2 in `DEPLOY.md`.
-3. **Export completeness / right to know.** `GET /account/export` returns account, profile,
-   identity, consent, findings, exposure history and scan jobs
-   (`account.service.ts` `exportData`) — not actions, evidence, removal messages, alerts,
-   monitoring rules, guidance progress, sessions, usage events or audit entries. Privacy §7
-   says to ask for the rest. Decide if acceptable for CCPA/CPRA "right to know".
+1. **Age — resolved in code 2026-11-26.** Signup requires an attestation: the API's
+   `registerSchema` takes `ageConfirmed: true` only (anything else → field error
+   "Confirm that you are 18 or older to create an account."), `users.age_confirmed_at`
+   records when (migration `0010_kind_pyro.sql`), and an `auth.age_attested` audit entry is
+   written. No date of birth is collected for it. There is no other signup path (passkeys
+   are added to an existing account). Counsel: confirm a self-attestation is sufficient
+   for an adults-only service not directed to children. Accounts created before the
+   migration have no attestation — pre-launch only; reset those environments.
+2. **Stored files after account deletion — resolved in code 2026-11-26.** The purge
+   deletes every object the account has in storage (résumé originals
+   `resume/<identityId>/…`, page snapshots `snapshots/…`, evidence uploads
+   `evidence/<findingId>/…`, found through `identity_documents.file_url` and
+   `evidence.storage_url`) before the rows; if storage fails the account's rows are kept
+   and the purge retries on the next run, so no file is left without a record
+   (`account.service.ts` `purgeExpiredAccounts`). Résumé delete removes the object before
+   the row and reports an error instead of leaving the file. The purge is audited with
+   counts only. Privacy §6 now says files are deleted with the account. Note for counsel:
+   a persistent storage outage delays the purge past 7 days (logged every run) rather than
+   completing it partially.
+3. **Export completeness / right to know — resolved in code 2026-11-26.** `GET
+   /account/export` (`modules/account/export.service.ts`) returns one JSON document
+   `{ exportVersion: 2, format, generatedAt, account, sections, meta }` with sections:
+   account (incl. age attestation time), profile, billing, signIn (passkeys metadata,
+   sessions with created/expires/revoked/IP/browser, reset/verification request times),
+   identity (decrypted), documents (incl. parsed résumé text), consent (current + change
+   history), findings (matched details, risk components, explanations), suppressionRules,
+   connections, actions + steps, evidence (hash, type, times, file metadata + download
+   path), verifications, removalAuthorizations, removalMessages (sent requests and broker
+   replies), monitoring, alerts, guidanceProgress, exposureHistory, scansAndLookups (with
+   the searches each ran and the result shown), usageEvents, auditLog (own entries; staff
+   access to the account with its stated reason, staff identity redacted). Excluded and
+   stated in `meta.notes`: password hash, MFA secret, passkey public keys, token hashes,
+   the audit hash chain, internal staff quality labels. Files are not inlined; each has an
+   authenticated owner-only download route. Sections are capped at 50,000 rows each with a
+   `truncated` flag (none expected in practice). Sessions have no last-seen time (not
+   recorded). Counsel: confirm the exclusions and that file links (not inlined bytes)
+   satisfy "in a portable format".
 4. **Audit log retained after erasure.** Kept on purpose (tamper-evident chain); rows hold
-   user ID, IP, user agent, action, target IDs, and for phone attestations a justification
-   with the number's **last four digits** (`discovery.service.ts` `startPhoneLookup`).
-   Privacy §6 says entries "no longer link to your name, email or details" — confirm the
-   last-four detail is acceptable or remove it from the justification.
+   user ID, IP, user agent, action, target type/ID and a short justification. Since
+   2026-11-26 no audit write puts personal data in those fields (sweep of all 78
+   `writeAudit` calls; a unit test pins the phone attestation, and the smoke run scans
+   every row it writes for the test person's email, phone digits, street address and
+   name). **What older rows contain, precisely:**
+   - `identity.phone_ownership_attested` rows written before 2026-11-26 carry, in
+     `justification`, "User attested ownership of the number ending NNNN to run a phone
+     lookup" — the **last four digits** of the attested number. New rows carry no digits:
+     `target_type = 'identity_phone'`, `target_id` = the phone row id (which joins to
+     nothing after the purge) and a fixed justification.
+   - `removal.submitted_on_behalf` rows written before 2026-11-26 carry "Authorized agent
+     for <authorized name>" — the **name** the user authorized. New rows reference the
+     authorization row id instead. (Agent submission has been gated off by default, so
+     this only exists where `REMOVAL_AGENT_SUBMISSION_ENABLED` was turned on, e.g. smoke
+     runs with the flag.)
+   These rows cannot be edited or deleted without breaking HMAC verification of every
+   later row, so history is **not** rewritten. Requirement: every pre-launch environment
+   that will become production is **reset** (fresh database from migrations, no copied
+   rows), so no production row ever contains either value. Remaining by design, for
+   counsel to confirm: IP address and browser on every row (Privacy §2 states it);
+   `osint.infrastructure_lookup` rows (staff-only Shodan lookup) record the looked-up
+   domain as `target_id`, which can be a personal domain — kept for staff accountability,
+   not linked to a TwinID account; `admin.break_glass` keeps the staff member's free-text
+   reason as written (also sent to the user) — staff guidance should say not to put
+   personal details in it.
 5. **Backups and hosting region.** Nothing in code covers backup retention. Privacy §4 says
    hosting/storage is in the United States (`DEPLOY.md` topology: single US region —
    confirm the provider and region at deploy).
@@ -74,7 +120,7 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 | Evidence: before/after captures with SHA-256, uploads, re-check results | `schema/graph_actions.ts` `evidence`, `verifications`; `modules/actions/actions.service.ts` |
 | Consent categories off by default; changes recorded | `modules/consent/consent.service.ts` (audit + `consent_granted/revoked` events); `SECURITY.md` |
 | Usage events with account ID + random browser ID; anonymous landing visit with browser type; no third-party analytics | `shared/events/analytics.ts`, `modules/analytics/analytics.routes.ts`, `apps/web/lib/api.ts` (`twinid_sid`), `apps/web/components/visit-ping.tsx`; CSP in `apps/web/next.config.js` blocks third-party scripts |
-| Security log of sensitive actions with IP/UA | `schema/audit_analytics.ts` `auditLogs`; `shared/audit/audit-service.ts` |
+| Security log of sensitive actions with IP/UA; no personal details in entries | `schema/audit_analytics.ts` `auditLogs`; `shared/audit/audit-service.ts`; §2 item 4 above |
 | Never collect SSN / government ID numbers; inferred from breach data classes only | `SECURITY.md`; `modules/discovery/risk.ts` (`government_id`), `breach-enrich.ts` |
 | No face recognition / biometrics | `shared/guardrails.ts`; no image processing anywhere |
 | Password check sends 5 chars of a browser-computed hash | `shared/providers/pwned-passwords.ts`, `modules/pwned/pwned.routes.ts`, `apps/web/app/app/password/page.tsx` |
@@ -88,9 +134,11 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 | Requests prepared with minimum info; nothing sent until approval; user sends today; agent sending coming soon (separate authorization + per-request approval) | `modules/actions/templates.ts`, `modules/removal/removal.service.ts` (`requireFeature('agentSubmission')`), `config.removal.agentSubmissionEnabled` |
 | Support staff no access; admin break-glass with justification, logged, user alerted | `modules/admin/admin.service.ts` `breakGlass`, `admin.repo.ts` `notifyTargetOfAccess` |
 | We do not sell or share for advertising | No code path sends user data to any party other than the providers above; no ad/analytics SDKs (web has no third-party scripts) |
-| Résumé delete removes the file | `modules/identity/resume.service.ts` (storage `delete`) |
-| Account deletion: signed out at once, 7-day grace, cancel by signing in, purge deletes DB data incl. usage events | `modules/account/account.service.ts` (`DELETION_GRACE_PERIOD_DAYS`, `scheduleDeletion`, `cancelDeletionWithCredentials`, `purgeExpiredAccounts`) |
-| Download a copy (scope as listed) | `account.service.ts` `exportData`; `apps/web/app/app/identity/_components/import-export.tsx` |
+| Résumé delete removes the file (object first, then the row; error if storage fails) | `modules/identity/resume.service.ts` `deleteResume`; `purge-storage.db.test.ts` |
+| Account deletion: signed out at once, 7-day grace, cancel by signing in with the password (sign-in answers `deletion_scheduled` and the login page offers "Cancel deletion"), purge deletes stored files then DB data incl. usage events | `modules/account/account.service.ts` (`DELETION_GRACE_PERIOD_DAYS`, `scheduleDeletion`, `cancelDeletionWithCredentials`, `listStoredObjectKeys`, `purgeExpiredAccounts`), `modules/auth/auth.service.ts` `login`, `apps/web/app/login/page.tsx`; tests `account.db.test.ts`, `purge-storage.db.test.ts` |
+| Download a copy of everything held, with a link per stored file | `modules/account/export.service.ts`; routes `GET /evidence/:id/file`, `GET /identities/documents/:id/file`; `apps/web/app/app/security/page.tsx`, `identity/_components/import-export.tsx`; test `export.db.test.ts` |
+| 18+ confirmed at signup, time recorded, no date of birth | `modules/auth/auth.schemas.ts` `registerSchema.ageConfirmed`, `auth.service.ts` `register`, `users.age_confirmed_at`; `apps/web/app/register/page.tsx`; tests `auth.schemas.test.ts`, `register.db.test.ts` |
+| Security log holds no names, emails, phone numbers or street addresses (staff reason kept as written) | `discovery.service.ts` `phoneAttestationAudit`, `removal.service.ts` `submitOnBehalf`; `shared/audit/pii-scan.ts`; tests `phone-attestation.test.ts`, smoke audit scan |
 | Monitoring off stops alerts and weekly summaries | `reporting.repo.ts` `claimDueDigests` (enabled rules only); `modules/monitoring/monitoring.service.ts` |
 | US only | `shared/guardrails.ts` `assertUsSignup`, `config.allowedSignupCountries` |
 | Breach notification "as the law requires" | Process only: `SECURITY.md` breach runbook |
@@ -107,7 +155,8 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 | Phone number must be on profile or attested | `discovery.service.ts` `startPhoneLookup` |
 | Agent sending coming soon; would need authorization + per-request approval | `removal.service.ts` `submitOnBehalf`, `SECURITY.md` agent gate. **Update §5 before enabling `REMOVAL_AGENT_SUBMISSION_ENABLED`.** |
 | Free today; no payment details taken; paid plans coming soon | `modules/billing/*` (stub, no payment SDK), `billing.routes.ts` (`requireFeature('paidPlans')` → 503 in production). **Update §7 before offering paid plans.** |
-| Delete account any time; 7 days to change mind | `account.service.ts` |
+| 18+, confirmed at signup | `auth.schemas.ts` (`ageConfirmed`), `apps/web/app/register/page.tsx` |
+| Delete account any time; 7 days to change mind (sign in and cancel); stored files deleted with it | `account.service.ts`, `auth.service.ts` `login`, `apps/web/app/login/page.tsx` |
 | Rate limits / security controls (acceptable use) | `apps/api/src/main.ts`, per-route `rateLimit` configs |
 
 ### Security page

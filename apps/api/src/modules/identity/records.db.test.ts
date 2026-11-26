@@ -14,7 +14,7 @@ let app: Awaited<ReturnType<typeof buildServer>>;
 const users: Array<{ email: string; cookies: Record<string, string>; id: string }> = [];
 
 async function register(email: string) {
-  const res = await app.inject({ method: 'POST', url: '/auth/register', payload: { email, password: 'records horse battery staple', countryCode: 'US' } });
+  const res = await app.inject({ method: 'POST', url: '/auth/register', payload: { email, password: 'records horse battery staple', countryCode: 'US', ageConfirmed: true } });
   expect(res.statusCode).toBe(201);
   const id = res.json().data.id as string;
   await db.update(schema.users).set({ emailVerifiedAt: new Date() }).where(eq(schema.users.id, id));
@@ -72,9 +72,22 @@ describe('identity: businesses + properties', () => {
 
     // Export carries them (decrypted, the user's own data).
     res = await app.inject({ method: 'GET', url: '/account/export', cookies: a.cookies });
-    const exported = res.json().data.identity;
+    const exportFile = res.json().data;
+    expect(exportFile.exportVersion).toBe(2);
+    const exported = exportFile.sections.identity;
     expect(exported.properties[0].addressLine1).toBe('412 Oak Hollow Dr');
     expect(exported.businesses[0].legalName).toBe('Rivera Analytics LLC');
+
+    // Round trip: the export file as downloaded imports into a fresh account with the
+    // same records (all business/property fields preserved, server fields dropped).
+    const c = await register(`records_c_${stamp}@example.com`);
+    res = await app.inject({ method: 'POST', url: '/identities/import', cookies: c.cookies, payload: exportFile });
+    expect(res.statusCode).toBe(201);
+    const roundTrip = res.json().data;
+    expect(roundTrip.identity).toMatchObject({ legalFirstName: 'Dana', legalLastName: 'Rivera' });
+    expect(roundTrip.properties[0]).toMatchObject({ addressLine1: '412 Oak Hollow Dr', city: 'Austin', state: 'TX', postalCode: '78704', relationship: 'own' });
+    expect(roundTrip.businesses[0]).toMatchObject({ legalName: 'Rivera Analytics LLC', dbaName: 'Rivera Data', state: 'TX', entityType: 'llc', role: 'owner', usesHomeAddress: true, website: 'https://rivera.example' });
+    expect(roundTrip.signalCount).toBe(3);
 
     // Import: re-importing the same records is a no-op; a new one is added.
     res = await app.inject({

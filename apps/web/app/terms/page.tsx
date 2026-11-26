@@ -34,8 +34,8 @@ export default function TermsPage() {
 
       <LegalSection id="eligibility" title="2. Who can use TwinID">
         <p>
-          You must be at least 18 years old and a resident of the United States. An account is for one person, and covers
-          only that person: you.
+          You must be at least 18 years old and a resident of the United States, and you confirm that you are 18 or older
+          when you create your account. An account is for one person, and covers only that person: you.
         </p>
       </LegalSection>
 
@@ -123,8 +123,8 @@ export default function TermsPage() {
       <LegalSection id="termination" title="8. Ending your account">
         <p>
           You can delete your account at any time from <DocLink href="/app/security">Security</DocLink>. You have 7 days to
-          change your mind by signing in again; after that your account is permanently deleted as described in the Privacy
-          Policy.
+          change your mind by signing in with your password and cancelling the deletion; after that your account, including
+          the files we stored for you, is permanently deleted as described in the Privacy Policy.
         </p>
         <p>
           We may suspend or close an account that breaks these terms, puts others at risk, or that we are required to close by

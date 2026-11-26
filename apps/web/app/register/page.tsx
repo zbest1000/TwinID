@@ -7,21 +7,25 @@ import { AuthShell, fieldErrors } from '../../components/auth-shell';
 import { Button } from '../../components/ui/button';
 import { Field } from '../../components/ui/field';
 import { Alert } from '../../components/ui/alert';
+import { Checkbox } from '../../components/ui/checkbox';
 import { api, ApiError, type CurrentUser } from '../../lib/api';
 import { PasswordRequirements, passwordProblem } from '../_components/password-requirements';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const AGE_ERROR = 'Confirm that you are 18 or older to create an account.';
 
 export default function RegisterPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<{ title?: string; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const ageRef = useRef<HTMLInputElement>(null);
 
   function clear(field: string) {
     if (errors[field]) setErrors((x) => ({ ...x, [field]: '' }));
@@ -35,10 +39,11 @@ export default function RegisterPage() {
     else if (!EMAIL_RE.test(email.trim())) v.email = 'Enter an email address like name@example.com.';
     const pw = passwordProblem(password);
     if (pw) v.password = pw;
+    if (!ageConfirmed) v.ageConfirmed = AGE_ERROR;
     setErrors(v);
     if (Object.keys(v).length) {
       setFormError({ text: 'Check the highlighted fields and try again.' });
-      (v.email ? emailRef : passwordRef).current?.focus();
+      (v.email ? emailRef : v.password ? passwordRef : ageRef).current?.focus();
       return;
     }
 
@@ -49,6 +54,7 @@ export default function RegisterPage() {
         password,
         displayName: displayName.trim() || undefined,
         countryCode: 'US',
+        ageConfirmed: true,
       });
       router.push('/app');
     } catch (err) {
@@ -131,6 +137,33 @@ export default function RegisterPage() {
           hint="Only used to greet you. It is not added to any search."
           error={errors.displayName || undefined}
         />
+        <div className="space-y-1.5">
+          <label
+            htmlFor="ageConfirmed"
+            className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground sm:min-h-0"
+          >
+            <Checkbox
+              ref={ageRef}
+              id="ageConfirmed"
+              name="ageConfirmed"
+              required
+              checked={ageConfirmed}
+              aria-invalid={errors.ageConfirmed ? true : undefined}
+              aria-describedby={errors.ageConfirmed ? 'ageConfirmed-error' : undefined}
+              onChange={(e) => {
+                setAgeConfirmed(e.target.checked);
+                if (e.target.checked) clear('ageConfirmed');
+              }}
+            />
+            I am 18 or older
+          </label>
+          {errors.ageConfirmed && (
+            <p id="ageConfirmed-error" className="flex items-start gap-1.5 text-xs font-medium text-critical">
+              <span aria-hidden className="text-[9px] leading-4">◆</span>
+              {errors.ageConfirmed}
+            </p>
+          )}
+        </div>
         <Button type="submit" size="lg" className="w-full" loading={loading}>
           Create account
         </Button>

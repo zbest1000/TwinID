@@ -33,7 +33,8 @@ export default function SecurityInfoPage() {
               so a copy of the database cannot be used to sign in.
             </>,
             <>
-              <Em>Addresses stay out of logs.</Em> Property street lines are never written to logs or to the security log, and
+              <Em>Your details stay out of logs.</Em> Security log entries hold record IDs instead of your name, email
+              address, phone number or street address. Property street lines are never written to logs or to the security log, and
               where an address is shown in a summary, the house number is hidden.
             </>,
             <>
@@ -110,8 +111,10 @@ export default function SecurityInfoPage() {
 
       <LegalSection id="control" title="7. Your controls">
         <p>
-          Download a copy of your data from Your details, turn each kind of search on or off, end sessions, and delete your
-          account from Security. Deletion signs you out everywhere immediately and becomes permanent after 7 days.
+          Download a copy of everything we hold about your account from Security, with a link for each stored file, turn
+          each kind of search on or off, end sessions, and delete your account from Security. Deletion signs you out
+          everywhere immediately and becomes permanent after 7 days, when your stored files are deleted along with your
+          records.
         </p>
       </LegalSection>
 

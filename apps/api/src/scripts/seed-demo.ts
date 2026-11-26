@@ -48,6 +48,9 @@ async function main() {
         // Demo/showcase account: admin role so all features (incl. Admin + Labeling)
         // are explorable from one login. Real end-users are 'owner'.
         role: 'admin',
+        // The demo account carries the signup 18+ attestation like any real account
+        // (kept if it was already recorded, so re-runs do not move the date).
+        ageConfirmedAt: existing[0].ageConfirmedAt ?? new Date(),
         updatedAt: new Date(),
       })
       .where(eq(schema.users.id, userId));
@@ -55,7 +58,7 @@ async function main() {
   } else {
     const inserted = await db
       .insert(schema.users)
-      .values({ email: DEMO_EMAIL, passwordHash, emailVerifiedAt: new Date(), role: 'admin' })
+      .values({ email: DEMO_EMAIL, passwordHash, emailVerifiedAt: new Date(), role: 'admin', ageConfirmedAt: new Date() })
       .returning();
     userId = inserted[0]!.id;
     await db

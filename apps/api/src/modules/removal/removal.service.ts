@@ -205,7 +205,9 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     ccAddr,
     subject,
     body,
-    justification: `Authorized agent for ${authorization.authorizedName}`,
+    // No name here: audit rows outlive account deletion. The authorization row id is
+    // the reference (it joins to nothing once the account is purged).
+    justification: `Authorized agent under removal authorization ${authorization.id}`,
     ctx,
   });
 

@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { api, ApiError, type ActionWithStatus } from '../../../../lib/api';
+import { api, apiUrl, ApiError, type ActionWithStatus } from '../../../../lib/api';
 import { Button } from '../../../../components/ui/button';
 import { Field } from '../../../../components/ui/field';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
@@ -235,8 +235,18 @@ export function EvidenceSection({
                   {humanize(prettyEvidence(ev.description).replace(/^Re-check:\s*/, ''))}
                 </span>
               )}
-              <span className="col-span-2">
+              <span className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <HashChip hash={ev.hash} what={labelFor(EVIDENCE_TYPE_LABEL, ev.type).toLowerCase()} />
+                {ev.downloadPath && (
+                  <a
+                    href={apiUrl(ev.downloadPath)}
+                    download
+                    className="inline-flex min-h-11 items-center text-xs font-medium text-primary underline decoration-transparent underline-offset-[3px] hover:decoration-current sm:min-h-0"
+                    aria-label={`Download file: ${labelFor(EVIDENCE_TYPE_LABEL, ev.type).toLowerCase()}, ${fmtUtc(ev.capturedAt)}`}
+                  >
+                    Download file
+                  </a>
+                )}
               </span>
             </li>
           ))}

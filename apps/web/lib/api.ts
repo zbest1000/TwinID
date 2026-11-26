@@ -7,6 +7,11 @@
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
+/** Absolute URL of an API path, for plain links (file downloads use the session cookie). */
+export function apiUrl(path: string): string {
+  return `${BASE_URL}${path}`;
+}
+
 export interface ApiErrorShape {
   code: string;
   message: string;
@@ -488,6 +493,8 @@ export interface ActionEvidence {
   hash: string;
   capturedAt: string;
   description?: string | null;
+  /** Set when the evidence is a stored file you can download (GET /evidence/:id/file). */
+  downloadPath?: string | null;
 }
 
 export interface ActionDetail {

@@ -183,18 +183,22 @@ the legal review list is `docs/LEGAL_REVIEW.md`.
 1. ~~Dependency advisories~~ — **resolved 2026-11-26.** `pnpm audit --prod` reports no
    known vulnerabilities (zod upgraded to 4.x; see `docs/DEPENDENCY_NOTES.md`), and the CI
    audit job now fails the build on high or critical advisories in production dependencies.
-2. **Account purge leaves stored files behind.** `purgeExpiredAccounts()` deletes every
-   database row but not object-storage files (résumé originals, page snapshots, evidence
-   uploads). The Privacy Policy discloses this and offers manual deletion; fix it (or
-   accept that disclosure in legal review) before launch.
-3. **Account export is partial.** `GET /account/export` covers account, profile,
-   identity, consent, findings, exposure history and scan jobs — not actions, evidence,
-   removal messages, alerts, monitoring rules, guidance progress, sessions or usage
-   events. The Privacy Policy says to ask for the rest; a right-to-know request needs a
-   complete answer.
+2. ~~Account purge leaves stored files behind~~ — **resolved 2026-11-26.** The purge
+   enumerates every stored key of the account (`identity_documents.file_url`,
+   `evidence.storage_url`), deletes each object (idempotent), and only then deletes the
+   rows; a storage failure defers that account to the next run with its rows intact.
+   Résumé delete removes the object first too. Still to do: exercise it against the real
+   bucket (§3 of the launch checklist) — the IAM policy must allow `s3:DeleteObject`.
+3. ~~Account export is partial~~ — **resolved 2026-11-26.** `GET /account/export` returns
+   one document (`exportVersion`, `generatedAt`, `sections`, `meta`) covering every table
+   that holds the user's data or activity; stored files are fetched through
+   `GET /evidence/:id/file` and `GET /identities/documents/:id/file`.
 4. **Legal review** of `/privacy`, `/terms`, `/security` and every placeholder in
    `docs/LEGAL_REVIEW.md` (legal entity, contact email, postal address, security contact,
-   effective date, governing law). Signup has no age attestation; the Terms require 18+.
+   effective date, governing law). Signup now requires an 18+ attestation (resolved
+   2026-11-26). **Reset every pre-launch database before go-live** (fresh migrate, no
+   copied data): older security-log rows can hold phone last-four digits and authorized
+   names, and cannot be edited without breaking the chain (`docs/LEGAL_REVIEW.md` §4).
 5. **Real-provider verification pass** (`docs/LAUNCH_CHECKLIST.md` §3): CI and smoke run
    on mocks only; nothing automated has exercised the real search/breach/email/S3 path.
 6. **Audit-chain tail truncation** needs an external high-water-mark anchor (ops layer,

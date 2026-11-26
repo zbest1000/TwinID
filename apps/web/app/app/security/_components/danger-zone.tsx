@@ -72,7 +72,7 @@ export function DangerZone({ email, mfaEnabled }: { email: string; mfaEnabled: b
       <Card>
         <div className="space-y-4 p-4">
           <Alert tone="warning" title="Your account is scheduled for deletion">
-            Your profile, findings and evidence will be permanently deleted on{' '}
+            Your profile, findings, evidence and stored files will be permanently deleted on{' '}
             <span className="font-mono font-medium text-foreground">{longDate(schedule.purgeAt)}</span>. You have been signed
             out on every device.
           </Alert>
@@ -122,7 +122,7 @@ export function DangerZone({ email, mfaEnabled }: { email: string; mfaEnabled: b
     <Card>
       <SettingRow
         title="Delete your account"
-        description={`We schedule your profile, findings and evidence for permanent deletion after a ${GRACE_DAYS}-day grace period. You can cancel before then.`}
+        description={`We schedule your profile, findings, evidence and stored files for permanent deletion after a ${GRACE_DAYS}-day grace period. You can cancel before then.`}
         actions={
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             Delete account
@@ -138,7 +138,7 @@ export function DangerZone({ email, mfaEnabled }: { email: string; mfaEnabled: b
         tone="destructive"
         title="Delete your TwinID account?"
         item={<span className="font-mono">{email}</span>}
-        consequence="Schedules your profile and details, findings, evidence, monitoring history and consent records for permanent deletion. Removal requests already sent to sites are not withdrawn."
+        consequence="Schedules your profile and details, findings, evidence, uploaded files and page captures in storage, monitoring history and consent records for permanent deletion. Removal requests already sent to sites are not withdrawn."
         reversibility={{
           reversible: true,
           text: `For ${GRACE_DAYS} days you can cancel with your email and password. After that it is permanent.`,

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import { db, schema } from '@twinid/db';
 import { FunnelEvent } from '@twinid/shared';
 import { AppError, notFound, forbidden, badRequest } from '../../shared/http/errors.js';
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
@@ -6,7 +8,11 @@ import { guidanceTopicFor, isNonRemovablePublicRecord, publicRecordDetail } from
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { getScreenshotProvider } from '../../shared/providers/factory.js';
-import { getStorageService } from '../../shared/storage/storage.service.js';
+import {
+  contentTypeForKey,
+  getStorageService,
+  isStoredObjectKey,
+} from '../../shared/storage/storage.service.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as discoveryRepo from '../discovery/discovery.repo.js';
@@ -101,17 +107,26 @@ export async function createAction(
   // Capture before-evidence + the generated request, both hashed + timestamped (§11).
   if (actionType === 'request_removal' || actionType === 'make_private') {
     const shot = await getScreenshotProvider().capture(finding.sourceUrl);
-    await repo.insertEvidence({
-      findingId,
-      actionId: action.id,
-      evidenceType: 'screenshot_before',
-      storageUrl: shot.storageUrl,
-      hash: shot.hash,
-      description:
-        shot.captured === false
-          ? 'Before-state capture unavailable (the page could not be fetched)'
-          : 'Before-state capture',
-    });
+    try {
+      await repo.insertEvidence({
+        findingId,
+        actionId: action.id,
+        evidenceType: 'screenshot_before',
+        storageUrl: shot.storageUrl,
+        hash: shot.hash,
+        description:
+          shot.captured === false
+            ? 'Before-state capture unavailable (the page could not be fetched)'
+            : 'Before-state capture',
+      });
+    } catch (err) {
+      if (isStoredObjectKey(shot.storageUrl)) {
+        await getStorageService()
+          .delete(shot.storageUrl)
+          .catch(() => console.error('before-capture: could not discard a stored snapshot after a failed insert'));
+      }
+      throw err;
+    }
   }
   if (gen.emailBody) {
     await repo.insertEvidence({
@@ -191,6 +206,9 @@ export async function detail(userId: string, actionId: string) {
       hash: e.hash,
       capturedAt: e.capturedAt,
       description: e.evidenceType === 'request_copy' ? undefined : e.description,
+      // Set when the evidence is a stored file (upload or page snapshot) the owner can
+      // download from GET /evidence/:id/file.
+      downloadPath: isStoredObjectKey(e.storageUrl) ? `/evidence/${e.id}/file` : null,
     })),
     emailTemplate: template?.description ?? null,
     verification: verification
@@ -291,14 +309,23 @@ export async function uploadAfterEvidence(
     file.buffer,
     file.contentType,
   );
-  const ev = await repo.insertEvidence({
-    findingId: action.findingId,
-    actionId,
-    evidenceType: 'screenshot_after',
-    storageUrl: stored.key,
-    hash: stored.hash, // sha256 of the actual bytes
-    description: description || file.filename,
-  });
+  let ev: Awaited<ReturnType<typeof repo.insertEvidence>>;
+  try {
+    ev = await repo.insertEvidence({
+      findingId: action.findingId,
+      actionId,
+      evidenceType: 'screenshot_after',
+      storageUrl: stored.key,
+      hash: stored.hash, // sha256 of the actual bytes
+      description: description || file.filename,
+    });
+  } catch (err) {
+    // No object may exist without a row pointing at it (deletion finds files via rows).
+    await getStorageService()
+      .delete(stored.key)
+      .catch(() => console.error('evidence upload: could not discard a stored file after a failed insert'));
+    throw err;
+  }
   await writeAudit({
     userId,
     identityId: identity.id,
@@ -310,4 +337,42 @@ export async function uploadAfterEvidence(
     userAgent: ctx.userAgent,
   });
   return detail(userId, actionId);
+}
+
+/**
+ * The bytes of one stored evidence file (an upload or a before-state page snapshot),
+ * for its owner only. Audited as evidence access. 404 when the evidence is not the
+ * caller's, is not a stored file (a note, link or inline copy), or the object is gone.
+ */
+export async function evidenceFile(userId: string, evidenceId: string, ctx: ReqCtx) {
+  const identity = await ownIdentity(userId);
+  const rows = await db
+    .select({ e: schema.evidence })
+    .from(schema.evidence)
+    .innerJoin(schema.findings, eq(schema.evidence.findingId, schema.findings.id))
+    .where(and(eq(schema.evidence.id, evidenceId), eq(schema.findings.identityId, identity.id)))
+    .limit(1);
+  const ev = rows[0]?.e;
+  if (!ev || !isStoredObjectKey(ev.storageUrl)) throw notFound('No stored file for that evidence.');
+  const body = await getStorageService().get(ev.storageUrl);
+  if (!body) throw notFound('That file is no longer in storage.');
+  await writeAudit({
+    userId,
+    identityId: identity.id,
+    actor: 'user',
+    action: 'evidence.download',
+    targetType: 'evidence',
+    targetId: ev.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  // Page snapshots are stored as raw HTML bytes under .bin; name them .html. They are
+  // always served as an attachment (never rendered by the API origin).
+  const stored = ev.storageUrl.split('.').pop() ?? 'bin';
+  const ext = stored === 'bin' && ev.storageUrl.startsWith('snapshots/') ? 'html' : stored;
+  return {
+    body,
+    contentType: contentTypeForKey(ev.storageUrl),
+    filename: `twinid-evidence-${ev.evidenceType}-${ev.id.slice(0, 8)}.${ext}`,
+  };
 }

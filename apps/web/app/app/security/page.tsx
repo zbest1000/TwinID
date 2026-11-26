@@ -78,7 +78,7 @@ export default function SecurityPage() {
         <Card className="divide-y divide-border">
           <SettingRow
             title="Download your data"
-            description="A JSON file with your details, consent choices, findings, score history and scans."
+            description="One JSON file with everything TwinID holds about your account: details, findings, requests and replies, evidence, alerts, scans, sessions and your security log. Stored files are listed with download links."
             actions={<ExportButton label="Download JSON" size="sm" />}
           />
           <SettingRow

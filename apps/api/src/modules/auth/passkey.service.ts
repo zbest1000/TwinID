@@ -176,6 +176,11 @@ export async function verifyAuthentication(
     verification.authenticationInfo.newCounter,
   );
 
+  // Same rule as password login: a suspended account or one scheduled for deletion
+  // gets no session (scheduling revoked them all; a new one must not be minted).
+  const owner = await repo.findUserById(credential.userId);
+  if (!owner || owner.accountStatus !== 'active') throw unauthorized('This account is not active.');
+
   const session = await createSession(credential.userId, ctx);
   await writeAudit({
     userId: credential.userId,

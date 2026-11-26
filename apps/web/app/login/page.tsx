@@ -8,7 +8,7 @@ import { AuthShell, fieldErrors } from '../../components/auth-shell';
 import { Button } from '../../components/ui/button';
 import { Field } from '../../components/ui/field';
 import { Alert } from '../../components/ui/alert';
-import { api, ApiError, type CurrentUser } from '../../lib/api';
+import { accountApi, api, ApiError, type CurrentUser } from '../../lib/api';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -26,6 +26,11 @@ export default function LoginPage() {
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const totpRef = useRef<HTMLInputElement>(null);
+  // Set when the password was right but the account is scheduled for deletion.
+  const [pendingDeletion, setPendingDeletion] = useState<{ purgeAt: string; mfa: boolean } | null>(null);
+  const [cancelTotp, setCancelTotp] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   async function login(creds: { email: string; password: string; totp?: string }) {
     await api.post<CurrentUser>('/auth/login', creds);
@@ -66,7 +71,12 @@ export default function LoginPage() {
       await login({ email: email.trim(), password, totp: mfaRequired ? totp.trim() : undefined });
     } catch (err) {
       setBusy(null);
-      if (err instanceof ApiError && err.code === 'mfa_required') {
+      if (err instanceof ApiError && err.code === 'deletion_scheduled') {
+        const d = (err.details ?? {}) as { purgeAt?: string; mfaRequired?: boolean };
+        setPendingDeletion({ purgeAt: d.purgeAt ?? '', mfa: d.mfaRequired === true });
+        setMfaRequired(false);
+        setNotice(null);
+      } else if (err instanceof ApiError && err.code === 'mfa_required') {
         setMfaRequired(true);
         setNotice({ tone: 'info', text: 'Your password is correct. Now enter the code from your authenticator app.' });
         setTimeout(() => totpRef.current?.focus(), 0);
@@ -141,7 +151,106 @@ export default function LoginPage() {
     setTimeout(() => emailRef.current?.focus(), 0);
   }
 
+  async function onCancelDeletion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingDeletion) return;
+    if (pendingDeletion.mfa && !/^\d{6}$/.test(cancelTotp.trim())) {
+      setCancelError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    setCancelError(null);
+    setCancelling(true);
+    try {
+      await accountApi.cancelDeletion({
+        email: email.trim(),
+        password,
+        totp: pendingDeletion.mfa ? cancelTotp.trim() : undefined,
+      });
+    } catch (err) {
+      setCancelling(false);
+      setCancelError(err instanceof ApiError ? err.message : 'We could not reach TwinID. Check your connection and try again.');
+      return;
+    }
+    const mfa = pendingDeletion.mfa;
+    setPendingDeletion(null);
+    setCancelTotp('');
+    setCancelling(false);
+    if (!mfa) {
+      setBusy('password');
+      try {
+        await login({ email: email.trim(), password });
+        return;
+      } catch {
+        setBusy(null);
+      }
+      setNotice({ tone: 'info', title: 'Deletion cancelled', text: 'Your account is active again. Sign in to continue.' });
+    } else {
+      // That code was used to cancel; codes are single-use, so sign in with the next one.
+      setMfaRequired(true);
+      setTotp('');
+      setNotice({
+        tone: 'info',
+        title: 'Deletion cancelled',
+        text: 'Your account is active again. Enter the next code from your authenticator app to sign in.',
+      });
+      setTimeout(() => totpRef.current?.focus(), 0);
+    }
+  }
+
   const anyBusy = busy !== null;
+
+  if (pendingDeletion) {
+    const when = pendingDeletion.purgeAt
+      ? new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(pendingDeletion.purgeAt))
+      : null;
+    return (
+      <AuthShell title="Your account is scheduled for deletion" description={`Signing in as ${email.trim()}.`}>
+        <form onSubmit={onCancelDeletion} className="space-y-4" noValidate aria-label="Cancel account deletion">
+          <Alert tone="warning" title="Deletion is scheduled">
+            {when ? (
+              <>
+                We will permanently delete this account and its stored files on{' '}
+                <span className="font-mono font-medium text-foreground">{when}</span>.
+              </>
+            ) : (
+              'We will permanently delete this account and its stored files when the grace period ends.'
+            )}{' '}
+            Cancel the deletion to keep everything as it is and sign in.
+          </Alert>
+          {cancelError && <Alert tone="error">{cancelError}</Alert>}
+          {pendingDeletion.mfa && (
+            <Field
+              id="cancel-totp"
+              label="Authentication code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              required
+              value={cancelTotp}
+              onChange={(e) => setCancelTotp(e.target.value.replace(/\D/g, ''))}
+              hint="The 6-digit code in your authenticator app."
+              className="[&_input]:font-mono [&_input]:tracking-[0.3em]"
+            />
+          )}
+          <Button type="submit" size="lg" className="w-full" loading={cancelling}>
+            Cancel deletion and sign in
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full"
+            onClick={() => {
+              setPendingDeletion(null);
+              setPassword('');
+              setCancelError(null);
+            }}
+          >
+            Keep the deletion scheduled
+          </Button>
+        </form>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell

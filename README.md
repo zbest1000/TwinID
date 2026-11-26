@@ -138,8 +138,9 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 - **Evidence and files** go to S3/MinIO when `S3_ENDPOINT` is set (in-memory mock
   otherwise, refused in production): before/after page snapshots, evidence uploads
   (`/actions/:id/evidence/upload`), résumé uploads (PDF/DOCX, text-only extraction).
-- **Account**: JSON export, import, and self-service deletion with a 7-day grace period
-  and scheduled purge.
+- **Account**: complete JSON export (right to know; per-file downloads), import (accepts
+  the export file), and self-service deletion with a 7-day grace period (cancel from the
+  sign-in page) and a scheduled purge that also deletes stored files.
 - **Property, business and government-ID exposure.** The identity profile takes the
   user's own businesses (`/identities/:id/businesses`) and properties
   (`/identities/:id/properties`; the street line is field-encrypted). With the
@@ -183,9 +184,19 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 - SSN exposure matching is not built ("Coming soon" on Protection plans). Property and
   business records work but are labelled **Beta**: their removal options are not yet
   verified and they have only been exercised with example data.
-- Account purge does not delete object-storage files (résumés, snapshots, evidence), and
-  `GET /account/export` does not include actions, evidence, removal messages, alerts or
-  usage events. Both are launch blockers (`DEPLOY.md`).
+- Account purge deletes the account's object-storage files (résumés, page snapshots,
+  evidence uploads) before its rows; if storage is down the purge is deferred and retried
+  (rows kept, so no file is orphaned) and logs a count each run. `GET /account/export` is
+  one JSON document with every section (`exportVersion` 2); stored files are listed with
+  an owner-only download route rather than inlined, and each section is capped at 50,000
+  rows with a `truncated` flag. Neither has been exercised against a real S3 bucket yet
+  (`docs/LAUNCH_CHECKLIST.md` §3).
+- Signup requires an "I am 18 or older" attestation (`users.age_confirmed_at`); no date of
+  birth is collected for it. Accounts created before migration 0010 have no attestation
+  recorded (pre-launch only — reset those environments).
+- Security-log rows written before 2026-11-26 for phone-ownership attestations hold the
+  number's last four digits, and agent-removal rows hold the authorized name; new rows do
+  not. The chain cannot be edited — reset pre-launch databases (`docs/LEGAL_REVIEW.md` §4).
 - Legal pages (`/privacy`, `/terms`, `/security`) are drafts awaiting legal review; the
   placeholders and statements to confirm are in `docs/LEGAL_REVIEW.md`.
 - Dependency advisories: none known in production dependencies as of 2026-11-26; CI fails

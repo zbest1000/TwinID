@@ -4,6 +4,7 @@ import { ok } from '@twinid/shared';
 import { parse } from '../../shared/http/validation.js';
 import { badRequest } from '../../shared/http/errors.js';
 import { requestContext } from '../../shared/http/request-context.js';
+import { sendAttachment } from '../../shared/http/attachment.js';
 import { requireVerified } from '../../shared/authz/plugin.js';
 import * as actionsService from './actions.service.js';
 import * as verificationService from '../verification/verification.service.js';
@@ -18,6 +19,7 @@ const evidenceSchema = z.object({
   url: z.string().url().max(2000).optional(),
 });
 const verifyStartSchema = z.object({ findingId: z.string().uuid() });
+const idParamSchema = z.object({ id: z.string().uuid() });
 
 export async function registerActionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/actions', async (req, reply) => {
@@ -50,6 +52,15 @@ export async function registerActionRoutes(app: FastifyInstance): Promise<void> 
     const { id } = req.params as { id: string };
     const { stepId } = parse(completeStepSchema, req.body);
     return ok(await actionsService.completeStep(user.id, id, stepId, requestContext(req)), req.id);
+  });
+
+  // Download one stored evidence file (owner only). Always an attachment: the API
+  // origin never renders user-supplied or third-party bytes.
+  app.get('/evidence/:id/file', async (req, reply) => {
+    const user = requireVerified(req);
+    const { id } = parse(idParamSchema, req.params);
+    const file = await actionsService.evidenceFile(user.id, id, requestContext(req));
+    return sendAttachment(reply, file);
   });
 
   app.post('/actions/:id/evidence', async (req) => {

@@ -1,84 +1,16 @@
 import argon2 from 'argon2';
-import { and, eq, isNotNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { revokeAllSessions } from '../../shared/auth/session-service.js';
+import { getStorageService, isStoredObjectKey } from '../../shared/storage/storage.service.js';
 import { AppError, badRequest, notFound, unauthorized } from '../../shared/http/errors.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as authRepo from '../auth/auth.repo.js';
-import { getMyIdentity } from '../identity/identity.service.js';
-import { getConsent } from '../consent/consent.service.js';
-import * as findingsService from '../discovery/findings.service.js';
-import * as exposureService from '../exposure/exposure.service.js';
-import * as discoveryRepo from '../discovery/discovery.repo.js';
-import * as identityRepo from '../identity/identity.repo.js';
 
-/**
- * Full account data export (§12: "export all account data (JSON)"). Assembles the
- * user's own data via the same services the UI uses, so encrypted fields are
- * decrypted exactly once and access is audited.
- */
-export async function exportData(userId: string, ctx: ReqCtx) {
-  const userRows = await db.select().from(schema.users).where(eq(schema.users.id, userId)).limit(1);
-  const profileRows = await db
-    .select()
-    .from(schema.userProfiles)
-    .where(eq(schema.userProfiles.userId, userId))
-    .limit(1);
-
-  const identity = await getMyIdentity(userId);
-  const consent = await getConsent(userId);
-
-  let findings: Awaited<ReturnType<typeof findingsService.list>> = [];
-  let exposure: Awaited<ReturnType<typeof exposureService.history>> = [];
-  let jobs: Awaited<ReturnType<typeof discoveryRepo.listJobs>> = [];
-  const identRow = await identityRepo.getByUserId(userId);
-  if (identRow) {
-    findings = await findingsService.list(userId, {});
-    exposure = await exposureService.history(identRow.id);
-    jobs = await discoveryRepo.listJobs(identRow.id);
-  }
-
-  await writeAudit({
-    userId,
-    actor: 'user',
-    action: 'account.export',
-    targetType: 'user',
-    targetId: userId,
-    ipAddress: ctx.ipAddress,
-    userAgent: ctx.userAgent,
-  });
-
-  const u = userRows[0];
-  return {
-    exportedAt: new Date().toISOString(),
-    format: 'twinid.account.v1',
-    account: u
-      ? {
-          email: u.email,
-          role: u.role,
-          accountStatus: u.accountStatus,
-          mfaEnabled: u.mfaEnabled,
-          emailVerifiedAt: u.emailVerifiedAt,
-          createdAt: u.createdAt,
-        }
-      : null,
-    profile: profileRows[0]
-      ? {
-          displayName: profileRows[0].displayName,
-          timezone: profileRows[0].timezone,
-          planType: profileRows[0].planType,
-          conciergePurchased: profileRows[0].conciergePurchased,
-        }
-      : null,
-    identity,
-    consent,
-    findings,
-    exposureHistory: exposure,
-    discoveryJobs: jobs,
-  };
-}
+// Full right-to-know export lives in export.service.ts (GET /account/export).
+export { exportData } from './export.service.js';
 
 // ── Account deletion (§12 right-to-erasure, §15 DoD) ─────────────────────────
 
@@ -212,14 +144,70 @@ export async function cancelDeletionWithCredentials(
 }
 
 /**
- * Hard-deletes every account whose grace period has lapsed. Returns how many
- * accounts were purged. Called by the background scheduler (wired elsewhere);
- * run it manually with:
+ * Every object-storage key that belongs to an account, found through the rows that
+ * hold them. These are ALL the tables that reference storage (see the prefixes listed
+ * on isStoredObjectKey in storage.service.ts):
+ *   - identity_documents.file_url  → résumé originals         resume/<identityId>/…
+ *   - evidence.storage_url         → uploaded evidence files   evidence/<findingId>/…
+ *                                    and before-state page snapshots  snapshots/…
+ * (verifications, removal_messages and alerts store no files.) evidence.storage_url
+ * also holds sentinels/URLs ('inline', 'user-note', 'not-captured', https://…), which
+ * isStoredObjectKey filters out.
+ */
+export async function listStoredObjectKeys(
+  userId: string,
+  conn: Pick<typeof db, 'select'> = db,
+): Promise<{ resume: string[]; evidence: string[] }> {
+  const docs = await conn
+    .select({ key: schema.identityDocuments.fileUrl })
+    .from(schema.identityDocuments)
+    .innerJoin(schema.identities, eq(schema.identityDocuments.identityId, schema.identities.id))
+    .where(eq(schema.identities.userId, userId));
+  const ev = await conn
+    .select({ key: schema.evidence.storageUrl })
+    .from(schema.evidence)
+    .innerJoin(schema.findings, eq(schema.evidence.findingId, schema.findings.id))
+    .innerJoin(schema.identities, eq(schema.findings.identityId, schema.identities.id))
+    .where(eq(schema.identities.userId, userId));
+  const keys = (rows: Array<{ key: string | null }>) =>
+    Array.from(new Set(rows.map((r) => r.key).filter(isStoredObjectKey)));
+  return { resume: keys(docs), evidence: keys(ev) };
+}
+
+/** Thrown when an account's stored files could not all be deleted; the purge retries. */
+export class StorageCleanupError extends Error {
+  constructor(
+    readonly failed: number,
+    readonly total: number,
+  ) {
+    super(`${failed} of ${total} stored files could not be deleted`);
+    this.name = 'StorageCleanupError';
+  }
+}
+
+/**
+ * Hard-deletes every account whose grace period has lapsed, INCLUDING its files in
+ * object storage. Returns how many accounts were purged. Called by the background
+ * scheduler (wired elsewhere); run it manually with:
  *
  *   pnpm --filter @twinid/api exec tsx --eval "import 'dotenv/config';
  *     import('./src/modules/account/account.service.ts')
  *       .then((m) => m.purgeExpiredAccounts())
  *       .then((n) => { console.log('purged:', n); process.exit(0); });"
+ *
+ * STORED FILES — design: delete the objects BEFORE the rows, and keep the rows until
+ * every object is gone. The rows are the only record of the keys, so:
+ *   1. enumerate the account's keys (listStoredObjectKeys);
+ *   2. delete each from storage — delete is idempotent, so a key already gone (a
+ *      previous partial run, a user delete) is fine;
+ *   3. if ANY delete fails, stop: the account's rows stay, nothing is half-deleted,
+ *      and the next scheduler run retries the whole account (the keys are still
+ *      findable). A persistent storage outage therefore delays the purge (logged with
+ *      counts every run) rather than silently leaving orphaned files;
+ *   4. inside the row-deleting transaction, re-enumerate the keys and abort if a new
+ *      one appeared since step 1 (it would otherwise be orphaned); the retry picks it up.
+ * This was chosen over a storage_deletions outbox table: it needs no new table or
+ * sweep, and "account rows still exist" is itself the durable to-do record.
  *
  * ERASURE vs. THE AUDIT CHAIN — deliberate decision: audit_logs rows are NEVER
  * deleted or mutated here, even though some reference the purged user. The audit
@@ -229,7 +217,8 @@ export async function cancelDeletionWithCredentials(
  * and CCPA §1798.105(d) permit retaining data required for legal obligations and
  * for security/integrity purposes (documented legitimate interest). After the
  * purge those rows are effectively pseudonymous: the user_id UUID no longer joins
- * to any stored identity, email, or profile data.
+ * to any stored identity, email, or profile data. The purge entry itself records
+ * counts only — never keys, names or other personal data.
  */
 export async function purgeExpiredAccounts(): Promise<number> {
   const expired = await db
@@ -246,33 +235,60 @@ export async function purgeExpiredAccounts(): Promise<number> {
   let purged = 0;
   for (const { id } of expired) {
     try {
+      // 1–3. Stored files first. Rows are untouched if any delete fails.
+      const keys = await listStoredObjectKeys(id);
+      const all = [...keys.resume, ...keys.evidence];
+      const storage = getStorageService();
+      const results = await Promise.allSettled(all.map((k) => storage.delete(k)));
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed > 0) throw new StorageCleanupError(failed, all.length);
+
+      let rowCounts = { findings: 0 };
       await db.transaction(async (tx) => {
+        // 4. Nothing new may have been stored since we enumerated.
+        const again = await listStoredObjectKeys(id, tx);
+        const known = new Set(all);
+        if ([...again.resume, ...again.evidence].some((k) => !known.has(k))) {
+          throw new Error('new stored files appeared during the purge; retrying next run');
+        }
+        const f = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(schema.findings)
+          .innerJoin(schema.identities, eq(schema.findings.identityId, schema.identities.id))
+          .where(eq(schema.identities.userId, id));
+        rowCounts = { findings: Number(f[0]?.n ?? 0) };
         // analytics_events carries user_id with no FK (append-only product
         // analytics), so it does NOT cascade — erase the user's rows explicitly.
         await tx.delete(schema.analyticsEvents).where(eq(schema.analyticsEvents.userId, id));
         // Every other personal table hangs off users → identities → findings with
-        // onDelete:'cascade' (profiles, all identity_* signal tables, auth
-        // sessions/tokens/webauthn, consent_grants, discovery jobs/queries,
+        // onDelete:'cascade' (profiles, all identity_* signal tables incl. documents,
+        // auth sessions/tokens/webauthn, consent_grants, discovery jobs/queries,
         // findings + entities/risk_scores/labels, suppression_rules, graph
         // nodes/edges, actions/steps, evidence, verifications, monitoring_rules,
         // alerts, exposure_scores, removal authorizations/messages), so deleting
         // the users row erases the lot atomically.
         await tx.delete(schema.users).where(eq(schema.users.id, id));
       });
-      // Record the erasure itself. writeAudit opens its own advisory-lock-serialized
-      // transaction, so it cannot be nested inside the purge transaction above.
+      // Record the erasure itself — counts only. writeAudit opens its own
+      // advisory-lock-serialized transaction, so it cannot nest in the one above.
       await writeAudit({
         userId: id,
         actor: 'system',
         action: 'account.purged',
         targetType: 'user',
         targetId: id,
+        justification: `Grace period ended; stored files deleted: ${all.length} (resume ${keys.resume.length}, evidence ${keys.evidence.length}); findings deleted: ${rowCounts.findings}`,
       });
       purged += 1;
     } catch (err) {
       // One bad account must not block the rest of the batch — log and continue;
-      // the scheduler retries it on its next run. Never swallow silently.
-      console.error(`account purge failed for user ${id}`, err);
+      // the scheduler retries it on its next run. Never swallow silently. The log
+      // line carries the account id and counts only (no keys, no personal data).
+      if (err instanceof StorageCleanupError) {
+        console.error(`account purge deferred for user ${id}: ${err.message}; rows kept, will retry`);
+      } else {
+        console.error(`account purge failed for user ${id}`, err);
+      }
     }
   }
   return purged;

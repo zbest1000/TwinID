@@ -1,9 +1,9 @@
 import mammoth from 'mammoth';
 import pdf from 'pdf-parse/lib/pdf-parse.js';
 import { assertSelfProfile } from '../../shared/guardrails.js';
-import { badRequest, notFound } from '../../shared/http/errors.js';
+import { AppError, badRequest, notFound } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
-import { getStorageService } from '../../shared/storage/storage.service.js';
+import { contentTypeForKey, getStorageService, isStoredObjectKey } from '../../shared/storage/storage.service.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as repo from './identity.repo.js';
 import { parseResumeText, type ResumeSuggestions } from './import.service.js';
@@ -28,6 +28,26 @@ async function extractText(buffer: Buffer, contentType: string): Promise<string>
     return result.value ?? '';
   }
   throw badRequest('Unsupported file type. Upload a PDF or DOCX résumé.');
+}
+
+/**
+ * Insert the document row for a just-stored file; if the insert fails, remove the file
+ * again so no object exists without a row pointing at it (account deletion finds files
+ * through these rows).
+ */
+async function addDocumentOrDiscardFile(
+  identityId: string,
+  key: string,
+  row: Parameters<typeof repo.addDocument>[1],
+) {
+  try {
+    return await repo.addDocument(identityId, row);
+  } catch (err) {
+    await getStorageService()
+      .delete(key)
+      .catch(() => console.error('résumé upload: could not discard a stored file after a failed insert'));
+    throw err;
+  }
 }
 
 export interface ResumeUploadResult {
@@ -57,7 +77,7 @@ export async function processResumeUpload(
     suggestions = parseResumeText(text);
   } catch (err) {
     // Keep the stored file + a failed row so the user can retry/delete it.
-    const failed = await repo.addDocument(identity.id, {
+    const failed = await addDocumentOrDiscardFile(identity.id, stored.key, {
       documentType: 'resume',
       fileUrl: stored.key,
       parsedText: null,
@@ -78,7 +98,7 @@ export async function processResumeUpload(
       : badRequest('Could not extract text from that file.');
   }
 
-  const doc = await repo.addDocument(identity.id, {
+  const doc = await addDocumentOrDiscardFile(identity.id, stored.key, {
     documentType: 'resume',
     fileUrl: stored.key,
     parsedText: text.slice(0, 100_000), // encrypted in the repo
@@ -113,8 +133,19 @@ export async function deleteResume(userId: string, documentId: string, ctx: ReqC
   if (!doc) throw notFound('Document not found.');
 
   if (doc.fileUrl) {
-    // Best-effort object removal; the DB row is the source of truth for deletion.
-    await getStorageService().delete(doc.fileUrl).catch(() => undefined);
+    // Remove the stored file FIRST and only drop the row once that succeeded: the row
+    // is the only record of the key, so dropping it after a failed delete would leave
+    // an unfindable file behind. A missing object is fine (delete is idempotent), so a
+    // retry after a partial failure completes cleanly.
+    try {
+      await getStorageService().delete(doc.fileUrl);
+    } catch {
+      throw new AppError(
+        503,
+        'storage_unavailable',
+        'We could not delete the stored file just now. Nothing was removed. Try again in a moment.',
+      );
+    }
   }
   await repo.deleteDocument(identity.id, documentId);
 
@@ -128,4 +159,26 @@ export async function deleteResume(userId: string, documentId: string, ctx: ReqC
     ipAddress: ctx.ipAddress,
     userAgent: ctx.userAgent,
   });
+}
+
+/** The original résumé file, for its owner only (audited). */
+export async function documentFile(userId: string, documentId: string, ctx: ReqCtx) {
+  const identity = await repo.getByUserId(userId);
+  if (!identity) throw notFound('No identity profile.');
+  const doc = await repo.getDocument(identity.id, documentId);
+  if (!doc || !isStoredObjectKey(doc.fileUrl)) throw notFound('Document not found.');
+  const body = await getStorageService().get(doc.fileUrl);
+  if (!body) throw notFound('That file is no longer in storage.');
+  await writeAudit({
+    userId,
+    identityId: identity.id,
+    actor: 'user',
+    action: 'identity.document.download',
+    targetType: 'identity_document',
+    targetId: doc.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  const ext = doc.fileUrl.split('.').pop() ?? 'bin';
+  return { body, contentType: contentTypeForKey(doc.fileUrl), filename: `twinid-resume-${doc.id.slice(0, 8)}.${ext}` };
 }

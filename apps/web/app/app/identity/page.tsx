@@ -219,7 +219,8 @@ function PrivacyNote() {
         <li className="flex items-start gap-2">
           <Dot />
           <span>
-            Export downloads your details, consent choices, findings and scan history. Account deletion is in{' '}
+            Export downloads everything TwinID holds about your account as one JSON file, with links to download each
+            stored file. Account deletion is in{' '}
             <Link href="/app/security" className={link}>
               Security
             </Link>

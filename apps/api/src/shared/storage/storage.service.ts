@@ -4,6 +4,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
   CreateBucketCommand,
   HeadBucketCommand,
 } from '@aws-sdk/client-s3';
@@ -27,10 +28,46 @@ export interface StoredObject {
 }
 
 export interface StorageService {
-  readonly kind: 's3' | 'mock';
+  readonly kind: 's3' | 'mock' | 'fake';
   put(prefix: string, body: Buffer, contentType: string): Promise<StoredObject>;
   get(key: string): Promise<Buffer | null>;
+  /**
+   * Remove an object. MUST be idempotent: deleting a key that does not exist (already
+   * deleted, or never written) succeeds. MUST throw on any real failure (network,
+   * permissions) so callers never drop the DB row that holds the key while the
+   * object is still there.
+   */
   delete(key: string): Promise<void>;
+  /** Size of a stored object, or null when it does not exist. */
+  stat(key: string): Promise<{ size: number } | null>;
+}
+
+/**
+ * The prefixes TwinID writes objects under (see objectKey):
+ *   resume/<identityId>/<uuid>.<ext>   résumé originals        (identity_documents.file_url)
+ *   evidence/<findingId>/<uuid>.<ext>  uploaded evidence files (evidence.storage_url)
+ *   snapshots/<uuid>.<ext>             before-state page snapshots (evidence.storage_url)
+ * evidence.storage_url also holds non-object values ('inline', 'user-note',
+ * 'not-captured', a user-supplied https:// URL, a mock-s3:// locator), so callers must
+ * use isStoredObjectKey() to tell a real object key from those.
+ */
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const STORED_KEY_RE = new RegExp(
+  `^(?:resume/${UUID}|evidence/${UUID}|snapshots)/${UUID}\\.(?:pdf|docx|png|bin)$`,
+  'i',
+);
+
+/** True when `value` is an object key TwinID wrote to storage (vs. a sentinel or URL). */
+export function isStoredObjectKey(value: string | null | undefined): value is string {
+  return typeof value === 'string' && STORED_KEY_RE.test(value);
+}
+
+/** Content type to serve a stored object with, from its key's extension. */
+export function contentTypeForKey(key: string): string {
+  if (key.endsWith('.pdf')) return 'application/pdf';
+  if (key.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (key.endsWith('.png')) return 'image/png';
+  return 'application/octet-stream';
 }
 
 function hashOf(body: Buffer): string {
@@ -102,7 +139,20 @@ export class S3StorageService implements StorageService {
   }
 
   async delete(key: string): Promise<void> {
+    // S3 DeleteObject is idempotent: a missing key returns 204, not an error. Any
+    // thrown error is a real failure and propagates.
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+
+  async stat(key: string): Promise<{ size: number } | null> {
+    try {
+      const res = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return { size: Number(res.ContentLength ?? 0) };
+    } catch (err) {
+      const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      if (status === 404) return null;
+      throw err;
+    }
   }
 }
 
@@ -123,9 +173,22 @@ export class MockStorageService implements StorageService {
   async delete(key: string): Promise<void> {
     this.store.delete(key);
   }
+
+  async stat(key: string): Promise<{ size: number } | null> {
+    const b = this.store.get(key);
+    return b ? { size: b.length } : null;
+  }
 }
 
 let storage: StorageService | undefined;
+
+/**
+ * Tests only: swap the storage backend (e.g. a fake that records deletes or fails on
+ * demand). Pass undefined to go back to the configured backend.
+ */
+export function setStorageServiceForTests(s: StorageService | undefined): void {
+  storage = s;
+}
 
 /** Resolve the storage backend: S3/MinIO when an endpoint is configured, else mock. */
 export function getStorageService(): StorageService {

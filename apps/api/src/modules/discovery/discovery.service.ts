@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   FunnelEvent,
   bandFor,
@@ -8,7 +9,7 @@ import {
 } from '@twinid/shared';
 import { assertNoRemovalGuarantee, assertOwnIdentity } from '../../shared/guardrails.js';
 import { AppError, notFound, badRequest } from '../../shared/http/errors.js';
-import { writeAudit } from '../../shared/audit/audit-service.js';
+import { writeAudit, type AuditInput } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import {
   getAccountDiscoveryProvider,
@@ -905,6 +906,31 @@ export function usPhoneE164(raw: string): string | null {
 }
 
 /**
+ * Audit entry for "this phone number is mine". Deliberately contains no digits of the
+ * number (not even the last four): audit rows are retained after account deletion, so
+ * the only reference is the phone row id, which joins to nothing once the account is
+ * purged. Exported for the unit test that pins this.
+ */
+export function phoneAttestationAudit(a: {
+  userId: string;
+  identityId: string;
+  phoneId: string;
+  ctx: ReqCtx;
+}): AuditInput {
+  return {
+    userId: a.userId,
+    identityId: a.identityId,
+    actor: 'user',
+    action: 'identity.phone_ownership_attested',
+    targetType: 'identity_phone',
+    targetId: a.phoneId,
+    ipAddress: a.ctx.ipAddress,
+    userAgent: a.ctx.userAgent,
+    justification: 'User attested that a phone number is theirs to run a phone lookup',
+  };
+}
+
+/**
  * Start a phone lookup as a BACKGROUND job and return its handle immediately. The scan
  * then runs server-side independent of the client — navigating away doesn't stop it, only
  * an explicit cancel does. Poll GET /lookups/:jobId for status + result.
@@ -944,23 +970,17 @@ export async function startPhoneLookup(
       );
     }
     // Record the attestation first, so there is never an added number without one.
-    await writeAudit({
-      userId,
-      identityId: identity.id,
-      actor: 'user',
-      action: 'identity.phone_ownership_attested',
-      targetType: 'identity',
-      targetId: identity.id,
-      ipAddress: ctx.ipAddress,
-      userAgent: ctx.userAgent,
-      justification: `User attested ownership of the number ending ${e164.slice(-4)} to run a phone lookup`,
-    });
-    await identityRepo.addPhone(identity.id, {
-      phoneNumber: e164,
-      countryCode: 'US',
-      isPrimary: false,
-      historical: false,
-    });
+    // The entry carries NO part of the number: audit rows outlive account deletion
+    // (tamper-evident chain), so they must hold no personal data. The stable reference
+    // is the identity_phones row id, allocated here and used for the insert below; once
+    // the account is purged that id joins to nothing.
+    const phoneId = randomUUID();
+    await writeAudit(phoneAttestationAudit({ userId, identityId: identity.id, phoneId, ctx }));
+    await identityRepo.addPhone(
+      identity.id,
+      { phoneNumber: e164, countryCode: 'US', isPrimary: false, historical: false },
+      { id: phoneId },
+    );
   }
 
   const job = await repo.createJob(identity.id, 'phone_lookup', 'user');

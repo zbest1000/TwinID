@@ -76,10 +76,23 @@ Run on a deployment with the real keys above, with a real person's own details.
     paid plans, sending on your behalf, SSN matching, outside the US. Footer links to
     `/privacy`, `/terms`, `/security` work; register page links Terms and Privacy; an
     unknown URL shows the 404.
-11. Export your data (Your details → Export) and delete the account (Security): signed out
-    everywhere; signing in within 7 days cancels; after the purge the user's rows are gone.
-    Delete that account's S3 objects by hand until purge does it (blocker 2 in `DEPLOY.md`).
-12. Weekly summary and alert emails arrive and read correctly.
+11. Upload a résumé and an evidence file. Export your data (Security → Download your data):
+    every section is present, `meta.sections` shows nothing truncated, and each listed
+    file downloads from its `downloadPath` while signed in (and 404s for another account).
+    Delete the résumé: its object is gone from the bucket. Delete the account (Security):
+    signed out everywhere; signing in within 7 days offers "Cancel deletion"; after the
+    purge (force `deletion_scheduled_at` into the past and run the purge job) the user's
+    rows are gone AND `aws s3 ls s3://<bucket>/resume/<identityId>/`,
+    `…/evidence/<findingId>/` and the account's `snapshots/` keys return nothing. Sign-in
+    then fails. The IAM policy must allow `s3:DeleteObject` and `s3:GetObject` (HEAD uses it; with `s3:ListBucket` too a missing file reads as "unavailable" instead of "unknown").
+12. Register a new account: the "I am 18 or older" box is required; `users.age_confirmed_at`
+    is set and the security log has `auth.age_attested`.
+13. Run the phone lookup with "This is my number" on a number not on the profile: the
+    `identity.phone_ownership_attested` row has no digits of it (`target_type` is
+    `identity_phone`, `target_id` the phone row id).
+14. Production database starts empty from migrations — no rows copied from dev or staging
+    (older audit rows may hold personal data; see `docs/LEGAL_REVIEW.md` §4).
+15. Weekly summary and alert emails arrive and read correctly.
 
 ## 4. Coming soon — and what turns each on
 
@@ -102,11 +115,11 @@ Before launch a lawyer reviews `/privacy`, `/terms` and `/security` using
 `docs/LEGAL_REVIEW.md`: fill every placeholder (`[Company legal name]`, `[Contact email]`,
 `[Postal address]`, `[Security contact email]`, `[Effective date]`, `[Governing law / venue]`),
 confirm each listed statement against its code reference, and decide on the open
-questions there (age attestation at signup, stored-file deletion, export completeness).
+questions there (backups, retention while active, email, provider terms, liability).
 Also replace `security@twinid.example` in `SECURITY.md`.
 
 ## 6. Still blocking
 
-See `DEPLOY.md` → "Still blocking": purge leaving stored files,
-partial export, legal review, the real-provider pass above, audit-chain anchor, Redis
-soak (or run inline).
+See `DEPLOY.md` → "Still blocking": legal review (and a fresh production database),
+the real-provider pass above (including S3 deletes and file downloads), audit-chain
+anchor, Redis soak (or run inline).
