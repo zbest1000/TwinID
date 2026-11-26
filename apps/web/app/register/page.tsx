@@ -135,8 +135,16 @@ export default function RegisterPage() {
           Create account
         </Button>
         <p className="text-xs leading-5 text-subtle-foreground">
-          TwinID is available to US residents in this release. We never sell or share your data, and
-          you can delete your account from Security at any time.
+          By creating an account you agree to the{' '}
+          <Link href="/terms" className="font-medium text-primary hover:underline">
+            Terms
+          </Link>{' '}
+          and acknowledge the{' '}
+          <Link href="/privacy" className="font-medium text-primary hover:underline">
+            Privacy Policy
+          </Link>
+          . TwinID is available to US residents aged 18 and over. We never sell your data, and you can delete your account
+          from Security at any time.
         </p>
       </form>
     </AuthShell>

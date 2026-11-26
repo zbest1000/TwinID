@@ -51,7 +51,7 @@ export default function PrivacyPage() {
           <p>
             Your legal name and any other names or usernames, email addresses, phone numbers, cities you have lived in,
             employers, schools, businesses you run, properties you own or rent, and optionally your date of birth. You can
-            also upload a résumé; we extract its text only, never images or photos. We use these details to search for pages
+            also upload a résumé; we keep the file and extract its text only, never images or photos. We use these details to search for pages
             about you and to tell you apart from people with the same name.
           </p>
           <p>
@@ -185,7 +185,7 @@ export default function PrivacyPage() {
         <p>
           Two things are handled differently. Entries in the security log are kept after deletion, because removing them
           would break the log’s tamper protection; once your account is gone they no longer link to your name, email or
-          details. Files kept in our file storage (page captures and evidence uploads) are not yet removed automatically when
+          details. Files kept in our file storage (résumé uploads, page captures and evidence uploads) are not yet removed automatically when
           your account is deleted: email [Contact email] and we will delete them.
         </p>
       </LegalSection>
