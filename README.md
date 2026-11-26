@@ -18,15 +18,16 @@ _Status as of 2026-11-25, verified against the code._
 
 ```
 apps/
-  web/            Next.js App Router frontend: 21 pages (5 public/auth + 16 in-app:
+  web/            Next.js App Router frontend: 24 pages (8 public/auth incl. /privacy,
+                  /terms, /security, plus a 404; 16 in-app:
                   dashboard, scan, findings, footprint graph, actions, alerts, reports,
                   identity, consent, phone lookup, email accounts, password check,
                   security, billing, admin, labeling). Dark/light design system
                   (apps/web/DESIGN.md), app shell with sidebar + command palette.
                   Being rebuilt page by page — counts move.
-  api/            Fastify modular monolith — 98 method+path endpoints
+  api/            Fastify modular monolith — 99 method+path endpoints (incl. GET /features)
     src/modules/  account, actions, admin, analytics, auth, billing, consent,
-                  discovery, exposure, guidance, identity, labeling, monitoring, osint,
+                  discovery, features, exposure, guidance, identity, labeling, monitoring, osint,
                   pwned, removal, reporting, verification
     src/shared/   audit, auth, authz (RBAC + CSRF), crypto, events, http, jobs,
                   providers, storage, guardrails
@@ -164,12 +165,29 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
   profiles) rarely reaches the High band — on the demo account every finding is Low.
 - "Forums" and "blogs" consent categories are general web searches with a topical hint,
   not separate indexes.
-- Billing is a Stripe **stub**: checkout upgrades the plan with no payment, and the
-  webhook is an unauthenticated no-op. Not production-ready.
+- **What is not ready is shown as "Coming soon", driven by the server.** `GET /features`
+  (public, cached 1 min) reports what this deployment really has, derived from config
+  (`apps/api/src/shared/features.ts`); the web reads it (`apps/web/lib/features.ts`) and
+  the API refuses gated endpoints with 503 `feature_unavailable`. Outside production,
+  mock providers count as available and `demoData: true` puts a "Demo mode" banner in
+  the app. `FEATURES_SIMULATE_PRODUCTION=true` previews production's answer locally.
+- Billing is a Stripe **stub**. In production paid plans are gated off: checkout,
+  concierge, portal and the webhook refuse with 503, and Pro/Concierge show as "Coming
+  soon" with no prices. Outside production the stub is a labelled test-mode demo
+  (checkout upgrades the plan with no payment).
 - `JOBS_MODE=redis` is unit-tested with mocks only; no test runs against a live queue.
 - Phone matching is US/NANP only; signups are US-only.
 - Agent-assisted removal submission stays off until legal sign-off
-  (`analysis/DECISION_auto_submission.md`).
+  (`analysis/DECISION_auto_submission.md`); the app shows "Send on my behalf" as
+  "Coming soon" and never calls the submit endpoint.
+- SSN exposure matching is not built ("Coming soon" on Protection plans). Property and
+  business records work but are labelled **Beta**: their removal options are not yet
+  verified and they have only been exercised with example data.
+- Account purge does not delete object-storage files (résumés, snapshots, evidence), and
+  `GET /account/export` does not include actions, evidence, removal messages, alerts or
+  usage events. Both are launch blockers (`DEPLOY.md`).
+- Legal pages (`/privacy`, `/terms`, `/security`) are drafts awaiting legal review; the
+  placeholders and statements to confirm are in `docs/LEGAL_REVIEW.md`.
 - Dependency advisories are open (`pnpm audit --prod`: 3 critical, 36 high on
   2026-11-25); the CI audit job is report-only.
 - OpenSearch is provisioned in compose but unused.
@@ -193,7 +211,8 @@ enforced in code (field encryption, HMAC audit chain, RBAC + break-glass, consen
 enforcement, rate limits, CSRF, SSRF guard), the hard product guardrails, the agent-removal
 legal gate, and the breach runbook. The full adversarial audit of this codebase — the
 findings register and prioritized roadmap — is `analysis/AUDIT_2026-08-08.md` (many
-items since closed; see its status note). `DEPLOY.md` lists the launch blockers.
+items since closed; see its status note). `DEPLOY.md` lists the launch blockers;
+`docs/LAUNCH_CHECKLIST.md` is the go-live list.
 
 ## Non-negotiables
 

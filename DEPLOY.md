@@ -115,8 +115,9 @@ offending variable.
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | required | Bucket auto-created on first use |
 | `HIBP_USER_AGENT` | — | Sent to HIBP |
 | `SHODAN_API_KEY` | optional | Unset → no-op; staff-only OSINT route |
-| `STRIPE_SECRET_KEY` | leave unset | Billing is a stub — see Launch blockers |
-| `REMOVAL_AGENT_SUBMISSION_ENABLED` | `false` | Defaults off in production; see Launch blockers |
+| `STRIPE_SECRET_KEY` | leave unset | Billing is a stub; paid plans are gated off (`/features`) — see Launch blockers |
+| `REMOVAL_AGENT_SUBMISSION_ENABLED` | `false` | Defaults off in production (`/features` → `agentSubmission: false`); see Launch blockers |
+| `FEATURES_SIMULATE_PRODUCTION` | unset | Dev-only preview of production's "Coming soon" states; ignored in production |
 | `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN` | `.example` placeholders | Agent-removal sending identity + reply-alias domain |
 
 (`SHOTS_API`/`SHOTS_WEB`/`SHOTS_DIR` are a local screenshot dev script only —
@@ -127,6 +128,7 @@ not deployment config.)
 | Var | When | Notes |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | **Build-time** (`--build-arg`) | Inlined into the client bundle; also read at runtime by `next.config.js` for the CSP `connect-src`. Rebuild to change it; keep the runtime env identical to the build arg. |
+| `NEXT_PUBLIC_SITE_URL` | Build-time | Absolute base for Open Graph / Twitter image URLs (`app/layout.tsx`). Set to the public web origin. |
 | `PORT` | Runtime | Default 3000 |
 
 ## Database: migrations and seed
@@ -157,20 +159,45 @@ Rolling deploys are safe: the API traps SIGTERM and drains in-flight requests.
 
 ## Launch blockers (deploy honesty — do not skip)
 
-_As of 2026-11-25._
+_As of 2026-11-26._ The owner's decision: launch with what is genuinely ready and show
+the rest as "Coming soon". `GET /features` (public, `modules/features`,
+`shared/features.ts`) reports what this deployment really has, derived from config; the
+web reads it (`apps/web/lib/features.ts`) and the API enforces it (503
+`feature_unavailable`). The step-by-step go-live list is `docs/LAUNCH_CHECKLIST.md`;
+the legal review list is `docs/LEGAL_REVIEW.md`.
 
-1. **Billing is a stub.** `POST /billing/checkout` upgrades the plan with no payment
-   and `/billing/webhook` is an unauthenticated no-op. Build the Stripe adapter (with
-   webhook signature verification) or hide paid plans before launch.
-2. **Agent-removal submission must stay disabled until legal sign-off**
-   (`REMOVAL_AGENT_SUBMISSION_ENABLED` defaults to off in production).
-   `analysis/DECISION_auto_submission.md` lists the pre-production work
-   (authorized-agent records, validated per-broker contacts, authenticated sending
-   domain + inbound parse, legal review). Until then do not point
-   `REMOVAL_AGENT_FROM`/`REMOVAL_REPLY_DOMAIN` at a real domain.
-3. **Dependency advisories** (audit F19): `pnpm audit --prod` reported 3 critical /
-   36 high on 2026-11-25. The CI audit job is report-only.
-4. **Redis mode** has not been exercised against a live queue in automated tests —
-   run a staging soak with `JOBS_MODE=redis` and the worker before relying on it.
-5. **Audit-chain tail truncation** needs an external high-water-mark anchor (ops
-   layer, not built).
+### Gated as "Coming soon" (no longer blocking — do not turn on without the work)
+
+| Capability | Flag in `/features` | Production today | Turns on when |
+|---|---|---|---|
+| Paid plans (Pro, Concierge) | `billing.paidPlans` | **false**: billing is a stub with no Stripe adapter. `POST /billing/checkout`, `/billing/concierge`, `/billing/portal` and `/billing/webhook` refuse with 503 before touching anything, so a plan can never change without payment. The web shows Pro/Concierge as "Coming soon" with no prices. | A real gateway is built in `stripe-gateway.ts` (`simulated = false`, signed webhook with `STRIPE_WEBHOOK_SECRET`, plan flips only on `checkout.session.completed`). |
+| Sending requests on the user's behalf | `agentSubmission` | **false** (`REMOVAL_AGENT_SUBMISSION_ENABLED` defaults off). `POST /removal/submit` refuses with 503; the web never calls it and says "For now, you send each request yourself; we prepare it and track the reply." | Legal sign-off and the work in `analysis/DECISION_auto_submission.md`, then `REMOVAL_AGENT_SUBMISSION_ENABLED=true` and real `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN`. Update the Terms (section 5) first. |
+| Email account lookup | `accountLookup` | false when `ACCOUNT_PROVIDER=none`; `POST /discover/email-accounts` then refuses with 503 instead of reporting "no accounts". | `ACCOUNT_PROVIDER=emailrep` (or `holehe`). |
+| Phone lookup | `phoneLookup` | follows the search provider (always real in production, so on). | — |
+| SSN exposure matching | `ssnMatching` (always false) | not built; shown as "Coming soon" on Protection plans. TwinID flags breaches that reported government ID numbers. | Built, reviewed, without storing the number. |
+| Outside the US / non-US numbers | `regions`, `internationalNumbers` (false) | US only. | `ALLOWED_SIGNUP_COUNTRIES` plus matching/legal work. |
+| Property and business records | (no flag) | Working, labelled **Beta**: removal links for those sources are not verified and the flows have only been exercised with example data. | Verify each registry source's removal metadata with real searches. |
+
+### Still blocking (a "Coming soon" label cannot fix these)
+
+1. **Dependency advisories** (audit F19): `pnpm audit --prod` reported 3 critical / 36
+   high on 2026-11-25; the CI audit job is report-only. (Another engineer is upgrading
+   dependencies.)
+2. **Account purge leaves stored files behind.** `purgeExpiredAccounts()` deletes every
+   database row but not object-storage files (résumé originals, page snapshots, evidence
+   uploads). The Privacy Policy discloses this and offers manual deletion; fix it (or
+   accept that disclosure in legal review) before launch.
+3. **Account export is partial.** `GET /account/export` covers account, profile,
+   identity, consent, findings, exposure history and scan jobs — not actions, evidence,
+   removal messages, alerts, monitoring rules, guidance progress, sessions or usage
+   events. The Privacy Policy says to ask for the rest; a right-to-know request needs a
+   complete answer.
+4. **Legal review** of `/privacy`, `/terms`, `/security` and every placeholder in
+   `docs/LEGAL_REVIEW.md` (legal entity, contact email, postal address, security contact,
+   effective date, governing law). Signup has no age attestation; the Terms require 18+.
+5. **Real-provider verification pass** (`docs/LAUNCH_CHECKLIST.md` §3): CI and smoke run
+   on mocks only; nothing automated has exercised the real search/breach/email/S3 path.
+6. **Audit-chain tail truncation** needs an external high-water-mark anchor (ops layer,
+   not built).
+7. **Redis mode** has not been exercised against a live queue — run one API instance
+   with `JOBS_MODE=inline` at launch, or soak `JOBS_MODE=redis` + worker in staging first.
