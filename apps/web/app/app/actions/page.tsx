@@ -21,6 +21,7 @@ import { ActionRow } from './_components/action-row';
 import { AuthorizationPanel } from './_components/authorization-panel';
 import { ActionDrawer } from './_components/action-drawer';
 import { bucketOf, type Bucket } from './_components/model';
+import { useFeatures } from '../../../lib/features';
 
 const TABS_ID = 'removals';
 
@@ -60,7 +61,11 @@ export default function RemovalsPage() {
   const [retrying, setRetrying] = useState(false);
   const [tab, setTab] = useState<Bucket | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [agentUnavailable, setAgentUnavailable] = useState(false);
+  const [agentRefused, setAgentRefused] = useState(false);
+  // Agent sending is offered only when this deployment really has it (GET /features);
+  // otherwise it is "Coming soon" and the submit endpoint is never called.
+  const { features } = useFeatures();
+  const agentUnavailable = !features.agentSubmission || agentRefused;
   const authRef = useRef<HTMLElement>(null);
 
   const load = useCallback(async () => {
@@ -209,7 +214,7 @@ export default function RemovalsPage() {
             ))}
           </div>
 
-          {auth && <AuthorizationPanel ref={authRef} auth={auth} onChange={load} />}
+          {auth && <AuthorizationPanel ref={authRef} auth={auth} onChange={load} comingSoon={!features.agentSubmission} />}
         </>
       )}
 
@@ -220,7 +225,7 @@ export default function RemovalsPage() {
         auth={auth}
         monitoring={monitoring}
         agentUnavailable={agentUnavailable}
-        onAgentUnavailable={() => setAgentUnavailable(true)}
+        onAgentUnavailable={() => setAgentRefused(true)}
         onUpdated={replaceAction}
         onReload={load}
         onSetUpAuthorization={() => {

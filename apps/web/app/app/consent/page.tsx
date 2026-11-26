@@ -12,6 +12,7 @@ import { PageHeader } from '../../../components/ui/page-header';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Switch } from '../../../components/ui/switch';
 import { useToast } from '../../../components/ui/toast';
+import { BetaBadge, BETA_RECORDS_LINE } from '../../../components/coming-soon';
 
 type Category = ConsentState['category'];
 
@@ -20,7 +21,7 @@ type Category = ConsentState['category'];
  * never does. "Forums" and "Blogs" are the same web search with one topical word
  * added (apps/api discovery/queries.ts WEB_TOPICS) — there is no separate index.
  */
-const META: Partial<Record<Category, { title?: string; tag?: string; checks: React.ReactNode; never: string }>> = {
+const META: Partial<Record<Category, { title?: string; tag?: string; beta?: boolean; checks: React.ReactNode; never: string }>> = {
   search_engines: {
     title: 'Web search',
     checks:
@@ -63,6 +64,7 @@ const META: Partial<Record<Category, { title?: string; tag?: string; checks: Rea
   },
   // New categories take their title from the API's label; the lines below say exactly what runs.
   property_records: {
+    beta: true,
     checks: (
       <>
         We look for the addresses you added under{' '}
@@ -76,6 +78,7 @@ const META: Partial<Record<Category, { title?: string; tag?: string; checks: Rea
     never: 'We never look up other owners or neighbours, and never promise a public record can be removed.',
   },
   business_records: {
+    beta: true,
     checks: (
       <>
         We look for the businesses you added under{' '}
@@ -254,7 +257,9 @@ export default function ConsentPage() {
                             {meta.tag}
                           </span>
                         )}
+                        {meta?.beta && <BetaBadge />}
                       </div>
+                      {meta?.beta && <p className="mt-1 text-13 text-muted-foreground">{BETA_RECORDS_LINE}</p>}
                       {meta ? (
                         <dl className="mt-1.5 grid gap-1 text-13 sm:grid-cols-[96px_minmax(0,1fr)] sm:gap-x-3">
                           <dt className="text-subtle-foreground">What we check</dt>

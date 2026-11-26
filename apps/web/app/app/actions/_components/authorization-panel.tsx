@@ -8,7 +8,11 @@ import { Field } from '../../../../components/ui/field';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { useToast } from '../../../../components/ui/toast';
+import { SoonBadge } from '../../../../components/coming-soon';
 import { fmtDay } from './model';
+
+/** Shown when GET /features says agentSubmission is false. */
+export const AGENT_SOON_LINE = 'For now, you send each request yourself; we prepare it and track the reply.';
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -19,7 +23,10 @@ const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.mess
 export const AuthorizationPanel = React.forwardRef<HTMLElement, {
   auth: RemovalAuthorization;
   onChange: () => void | Promise<void>;
-}>(function AuthorizationPanel({ auth, onChange }, ref) {
+  /** Agent sending is not available in this deployment: show "Coming soon", offer no set-up.
+   *  An authorization granted earlier can still be revoked. */
+  comingSoon?: boolean;
+}>(function AuthorizationPanel({ auth, onChange, comingSoon = false }, ref) {
   const { toast } = useToast();
   const [name, setName] = React.useState(auth.authorizedName ?? '');
   const [cc, setCc] = React.useState(auth.ccClient);
@@ -55,7 +62,7 @@ export const AuthorizationPanel = React.forwardRef<HTMLElement, {
     await onChange();
   }
 
-  const showForm = !auth.authorized || editing;
+  const showForm = !comingSoon && (!auth.authorized || editing);
 
   return (
     <section ref={ref} tabIndex={-1} aria-labelledby="agent-auth-title" className="rounded-lg border border-border bg-surface-1 outline-none">
@@ -65,21 +72,28 @@ export const AuthorizationPanel = React.forwardRef<HTMLElement, {
             <h2 id="agent-auth-title" className="text-sm font-semibold text-foreground">
               Send on my behalf
             </h2>
-            {auth.authorized ? (
+            {comingSoon ? (
+              <SoonBadge />
+            ) : auth.authorized ? (
               <Badge tone="success">Authorized</Badge>
             ) : (
               <Badge tone="neutral" glyph={false}>
                 Off
               </Badge>
             )}
-            {auth.authorized && auth.ccClient && (
+            {!comingSoon && auth.authorized && auth.ccClient && (
               <Badge tone="neutral" glyph={false}>
                 You are CC&rsquo;d
               </Badge>
             )}
           </div>
           <p className="mt-0.5 text-13 text-muted-foreground">
-            {auth.authorized ? (
+            {comingSoon ? (
+              <>
+                {AGENT_SOON_LINE}
+                {auth.authorized && ' The authorization you gave earlier is not used; you can revoke it.'}
+              </>
+            ) : auth.authorized ? (
               <>
                 TwinID may send the requests you approve as authorized agent for{' '}
                 <span className="font-medium text-foreground">{auth.authorizedName}</span>
@@ -92,7 +106,12 @@ export const AuthorizationPanel = React.forwardRef<HTMLElement, {
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
-          {auth.authorized && !editing && (
+          {comingSoon && auth.authorized && (
+            <Button size="sm" variant="outline" onClick={() => setConfirmRevoke(true)}>
+              Revoke
+            </Button>
+          )}
+          {!comingSoon && auth.authorized && !editing && (
             <>
               <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
                 Edit
@@ -102,7 +121,7 @@ export const AuthorizationPanel = React.forwardRef<HTMLElement, {
               </Button>
             </>
           )}
-          {!auth.authorized && !expanded && (
+          {!comingSoon && !auth.authorized && !expanded && (
             <Button size="sm" variant="outline" onClick={() => setExpanded(true)}>
               Set up
             </Button>

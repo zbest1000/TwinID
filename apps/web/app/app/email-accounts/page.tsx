@@ -9,11 +9,14 @@ import { safeHref } from '../../../lib/utils';
 import { Alert, Button, Card, EmptyState, Field, PageHeader, buttonClasses } from '../../../components/ui';
 import { LookupRunning } from '../../../components/lookup-running';
 import { VerifyGate } from '../alerts/_components/verify-gate';
+import { ComingSoon } from '../../../components/coming-soon';
+import { useFeatures } from '../../../lib/features';
+import { LoadingRows } from '../../../components/ui/skeleton';
 import { categoryLabel, groupAccounts } from './_components/groups';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function EmailAccountsPage() {
+function EmailAccountsPageContent() {
   const { user } = useAuth();
   const [email, setEmail] = useState('');
   const [touched, setTouched] = useState(false);
@@ -243,6 +246,24 @@ export default function EmailAccountsPage() {
             </div>
           )}
         </section>
+      )}
+    </div>
+  );
+}
+
+/** Offered only when this deployment really has the capability (GET /features); otherwise "Coming soon". */
+export default function EmailAccountsPage() {
+  const { features, ready } = useFeatures();
+  if (ready && features.accountLookup) return <EmailAccountsPageContent />;
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Email accounts" description="See which online services your email address is registered with." />
+      {ready ? (
+        <ComingSoon title="Email account lookup">
+          Checking which online services your email address is registered with is not available yet. Breach checks for your email addresses still run with each scan you allow.
+        </ComingSoon>
+      ) : (
+        <LoadingRows variant="cards" rows={1} />
       )}
     </div>
   );

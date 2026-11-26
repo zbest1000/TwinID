@@ -18,3 +18,5 @@ delete process.env.BRAVE_API_KEY;
 delete process.env.HIBP_API_KEY;
 delete process.env.HOLEHE_PATH;
 delete process.env.EMAILREP_API_KEY;
+// The dev-only "Coming soon" preview turns capabilities off; smoke/seed exercise them all.
+delete process.env.FEATURES_SIMULATE_PRODUCTION;

@@ -33,6 +33,9 @@ import {
 } from '../../../components/ui';
 import { LookupRunning } from '../../../components/lookup-running';
 import { VerifyGate } from '../alerts/_components/verify-gate';
+import { ComingSoon } from '../../../components/coming-soon';
+import { useFeatures } from '../../../lib/features';
+import { LoadingRows } from '../../../components/ui/skeleton';
 import { formatUs, phoneProblem, usDigits } from './_components/phone-utils';
 
 type RemovalState = { kind: 'requested' };
@@ -46,7 +49,7 @@ const SOURCE_TYPE: Record<string, string> = {
 
 const PAGE = 10;
 
-export default function PhoneLookupPage() {
+function PhoneLookupPageContent() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [phone, setPhone] = useState('');
@@ -352,6 +355,24 @@ export default function PhoneLookupPage() {
         next="Review and send it from Actions. The site decides whether to act; we re-check the listing and show you the result."
         confirmLabel="Prepare request"
       />
+    </div>
+  );
+}
+
+/** Offered only when this deployment really has the capability (GET /features); otherwise "Coming soon". */
+export default function PhoneLookupPage() {
+  const { features, ready } = useFeatures();
+  if (ready && features.phoneLookup) return <PhoneLookupPageContent />;
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Phone lookup" description="See which data brokers and people-search sites list your number, then request removal where you choose." />
+      {ready ? (
+        <ComingSoon title="Phone lookup">
+          Checking which data brokers and people-search sites list your phone number is not available yet. Your phone numbers on Your details are still used to score scan results.
+        </ComingSoon>
+      ) : (
+        <LoadingRows variant="cards" rows={1} />
+      )}
     </div>
   );
 }

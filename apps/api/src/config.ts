@@ -35,18 +35,23 @@ function num(name: string, fallback: number): number {
 /**
  * Trust-proxy setting for Fastify. A bare `true` trusts any client-supplied
  * X-Forwarded-For, which lets a caller spoof req.ip and bypass IP-keyed rate
- * limits (audit F16). Trust only a fixed number of proxy hops in front of us:
- * default 1 in production (the load balancer), false in dev (no proxy, so the
- * socket address is authoritative). Override with TRUST_PROXY (a hop count).
+ * limits (audit F16). Trust only the proxies in front of us, by address.
+ * Fastify >= 5.12.1 ignores a numeric hop count (it fails closed, GHSA-3m5p-2c4r-xxw2),
+ * so TRUST_PROXY is a comma-separated IP/CIDR list of the load balancer(s), or a
+ * proxy-addr preset ('loopback', 'linklocal', 'uniquelocal'). Default in production:
+ * 'uniquelocal' (a private-network LB); false in dev (socket address is authoritative).
  */
-function trustProxyValue(): number | boolean {
-  const raw = process.env.TRUST_PROXY;
+function trustProxyValue(): string | boolean {
+  const raw = process.env.TRUST_PROXY?.trim();
   if (raw !== undefined && raw !== '') {
-    const n = Number(raw);
-    if (Number.isNaN(n)) throw new Error('TRUST_PROXY must be a number of proxy hops.');
-    return n;
+    if (/^\d+$/.test(raw) || raw === 'true') {
+      throw new Error(
+        'TRUST_PROXY must be the proxy IP/CIDR list (e.g. "uniquelocal" or "10.0.0.0/8"); hop counts and "true" are not supported.',
+      );
+    }
+    return raw;
   }
-  return process.env.NODE_ENV === 'production' ? 1 : false;
+  return process.env.NODE_ENV === 'production' ? 'uniquelocal' : false;
 }
 
 // Secure cookies: production defaults to secure; any internet-facing non-prod
@@ -114,6 +119,17 @@ export const config = {
     agentSubmissionEnabled: process.env.REMOVAL_AGENT_SUBMISSION_ENABLED
       ? process.env.REMOVAL_AGENT_SUBMISSION_ENABLED === 'true'
       : process.env.NODE_ENV !== 'production',
+    // True only when the flag was explicitly set to 'true' (production's only way on).
+    agentSubmissionExplicitOptIn: process.env.REMOVAL_AGENT_SUBMISSION_ENABLED === 'true',
+  },
+
+  // Capability flags (GET /features, shared/features.ts). FEATURES_SIMULATE_PRODUCTION=true
+  // is a DEV-ONLY preview: /features (and the guards that read it) report what production
+  // would offer for this config, so "Coming soon" states can be seen locally. It can only
+  // turn capabilities OFF and is ignored in production.
+  features: {
+    simulateProduction:
+      process.env.NODE_ENV !== 'production' && process.env.FEATURES_SIMULATE_PRODUCTION === 'true',
   },
 
   // CSRF defence in depth (shared/authz/plugin.ts): state-changing requests must carry

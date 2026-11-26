@@ -407,17 +407,32 @@ async function main() {
   });
   assert(res.statusCode === 200 && res.json().data.authorized === true, `authorize failed: ${res.body}`);
 
-  // Non-broker findings have no agent contact → submission is refused.
-  res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: action.id } });
-  assert(res.statusCode === 400, `non-broker submit should be 400, got ${res.statusCode}`);
-
   // Agent-assisted submission is a deployment gate (REMOVAL_AGENT_SUBMISSION_ENABLED,
   // off by default in .env.example). Exercise the full flow when it is on; when it is
-  // off, assert the gate refuses and skip the steps that need a submitted request.
+  // off, assert the gate refuses (503 feature_unavailable, as GET /features reports) and
+  // skip the steps that need a submitted request.
   const agentSubmission = config.removal.agentSubmissionEnabled;
+  res = await app.inject({ method: 'GET', url: '/features' });
+  assert(res.statusCode === 200, `GET /features failed: ${res.body}`);
+  assert(
+    res.json().data.agentSubmission === agentSubmission,
+    `/features agentSubmission should mirror the gate (${agentSubmission}), got ${res.body}`,
+  );
+
+  // Non-broker findings have no agent contact → submission is refused (by the gate first
+  // when it is off).
+  res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: action.id } });
+  assert(
+    res.statusCode === 400 || (!agentSubmission && res.statusCode === 503),
+    `non-broker submit should be refused, got ${res.statusCode}`,
+  );
+
   if (!agentSubmission) {
     res = await app.inject({ method: 'POST', url: '/removal/submit', cookies, payload: { actionId: brokerAction.id } });
-    assert(res.statusCode === 400, `submit should be refused while the gate is off, got ${res.statusCode}: ${res.body}`);
+    assert(
+      res.statusCode === 503 && res.json().error?.code === 'feature_unavailable',
+      `submit should be refused with feature_unavailable while the gate is off, got ${res.statusCode}: ${res.body}`,
+    );
     // The inbound webhook still authenticates: a wrong secret is rejected.
     res = await app.inject({
       method: 'POST',
@@ -559,6 +574,13 @@ async function main() {
   console.log('✓ guidance: content served, step completion + undo audited');
 
   // 7f. Billing — simulated upgrade completes the activation funnel (M4)
+  // Outside production the billing stub stays usable for the demo, and /features says so.
+  res = await app.inject({ method: 'GET', url: '/features' });
+  {
+    const f = res.json().data as { billing: { paidPlans: boolean; testMode: boolean }; demoData: boolean; ssnMatching: boolean };
+    assert(f.billing.paidPlans && f.billing.testMode && f.demoData && f.ssnMatching === false, `bad non-production /features: ${res.body}`);
+    assert(res.headers['cache-control'] === 'public, max-age=60', `/features should be cacheable for a minute`);
+  }
   res = await app.inject({ method: 'POST', url: '/billing/checkout', cookies });
   assert(res.statusCode === 200, `checkout failed: ${res.body}`);
   res = await app.inject({ method: 'GET', url: '/billing', cookies });

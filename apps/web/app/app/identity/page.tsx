@@ -19,6 +19,10 @@ import { NameCard } from './_components/name-card';
 import { ResumePanel } from './_components/resume-panel';
 import { LockGlyph, SignalEditor } from './_components/signal-editor';
 import { KIND_BY_KEY, SIGNAL_KINDS, type SignalKind } from './_components/signal-kinds';
+import { BetaNote } from '../../../components/coming-soon';
+
+/** Property and business record searches work, but their removal links are not yet verified. */
+const BETA_KINDS = new Set<SignalKind>(['properties', 'businesses']);
 
 const TITLE = 'Your details';
 const DESCRIPTION = 'What we search for. These details find pages about you and tell you apart from people with the same name.';
@@ -158,7 +162,8 @@ function IdentityWorkspace({ snap, onChange }: { snap: IdentitySnapshot; onChang
               // Eight tabs: on phones the row scrolls inside itself instead of wrapping into three lines.
               className="max-sm:-mx-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-1"
             />
-            <TabPanel id="signals" value={tab} active={tab} className="outline-none">
+            <TabPanel id="signals" value={tab} active={tab} className="space-y-3 outline-none">
+              {BETA_KINDS.has(kind.key) && <BetaNote />}
               <SignalEditor
                 key={kind.key}
                 kind={kind}
@@ -214,7 +219,7 @@ function PrivacyNote() {
         <li className="flex items-start gap-2">
           <Dot />
           <span>
-            Export downloads everything we hold. Account deletion is in{' '}
+            Export downloads your details, consent choices, findings and scan history. Account deletion is in{' '}
             <Link href="/app/security" className={link}>
               Security
             </Link>

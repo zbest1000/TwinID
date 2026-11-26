@@ -92,6 +92,8 @@ export interface NavItem {
   icon: NavIconName;
   /** Extra words the command palette matches on. */
   keywords?: string;
+  /** Capability (GET /features) the page needs; when it is off the item shows a "Soon" marker. */
+  feature?: 'phoneLookup' | 'accountLookup';
 }
 export interface NavGroup {
   label: string;
@@ -126,8 +128,8 @@ export function navGroupsFor(role: string): NavGroup[] {
     {
       label: 'Check',
       items: [
-        { href: '/app/phone', label: 'Phone lookup', icon: 'phone', keywords: 'number brokers' },
-        { href: '/app/email-accounts', label: 'Email accounts', icon: 'accounts', keywords: 'registered sites' },
+        { href: '/app/phone', label: 'Phone lookup', icon: 'phone', keywords: 'number brokers', feature: 'phoneLookup' },
+        { href: '/app/email-accounts', label: 'Email accounts', icon: 'accounts', keywords: 'registered sites', feature: 'accountLookup' },
         { href: '/app/password', label: 'Password checkup', icon: 'key', keywords: 'breach pwned' },
       ],
     },

@@ -10,6 +10,7 @@ import * as exposureService from '../exposure/exposure.service.js';
 import * as repo from './discovery.repo.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import { badRequest, notFound } from '../../shared/http/errors.js';
+import { requireFeature } from '../features/features.service.js';
 
 const ownershipSchema = z.object({ ownership: z.enum(['mine', 'not_mine', 'unsure', 'unreviewed']) });
 const phoneLookupSchema = z.object({
@@ -135,6 +136,8 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     '/discover/phone',
     { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (req) => {
+      // Needs a real search provider (or the demo mock outside production).
+      requireFeature('phoneLookup');
       const user = requireVerified(req);
       const { phone, attestOwnership } = parse(phoneLookupSchema, req.body);
       // Matching only understands US numbers — say so up front rather than run a
@@ -169,6 +172,9 @@ export async function registerDiscoveryRoutes(app: FastifyInstance): Promise<voi
     '/discover/email-accounts',
     { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
     async (req) => {
+      // ACCOUNT_PROVIDER=none (allowed in production) returns nothing at all, which would
+      // read as "no accounts found". Refuse plainly instead.
+      requireFeature('accountLookup');
       const user = requireVerified(req);
       const { email } = parse(emailAccountsSchema, req.body);
       const handle = await discoveryService.startEmailAccountLookup(user.id, email, requestContext(req));

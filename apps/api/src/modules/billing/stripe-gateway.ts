@@ -68,7 +68,11 @@ export function getBillingGateway(): BillingGateway {
   return gateway;
 }
 
-/** Whether we are running without a real Stripe secret (stub/simulated mode). */
+/**
+ * Whether billing is simulated (stub gateway, nothing charged). Follows the GATEWAY, not
+ * the mere presence of STRIPE_SECRET_KEY: a key with no adapter still runs the stub, and
+ * reporting `simulated: false` then would tell the UI a real payment page exists.
+ */
 export function isSimulated(): boolean {
-  return !process.env.STRIPE_SECRET_KEY;
+  return getBillingGateway().simulated;
 }

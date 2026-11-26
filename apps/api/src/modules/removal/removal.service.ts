@@ -17,6 +17,7 @@ import { generateAction } from '../actions/templates.js';
 import * as repo from './removal.repo.js';
 import { classifyBrokerReply } from './removal-status.js';
 import { loadRemovalStatus } from './removal-status.loader.js';
+import { requireFeature } from '../features/features.service.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -90,11 +91,8 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
   // user's legal agent to email a broker is disabled unless explicitly enabled for
   // this deployment (default OFF in production, pending legal sign-off). The user can
   // always send the generated template themselves.
-  if (!config.removal.agentSubmissionEnabled) {
-    throw badRequest(
-      'Agent-assisted submission is turned off for this environment. Use the generated removal template to send this request yourself.',
-    );
-  }
+  // Refused with 503 feature_unavailable (GET /features reports agentSubmission: false).
+  requireFeature('agentSubmission');
 
   const source = await discoveryRepo.sourceById(finding.sourceId);
   // Only submit where we have a verified broker opt-out contact. Non-broker findings

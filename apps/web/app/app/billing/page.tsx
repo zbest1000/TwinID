@@ -12,18 +12,35 @@ import {
   useToast,
 } from '../../../components/ui';
 import { PlanCard } from './_components/plan-card';
+import { ComingSoon } from '../../../components/coming-soon';
+import { useFeatures, type Features } from '../../../lib/features';
 import { VerifyGate } from '../alerts/_components/verify-gate';
 
 type Dialog = 'upgrade' | 'cancel' | 'concierge' | null;
 
 /** What every account can use today. Plan type does not gate any of it yet (no
- *  entitlement checks exist in the API), so the comparison must not imply otherwise. */
-const INCLUDED_TODAY = [
-  'Scans of the sources you consent to, with a confidence and risk score per result',
-  'Guided removal requests with evidence, deadlines and re-checks',
-  'Weekly monitoring, alerts and the weekly report',
-  'Phone lookup, email-account lookup and password checkup',
+ *  entitlement checks exist in the API), so the comparison must not imply otherwise.
+ *  Lookups this deployment does not have are left out rather than promised. */
+function includedToday(f: Features): string[] {
+  const checks = [f.phoneLookup && 'phone lookup', f.accountLookup && 'email-account lookup', 'password checkup'].filter(
+    (x): x is string => Boolean(x),
+  );
+  const checksLine: string = checks.length === 1 ? checks[0]! : `${checks.slice(0, -1).join(', ')} and ${checks[checks.length - 1]}`;
+  return [
+    'Scans of the sources you consent to, with a confidence and risk score per result',
+    'Guided removal requests with evidence, deadlines and re-checks',
+    'Weekly monitoring, alerts and the weekly report',
+    checksLine.charAt(0).toUpperCase() + checksLine.slice(1),
+  ];
+}
+
+/** Planned paid tiers, described only by what is real or clearly planned. */
+const PRO_PLANNED = [
+  'Everything in Free',
+  'Cancel any time on this page, in one step',
+  'Your results and history stay if you cancel',
 ];
+const CONCIERGE_PLANNED = ['A specialist works your removal requests for you', 'You still approve every request before it is sent'];
 
 function errText(e: unknown, fallback: string) {
   return e instanceof ApiError ? e.message : fallback;
@@ -32,6 +49,8 @@ function errText(e: unknown, fallback: string) {
 export default function BillingPage() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { features, ready: featuresReady } = useFeatures();
+  const paidPlans = features.billing.paidPlans;
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -111,17 +130,22 @@ export default function BillingPage() {
   }
 
   const isPaid = status?.planType === 'paid';
+  const included = includedToday(features);
   const price = status ? `$${status.priceMonthly}` : '';
   const concierge = status ? `$${status.conciergePrice}` : '';
   const simulated = status?.simulated ?? false;
   // In stub mode the portal just points back to this page, so only offer it for real billing.
-  const portalUseful = Boolean(status && !simulated && isPaid);
+  const portalUseful = Boolean(status && paidPlans && !simulated && isPaid);
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Billing"
-        description="Your plan, what it includes, and how to change it. Cancelling is one step, on this page."
+        description={
+          paidPlans || isPaid
+            ? 'Your plan, what it includes, and how to change it. Cancelling is one step, on this page.'
+            : 'Your plan and what it includes.'
+        }
         actions={
           portalUseful ? (
             <Button variant="outline" onClick={openPortal} loading={portalBusy}>
@@ -131,7 +155,7 @@ export default function BillingPage() {
         }
       />
 
-      {loading && !status ? (
+      {(loading && !status) || !featuresReady ? (
         <div className="space-y-4" aria-busy="true">
           <Skeleton className="h-24 rounded-lg" />
           <div className="grid gap-3 md:grid-cols-3">
@@ -154,9 +178,9 @@ export default function BillingPage() {
         </Alert>
       ) : status ? (
         <>
-          {simulated && (
-            <Alert tone="info" title="Test mode: no payments are taken">
-              No payment processor is connected in this environment. Upgrading or adding Concierge changes your account
+          {paidPlans && simulated && (
+            <Alert tone="info" title="Test-mode demo: no payments are taken">
+              This is a demo environment with no payment processor. Upgrading or adding Concierge changes your account
               right away, and no card is charged.
             </Alert>
           )}
@@ -186,11 +210,12 @@ export default function BillingPage() {
               <Button variant="outline" onClick={() => setDialog('cancel')}>
                 Cancel Pro
               </Button>
-            ) : (
+            ) : paidPlans ? (
               <Button onClick={() => setDialog('upgrade')}>Upgrade to Pro</Button>
-            )}
+            ) : null}
           </section>
 
+          {paidPlans ? (
           <section aria-labelledby="plans-title" className="space-y-3">
             <div>
               <h2 id="plans-title" className="text-sm font-semibold text-foreground">
@@ -209,7 +234,7 @@ export default function BillingPage() {
                 cadence="forever"
                 current={!isPaid}
                 summary="Every feature TwinID has today."
-                points={INCLUDED_TODAY}
+                points={included}
                 action={
                   isPaid ? (
                     <Button variant="ghost" className="w-full" onClick={() => setDialog('cancel')}>
@@ -267,6 +292,44 @@ export default function BillingPage() {
               />
             </div>
           </section>
+          ) : (
+            <section aria-labelledby="plans-title" className="space-y-3">
+              <div>
+                <h2 id="plans-title" className="text-sm font-semibold text-foreground">
+                  Plans
+                </h2>
+                <p className="mt-0.5 text-13 text-muted-foreground">
+                  Paid plans are not available yet. Everything TwinID does today is on Free, and nothing here asks for a
+                  payment.
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                <PlanCard
+                  name="Free"
+                  price="$0"
+                  cadence="forever"
+                  current={!isPaid}
+                  summary="Every feature TwinID has today."
+                  points={included}
+                  action={
+                    isPaid ? (
+                      <Button variant="ghost" className="w-full" onClick={() => setDialog('cancel')}>
+                        Switch to Free
+                      </Button>
+                    ) : (
+                      <p className="text-center text-13 text-muted-foreground">You are on this plan</p>
+                    )
+                  }
+                />
+                <ComingSoon title="Pro" headingLevel={3} includes={PRO_PLANNED}>
+                  A monthly plan. We will show the price here before it is offered; nothing you use today moves off Free.
+                </ComingSoon>
+                <ComingSoon title="Concierge" headingLevel={3} includes={CONCIERGE_PLANNED}>
+                  An optional add-on for people who want help working their removal requests.
+                </ComingSoon>
+              </div>
+            </section>
+          )}
 
           {isPaid && (
             <section aria-label="Payment details" className="rounded-lg border border-border bg-surface-1 px-4 py-3.5">
@@ -283,6 +346,7 @@ export default function BillingPage() {
 
       {status && (
         <>
+          {paidPlans && (
           <ConfirmDialog
             open={dialog === 'upgrade'}
             onClose={() => setDialog(null)}
@@ -302,6 +366,7 @@ export default function BillingPage() {
             next={simulated ? 'Your plan shows as Pro straight away.' : 'After paying you come back here and your plan shows as Pro.'}
             confirmLabel={simulated ? 'Upgrade to Pro' : 'Continue to payment'}
           />
+          )}
           <ConfirmDialog
             open={dialog === 'cancel'}
             onClose={() => setDialog(null)}
@@ -322,6 +387,7 @@ export default function BillingPage() {
             confirmLabel="Cancel Pro"
             cancelLabel="Keep Pro"
           />
+          {paidPlans && (
           <ConfirmDialog
             open={dialog === 'concierge'}
             onClose={() => setDialog(null)}
@@ -341,6 +407,7 @@ export default function BillingPage() {
             next="Your account shows Concierge as added. Nothing else in the app changes."
             confirmLabel={simulated ? 'Add Concierge' : `Pay ${concierge}`}
           />
+          )}
         </>
       )}
     </div>

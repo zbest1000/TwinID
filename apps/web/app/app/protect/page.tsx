@@ -25,6 +25,10 @@ import {
 } from '../../../components/ui';
 import { VerifyGate } from '../alerts/_components/verify-gate';
 import { TOPIC_META, stepsDoneText } from './_components/topics';
+import { BetaBadge, BETA_RECORDS_LINE, ComingSoon } from '../../../components/coming-soon';
+
+/** Property and business record sources: working, but removal links are not yet verified. */
+const BETA_TOPICS = new Set<GuidanceTopic>(['property-records', 'business-records']);
 
 const TITLE = 'Protection plans';
 const DESCRIPTION =
@@ -138,6 +142,20 @@ export default function ProtectPage() {
           ))}
         </ul>
       )}
+
+      {/* Not built: no sign-up form, no SSN input. */}
+      <ComingSoon
+        title="Social Security number exposure matching"
+        action={
+          <Link href="/app/protect/government-id" className={buttonClasses('outline', 'sm')}>
+            Open the government ID plan
+          </Link>
+        }
+      >
+        It will check whether your Social Security number appears in breach data, without TwinID storing the number.
+        Today, TwinID flags breaches that reported including government ID numbers, and the government ID plan shows
+        what you can do.
+      </ComingSoon>
     </div>
   );
 }
@@ -158,6 +176,7 @@ function PlanCard({
     <Card className="flex h-full flex-col p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="label-caps">{TOPIC_META[plan.topic]?.short ?? 'Plan'}</span>
+        {BETA_TOPICS.has(plan.topic) && <BetaBadge />}
         {reason && (
           <Badge tone="primary" glyph={false}>
             <span aria-hidden className="mr-1">●</span>
@@ -171,6 +190,7 @@ function PlanCard({
         </Link>
       </h2>
       {reason && <p className="mt-1 text-13 font-medium text-foreground">{reason}</p>}
+      {BETA_TOPICS.has(plan.topic) && <p className="mt-1 text-xs text-subtle-foreground">{BETA_RECORDS_LINE}</p>}
       <p className="mt-1.5 line-clamp-4 text-13 text-muted-foreground">{plan.summary}</p>
       <div className="mt-auto space-y-3 pt-4">
         {progress ? (

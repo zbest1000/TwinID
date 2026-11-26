@@ -4,7 +4,7 @@
 #   quality      — typecheck, unit tests, Next.js production build
 #   integration  — real Postgres (pgvector), migration drift check, migrate, seed,
 #                  DB-backed tests, M1–M4 end-to-end smoke (mock providers, inline jobs)
-#   security     — pnpm audit report (non-blocking for now, see the job comment)
+#   security     — pnpm audit gate: fails on high/critical advisories in production deps
 #
 # Toolchain: Node 24 (repo runs 24.x; engines floor is >=20), pnpm 9 via the
 # `packageManager` field in package.json (pnpm/action-setup reads it — do not
@@ -139,7 +139,7 @@ jobs:
         run: pnpm --filter @twinid/api smoke
 
   security:
-    name: Dependency audit (report-only)
+    name: Dependency audit (prod, high+)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -154,12 +154,20 @@ jobs:
         with:
           node-version: 24
 
-      - name: pnpm audit (production deps, high+)
-        # NON-BLOCKING for now (audit F19): on 2026-11-25 `pnpm audit --prod`
-        # reported 3 critical / 36 high advisories, so a hard gate would red every
-        # run until the upgrades land.
+      - name: pnpm audit (production deps, high+) — BLOCKING
+        # Required gate (audit F19): fails on any high/critical advisory in
+        # production dependencies (dependencies + optionalDependencies of every
+        # workspace). Dev-only advisories are shown by the next step, not gated.
         #
-        # TODO(F19): remove `continue-on-error` and make this a required check
-        # as soon as the Next/Fastify/Drizzle upgrades land.
-        continue-on-error: true
+        # Accepted advisories: pnpm 9.0.0 has no `pnpm audit --ignore` flag, so
+        # the allowlist is `pnpm.auditConfig.ignoreCves` in the root package.json.
+        # Every entry there MUST be explained (advisory, reason, removal
+        # condition) in docs/DEPENDENCY_NOTES.md in the same PR. Never add
+        # `continue-on-error` back to get a red run through; fix or document.
         run: pnpm audit --prod --audit-level high
+
+      - name: pnpm audit (all deps, report-only)
+        # Visibility for dev-only advisories (test runners, build tooling).
+        if: always()
+        continue-on-error: true
+        run: pnpm audit --audit-level moderate

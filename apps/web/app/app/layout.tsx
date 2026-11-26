@@ -17,6 +17,7 @@ import { ApiError, authApi, monitoringApi, type MonitoringRule } from '../../lib
 import { setThemePreference, useTheme } from '../../lib/theme';
 import { useDialog } from '../../lib/use-dialog';
 import { cn } from '../../lib/utils';
+import { useFeatures } from '../../lib/features';
 
 function useSignOut() {
   const router = useRouter();
@@ -150,6 +151,9 @@ function SidebarNav({
   const { user } = useAuth();
   const pathname = usePathname();
   const groups = navGroupsFor(user.role);
+  const { features, ready } = useFeatures();
+  // "Soon" only once we know: a marker must never flash on for a capability that exists.
+  const soon = (f?: 'phoneLookup' | 'accountLookup') => Boolean(f && ready && !features[f]);
 
   return (
     <div className="flex h-full flex-col gap-3 px-2.5 py-3.5">
@@ -199,12 +203,15 @@ function SidebarNav({
             <ul aria-labelledby={`nav-g-${gi}`} className="space-y-0.5">
               {g.items.map((item) => {
                 const active = isNavActive(pathname, item.href);
+                const isSoon = soon(item.feature);
+                const soonId = `nav-soon-${item.href.replace(/\W+/g, '-')}${onClose ? '-m' : ''}`;
                 return (
                   <li key={item.href}>
                     <Link
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={active ? 'page' : undefined}
+                      aria-describedby={isSoon ? soonId : undefined}
                       className={cn(
                         'flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-md px-2 text-sm transition-colors duration-150 ease-out max-lg:h-11',
                         active
@@ -216,6 +223,16 @@ function SidebarNav({
                         <NavIcon name={item.icon} />
                       </span>
                       {item.label}
+                      {isSoon && (
+                        <>
+                          <span aria-hidden className="ml-auto rounded-full border border-border px-1.5 text-2xs leading-4 text-subtle-foreground">
+                            Soon
+                          </span>
+                          <span id={soonId} className="sr-only">
+                            Coming soon
+                          </span>
+                        </>
+                      )}
                     </Link>
                   </li>
                 );
@@ -277,6 +294,47 @@ function MonitoringStatus() {
   );
 }
 
+const DEMO_DISMISS_KEY = 'twinid.demoBanner.dismissed';
+
+/**
+ * Demo mode: GET /features says results come from example data providers (dev/demo
+ * deployments only — production refuses to start on them). Dismissible per session.
+ */
+function DemoBanner() {
+  const { features, ready } = useFeatures();
+  const [dismissed, setDismissed] = useState(true);
+  useEffect(() => {
+    try {
+      setDismissed(window.sessionStorage.getItem(DEMO_DISMISS_KEY) === '1');
+    } catch {
+      setDismissed(false);
+    }
+  }, []);
+  if (!ready || !features.demoData || dismissed) return null;
+  return (
+    <div role="note" className="mb-5 flex items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-1.5 text-13 text-muted-foreground">
+      <p className="min-w-0">
+        <span className="font-medium text-foreground">Demo mode:</span> results are examples, not real searches.
+      </p>
+      <button
+        type="button"
+        aria-label="Dismiss demo mode notice"
+        onClick={() => {
+          setDismissed(true);
+          try {
+            window.sessionStorage.setItem(DEMO_DISMISS_KEY, '1');
+          } catch {
+            /* storage blocked: hidden for this page view only */
+          }
+        }}
+        className="hit-44 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-surface-3 hover:text-foreground"
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
 /** Unverified-email banner with a real resend action and honest feedback. */
 function VerifyEmailBanner() {
   const { user, refresh } = useAuth();
@@ -332,6 +390,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { preference } = useTheme();
   const { signOut } = useSignOut();
+  const { features, ready: featuresReady } = useFeatures();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [keyHint, setKeyHint] = useState('⌘K');
@@ -370,7 +429,11 @@ function Shell({ children }: { children: React.ReactNode }) {
         label: item.label,
         keywords: `${item.keywords ?? ''} ${g.label}`,
         icon: <NavIcon name={item.icon} />,
-        hint: isNavActive(pathname, item.href) ? 'You are here' : undefined,
+        hint: isNavActive(pathname, item.href)
+          ? 'You are here'
+          : item.feature && featuresReady && !features[item.feature]
+            ? 'Coming soon'
+            : undefined,
         run: () => router.push(item.href),
       })),
     );
@@ -389,7 +452,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       ...themes,
       { id: 'act:signout', group: 'Account', label: 'Sign out', keywords: 'log out logout', run: () => void signOut() },
     ];
-  }, [user.role, pathname, preference, router, signOut]);
+  }, [user.role, pathname, preference, router, signOut, features, featuresReady]);
 
   const dynamicCommands = useCallback(
     (q: string): Command[] => [
@@ -469,6 +532,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
         <main id="main" tabIndex={-1} className="flex-1 outline-none">
           <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 lg:py-6">
+            <DemoBanner />
             {!user.emailVerified && <VerifyEmailBanner />}
             {children}
           </div>

@@ -18,6 +18,8 @@ import { Alert } from '../../../../components/ui/alert';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { Skeleton } from '../../../../components/ui/skeleton';
 import { useToast } from '../../../../components/ui/toast';
+import { SoonBadge } from '../../../../components/coming-soon';
+import { AGENT_SOON_LINE } from './authorization-panel';
 import { safeHref } from '../../../../lib/utils';
 import { ActionStatus, statusMeta } from './action-status';
 import { DeadlineClock } from './action-row';
@@ -40,7 +42,8 @@ import {
 const SENT_STATES = new Set(['submitting', 'submitted', 'awaiting_response', 'responded', 'rejected']);
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 /** The server's safe-by-default gate for agent sending (removal.service.ts). */
-export const isAgentOffError = (e: unknown) => e instanceof ApiError && /turned off/i.test(e.message);
+export const isAgentOffError = (e: unknown) =>
+  e instanceof ApiError && (e.code === 'feature_unavailable' || /turned off/i.test(e.message));
 
 export function ActionDrawer({
   action,
@@ -176,7 +179,7 @@ export function ActionDrawer({
     } catch (e) {
       if (isAgentOffError(e)) {
         onAgentUnavailable();
-        toast({ tone: 'info', title: 'Sending on your behalf is unavailable here', description: 'Nothing was sent. Use the request template to send it yourself.' });
+        toast({ tone: 'info', title: 'Sending on your behalf is coming soon', description: 'Nothing was sent. Use the request template to send it yourself.' });
         return;
       }
       throw new Error(errMsg(e, 'The request was not sent. Try again.'));
@@ -301,7 +304,7 @@ export function ActionDrawer({
               ) : (
                 <p>The request {sent ? 'named' : 'names'} you and the listing it refers to. Nothing else from your profile.</p>
               )}
-              {canAgentSend && authorized && (
+              {canAgentSend && authorized && !agentUnavailable && (
                 <p>
                   If TwinID sends it, the email is signed as your authorized agent (
                   <span className="text-foreground">{auth?.authorizedName}</span>) and shares your name and the listing
@@ -311,9 +314,11 @@ export function ActionDrawer({
               <p className="text-xs text-subtle-foreground">We cannot promise the broker complies. We check the page ourselves and show you the result.</p>
             </div>
             {canAgentSend && agentUnavailable && (
-              <Alert tone="info" title="Sending on your behalf is unavailable here">
-                Agent sending is turned off for this environment. Copy the request below, send it yourself, then tick the steps.
-              </Alert>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border px-3 py-2 text-13 text-muted-foreground">
+                <span className="font-medium text-foreground">Send on my behalf</span>
+                <SoonBadge />
+                <span className="basis-full">{AGENT_SOON_LINE} Copy the request below, send it, then tick the steps.</span>
+              </div>
             )}
             {canAgentSend && !authorized && !agentUnavailable && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
@@ -377,7 +382,7 @@ export function ActionDrawer({
         consequence={`Marks the request as ready. Nothing is sent to ${broker} yet.`}
         reversibility={{ reversible: false, text: 'Approval cannot be withdrawn, but it sends nothing by itself. You decide when, and whether, to send.' }}
         next={
-          authorized
+          authorized && !agentUnavailable
             ? 'Send it yourself with the template, or choose Send on my behalf. The 45-day clock starts when it is sent.'
             : 'Send it yourself with the template and tick the steps. The 45-day clock starts when it is sent.'
         }

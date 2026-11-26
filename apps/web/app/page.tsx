@@ -11,18 +11,16 @@ import { TwinHero } from './_components/twin-hero';
 import band from '../components/dark-band.module.css';
 import styles from './_components/landing.module.css';
 import { EvidenceIllustration } from './_components/evidence-illustration';
+import { ComingSoonList, PricingPlans } from './_components/pricing-plans';
 import { cn } from '../lib/utils';
 
 /*
  * Facts below are read from the product, not marketing numbers:
  * - 35 brokers: the curated registry in packages/db/src/seed/brokers.ts.
- * - Prices: apps/api/src/modules/billing/stripe-gateway.ts (PRICE_MONTHLY, CONCIERGE_PRICE),
- *   features: the Free/Pro matrix on app/app/billing/page.tsx.
+ * - Pricing + "Coming soon": app/_components/pricing-plans.tsx reads GET /features on the
+ *   client; the static render shows paid tiers as "Coming soon" with no prices.
  * - Weekly monitoring: monitoring.repo.ts ('weekly_rescan'); audit chain: shared/audit.
  */
-const PRICE_MONTHLY = '14.99';
-const CONCIERGE_PRICE = '199';
-
 const FACTS: Array<{ value: string; label: string }> = [
   { value: '35', label: 'data brokers in our registry, each with its own opt-out path' },
   { value: '45 days', label: 'the response deadline we track on every request you send' },
@@ -231,49 +229,6 @@ const WILL_NOT: Array<{ title: string; body: string }> = [
   { title: 'No selling your data', body: 'Not to brokers, advertisers or anyone else. Not anonymised, not aggregated.' },
   { title: 'No guarantee of removal', body: 'Sites decide. We send the request, track it, and show you what actually happened.' },
 ];
-
-/* ── Pricing ──────────────────────────────────────────────────────────────── */
-
-const PLANS: Array<{ name: string; price: string; cadence: string; blurb: string; features: string[]; cta: { label: string; href: string } }> = [
-  {
-    name: 'Free',
-    price: '$0',
-    cadence: '',
-    blurb: 'See what is out there and sort what is really you.',
-    features: ['One-time exposure scan', 'Identity profile and consent controls'],
-    cta: { label: 'Create a free account', href: '/register' },
-  },
-  {
-    name: 'Pro',
-    price: `$${PRICE_MONTHLY}`,
-    cadence: '/month',
-    blurb: 'Act on what you find and keep watching.',
-    features: [
-      'Everything in Free',
-      'Continuous monitoring and re-scans',
-      'Guided removal workflows',
-      'Priority findings triage',
-      'Exportable exposure reports',
-    ],
-    cta: { label: 'Start free, upgrade later', href: '/register' },
-  },
-  {
-    name: 'Concierge',
-    price: `$${CONCIERGE_PRICE}`,
-    cadence: 'one-time add-on',
-    blurb: 'A specialist works your removal requests for you.',
-    features: ['Added from Billing at any time', 'You still approve what is sent'],
-    cta: { label: 'See it in the demo', href: '/login' },
-  },
-];
-
-function Check({ className }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className={cn('mt-0.5 shrink-0', className)}>
-      <path d="M3 8.4l3.2 3.2L13 4.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 /* ── Meet your digital twin ───────────────────────────────────────────────── */
 
@@ -510,48 +465,20 @@ export default function Home() {
         {/* Pricing */}
         <section id="pricing" aria-labelledby="pricing-title" className="scroll-mt-16 border-b border-border">
           <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-24">
+            <PricingPlans />
+          </div>
+        </section>
+
+        {/* Coming soon: honest, one line each, no dates, no sign-up capture. */}
+        <section id="coming-soon" aria-labelledby="soon-title" className="scroll-mt-16 border-b border-border bg-surface-1">
+          <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 sm:px-6 md:py-24 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
             <SectionHeading
-              id="pricing-title"
-              eyebrow="Pricing"
-              title="Looking is free. Acting is a plan."
-              lead="Cancel from Billing at any time, as easily as you signed up."
+              id="soon-title"
+              eyebrow="Coming soon"
+              title="Not ready yet, so not offered yet."
+              lead="We launch with what works. These are on the way, and we will not take money or promise anything for them until they are real."
             />
-            <div className="mt-12 grid gap-4 lg:grid-cols-3">
-              {PLANS.map((plan) => (
-                <div
-                  key={plan.name}
-                  className={cn(
-                    'flex min-w-0 flex-col rounded-xl border p-6',
-                    plan.name === 'Pro' ? 'border-control bg-surface-2' : 'border-border bg-surface-1',
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
-                    {plan.name === 'Concierge' && <span className="text-xs text-subtle-foreground">Add-on</span>}
-                  </div>
-                  <p className="mt-4 flex items-baseline gap-1.5">
-                    <span className="font-mono text-[28px] font-medium leading-[34px] tracking-tight text-foreground">
-                      {plan.price}
-                    </span>
-                    {plan.cadence && <span className="text-13 text-muted-foreground">{plan.cadence}</span>}
-                  </p>
-                  <p className="mt-2 text-sm text-muted-foreground">{plan.blurb}</p>
-                  <ul className="mt-6 space-y-2.5 border-t border-border pt-5">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex items-start gap-2.5 text-sm text-foreground">
-                        <Check className="text-muted-foreground" />
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-auto pt-7">
-                    <Link href={plan.cta.href} className={buttonClasses('outline', 'lg', 'w-full')}>
-                      {plan.cta.label}
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <ComingSoonList />
           </div>
         </section>
 
@@ -615,6 +542,9 @@ export default function Home() {
                 <li><a href="#principles" className="text-muted-foreground hover:text-foreground">Principles</a></li>
                 <li><Link href="/reset-password" className="text-muted-foreground hover:text-foreground">Reset password</Link></li>
                 <li><a href="#pricing" className="text-muted-foreground hover:text-foreground">Pricing</a></li>
+                <li><Link href="/security" className="text-muted-foreground hover:text-foreground">Security</Link></li>
+                <li><Link href="/privacy" className="text-muted-foreground hover:text-foreground">Privacy Policy</Link></li>
+                <li><Link href="/terms" className="text-muted-foreground hover:text-foreground">Terms of Service</Link></li>
               </ul>
             </nav>
             <div className="space-y-2">
