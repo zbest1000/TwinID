@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsc",
+    "build": "tsc --noEmit && node scripts/build.mjs",
     "start": "node dist/main.js",
     "worker": "tsx src/worker.ts",
     "worker:start": "node dist/worker.js",
@@ -41,6 +41,7 @@
   },
   "devDependencies": {
     "@types/pdf-parse": "^1.1.5",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^5.5.0",
     "vitest": "^4.1.12"

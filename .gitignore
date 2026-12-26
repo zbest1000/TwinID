@@ -12,3 +12,8 @@ coverage/
 *.tsbuildinfo
 .qa-screens/
 .claude/
+
+# Copied next to the API bundle by apps/api/scripts/build.mjs
+apps/api/seed/
+# Local test stack secrets (created by scripts/local-up)
+.env.local

@@ -70,6 +70,23 @@ infra/            docker-compose: Postgres 16 + pgvector (host port 5433), Redis
 - **Guardrails** (`apps/api/src/shared/guardrails.ts`) — the §3 hard prohibitions in
   code. A `GuardrailViolation` means STOP, not work around.
 
+## Try it on your own computer (real searches)
+
+With Docker Desktop installed, one command starts a complete test copy on your machine:
+
+```bash
+./scripts/local-up.sh        # macOS / Linux
+./scripts/local-up.ps1       # Windows PowerShell
+```
+
+Then open http://localhost:3000 and create an account. This stack uses keyless real data
+sources (DuckDuckGo web search, LeakCheck and the Have I Been Pwned breach catalogue,
+EmailRep), sends no email (your address is marked verified at sign-up), and keeps its data
+in a local Docker volume. It is for hands-on testing, not production: see
+`docker-compose.local.yml` for exactly what it runs and how to wipe it. Keyless web search
+is rate-limited; if a scan reports that the search provider blocked it, wait a few minutes
+or add a Brave or SerpAPI key to `.env.local` (`SEARCH_PROVIDER=brave`, `BRAVE_API_KEY=…`).
+
 ## Getting started
 
 Needs Node ≥ 20 (images use 24), pnpm 9, Docker. Postgres **must have pgvector**

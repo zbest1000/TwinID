@@ -81,6 +81,12 @@ export async function register(
   await repo.createEmailVerificationToken(user.id, rawToken, expiresAt);
   await getEmailProvider().send(verificationEmail(user.email, rawToken));
 
+  // Local test stacks have no real mail delivery, so nobody could click the link.
+  // Never honoured in production: there the flag is ignored.
+  if (!config.isProd && process.env.LOCAL_AUTO_VERIFY_EMAIL === 'true') {
+    await repo.markEmailVerified(user.id);
+  }
+
   const session = await createSession(user.id, ctx);
 
   await writeAudit({

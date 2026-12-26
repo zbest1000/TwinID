@@ -8,15 +8,12 @@
 #
 #   docker build -f apps/api/Dockerfile -t twinid-api .
 #
-# Runtime layout note: @twinid/db and @twinid/shared are consumed as
-# TypeScript sources (their package.json "main" points at src/index.ts, and
-# neither ships a build for consumers). `node dist/main.js` works because
-# Node 24 type-strips .ts files, and pnpm links workspace packages by symlink
-# so their real paths sit OUTSIDE node_modules (Node refuses to type-strip
-# inside node_modules). Two consequences:
-#   1. The base image must stay on Node >= 24 (do not downgrade to 20/22).
-#   2. The runtime stage must preserve the workspace layout (root
-#      node_modules + packages/* sources), NOT a flattened `pnpm deploy` copy.
+# Runtime layout note: the API build (apps/api/scripts/build.mjs) BUNDLES the
+# workspace packages (@twinid/db, @twinid/shared, @twinid/jobs) into dist/, so the
+# runtime needs only dist/, the broker-directory data file in seed/, and the API's
+# own production node_modules. (Those packages are TypeScript sources with `.js`
+# import specifiers, which plain `node` cannot resolve — do not go back to loading
+# them from source at runtime.)
 #
 # Debian slim (not alpine) so argon2's glibc N-API prebuild is used as-is.
 # ============================================================================
@@ -53,8 +50,8 @@ COPY packages/shared packages/shared
 COPY packages/jobs packages/jobs
 COPY apps/api apps/api
 
-# db first (mirrors `pnpm -r build` topological order), then the api → dist.
-RUN pnpm --filter @twinid/db build && pnpm --filter @twinid/api build
+# Typecheck + bundle the API (workspace packages are inlined into dist/).
+RUN pnpm --filter @twinid/api build
 
 # ----------------------------------------------------------------------------
 # Stage: prod-deps — clean production-only node_modules for the runtime
@@ -83,12 +80,9 @@ WORKDIR /app
 
 # Workspace skeleton + prod node_modules (symlink layout preserved by COPY).
 COPY --from=prod-deps --chown=node:node /app ./
-# Workspace deps run from TypeScript source at runtime (see header note).
-COPY --from=build --chown=node:node /app/packages/db/src packages/db/src
-COPY --from=build --chown=node:node /app/packages/shared/src packages/shared/src
-COPY --from=build --chown=node:node /app/packages/jobs/src packages/jobs/src
-# The compiled API.
+# The bundled API (workspace packages inlined) and the data file it reads.
 COPY --from=build --chown=node:node /app/apps/api/dist apps/api/dist
+COPY --from=build --chown=node:node /app/apps/api/seed apps/api/seed
 
 # cwd matters: the api loads dotenv relative to cwd. No .env ships in the
 # image (.dockerignore) — in production ALL config comes from the environment
