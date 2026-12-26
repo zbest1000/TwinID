@@ -56,6 +56,12 @@ export const NAV_ICONS = {
     </>
   ),
   labeling: <path d="M3 4h8l9 9-7 7-9-9zM7.5 8.5h.01" />,
+  brokers: (
+    <>
+      <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H19v13H5.5A1.5 1.5 0 0 0 4 18.5z" />
+      <path d="M4 18.5A1.5 1.5 0 0 0 5.5 20H19v-3M8 8.5h7M8 12h4" />
+    </>
+  ),
   admin: (
     <>
       <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
@@ -120,6 +126,12 @@ export function navGroupsFor(role: string): NavGroup[] {
           label: 'Protection plans',
           icon: 'protect',
           keywords: 'ssn social security tax irs identity theft government id property business credit freeze guidance',
+        },
+        {
+          href: '/app/brokers',
+          label: 'Brokers',
+          icon: 'brokers',
+          keywords: 'data broker directory opt out contact who to contact people search removal link',
         },
         { href: '/app/alerts', label: 'Alerts', icon: 'alerts', keywords: 'monitoring notifications' },
         { href: '/app/reports', label: 'Reports', icon: 'reports', keywords: 'export pdf summary' },

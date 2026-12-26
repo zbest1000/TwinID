@@ -1,73 +1,56 @@
-import { and, eq, isNull } from 'drizzle-orm';
-import { db, schema } from '../index.js';
+import { db, directory, schema } from '../index.js';
 
 /**
- * Seeds the source registry with a curated US data-broker opt-out directory (35,
- * modeled on public directories like DeleteMe's) plus the non-broker source-type
- * rows. These 35 carry hand-verified, self-serve opt-out URLs for the best-known
- * people-search brokers.
+ * Fills the broker directory (`source_registry`) for a new environment, offline:
+ *   1. the curated set below — 35 well-known people-search sites and data companies, and
+ *      15 property / business record sources. These are the sources scans query;
+ *   2. the committed facts-only workbook snapshot — another ~150 brokers with "how to opt
+ *      out" details, not scanned by default.
+ * Idempotent, and safe on a live database: it fills gaps and refreshes values this list
+ * supplied earlier, and never touches a field a staff member edited or verified.
  *
- * For REAL breadth, run `import-registry-brokers.ts`, which loads the official
- * California DELETE Act registry (500+ registered brokers with state-recorded
- * websites, privacy-contact emails, and CCPA deletion URLs). It enriches these
- * curated rows in place rather than duplicating them.
- *
- * URLs and opt-out paths change frequently; verify each before relying on it.
- * This list is a starting point, not legal or operational advice.
+ * Other loaders: `import-workbook-brokers.ts` (live page) and
+ * `import-registry-brokers.ts` (the California data broker registry, 500+ companies).
+ * Opt-out links change often, so every record starts as "unverified" until a person or a
+ * real removal confirms it (docs/BROKER_DIRECTORY.md).
  */
-// Curated US data-broker opt-out directory. Modeled on public opt-out directories
-// (e.g. the DeleteMe Data Broker Opt-Out Directory, which maps 750+ brokers): each
-// entry is a broker + its self-serve removal URL so the action workflow can generate
-// exact, broker-specific instructions. This is a high-value subset; the registry is
-// meant to grow toward full directory coverage. URLs change — verify before relying.
 const brokers = [
-  { sourceName: 'Spokeo', optOutUrl: 'https://www.spokeo.com/optout' },
-  { sourceName: 'Whitepages', optOutUrl: 'https://www.whitepages.com/suppression-requests' },
-  { sourceName: 'BeenVerified', optOutUrl: 'https://www.beenverified.com/app/optout/search' },
-  { sourceName: 'Intelius', optOutUrl: 'https://www.intelius.com/opt-out' },
-  { sourceName: 'TruePeopleSearch', optOutUrl: 'https://www.truepeoplesearch.com/removal' },
-  { sourceName: 'PeopleFinders', optOutUrl: 'https://www.peoplefinders.com/opt-out' },
-  { sourceName: 'Radaris', optOutUrl: 'https://radaris.com/page/how-to-remove' },
-  { sourceName: 'MyLife', optOutUrl: 'https://www.mylife.com/ccpa/index.pubview' },
-  { sourceName: 'PeekYou', optOutUrl: 'https://www.peekyou.com/about/contact/optout/' },
-  { sourceName: 'US Search', optOutUrl: 'https://www.ussearch.com/opt-out/' },
-  { sourceName: 'FastPeopleSearch', optOutUrl: 'https://www.fastpeoplesearch.com/removal' },
-  { sourceName: 'InstantCheckmate', optOutUrl: 'https://www.instantcheckmate.com/opt-out/' },
-  { sourceName: 'TruthFinder', optOutUrl: 'https://www.truthfinder.com/opt-out/' },
-  { sourceName: 'PublicDataUSA', optOutUrl: 'https://publicdatausa.com/remove.php' },
-  { sourceName: 'Nuwber', optOutUrl: 'https://nuwber.com/removal/link' },
-  { sourceName: 'ThatsThem', optOutUrl: 'https://thatsthem.com/optout' },
-  { sourceName: 'FamilyTreeNow', optOutUrl: 'https://www.familytreenow.com/optout' },
-  { sourceName: 'SmartBackgroundChecks', optOutUrl: 'https://www.smartbackgroundchecks.com/optout' },
-  { sourceName: 'AdvancedBackgroundChecks', optOutUrl: 'https://www.advancedbackgroundchecks.com/removal' },
-  { sourceName: 'SearchPeopleFree', optOutUrl: 'https://www.searchpeoplefree.com/opt-out' },
-  { sourceName: 'USPhoneBook', optOutUrl: 'https://www.usphonebook.com/opt-out' },
-  { sourceName: 'ClustrMaps', optOutUrl: 'https://clustrmaps.com/bl/opt-out' },
-  { sourceName: 'CheckPeople', optOutUrl: 'https://www.checkpeople.com/opt-out' },
-  { sourceName: 'PeopleSmart', optOutUrl: 'https://www.peoplesmart.com/optout-signup' },
-  { sourceName: 'Addresses.com', optOutUrl: 'https://www.addresses.com/optout.php' },
-  { sourceName: 'Zabasearch', optOutUrl: 'https://www.zabasearch.com/block_records/' },
-  { sourceName: 'Pipl', optOutUrl: 'https://pipl.com/personal-information-removal-request' },
-  { sourceName: 'LexisNexis', optOutUrl: 'https://optout.lexisnexis.com/' },
-  { sourceName: 'Acxiom', optOutUrl: 'https://isapps.acxiom.com/optout/optout.aspx' },
-  { sourceName: 'Epsilon', optOutUrl: 'https://www.epsilon.com/us/consumer-information/privacy-and-data' },
-  { sourceName: 'Oracle Data Cloud', optOutUrl: 'https://datacloudoptout.oracle.com/' },
-  { sourceName: 'PeopleConnect', optOutUrl: 'https://www.peopleconnect.us/optout/' },
-  { sourceName: 'Verecor', optOutUrl: 'https://verecor.com/optout' },
-  { sourceName: 'GoLookUp', optOutUrl: 'https://golookup.com/optout' },
-  { sourceName: 'Dataveria', optOutUrl: 'https://dataveria.com/ng/control/privacy' },
+  { sourceName: 'Spokeo', baseUrl: 'https://www.spokeo.com', optOutUrl: 'https://www.spokeo.com/optout' },
+  { sourceName: 'Whitepages', baseUrl: 'https://www.whitepages.com', optOutUrl: 'https://www.whitepages.com/suppression-requests' },
+  { sourceName: 'BeenVerified', baseUrl: 'https://www.beenverified.com', optOutUrl: 'https://www.beenverified.com/app/optout/search' },
+  { sourceName: 'Intelius', baseUrl: 'https://www.intelius.com', optOutUrl: 'https://www.intelius.com/opt-out' },
+  { sourceName: 'TruePeopleSearch', baseUrl: 'https://www.truepeoplesearch.com', optOutUrl: 'https://www.truepeoplesearch.com/removal' },
+  { sourceName: 'PeopleFinders', baseUrl: 'https://www.peoplefinders.com', optOutUrl: 'https://www.peoplefinders.com/opt-out' },
+  { sourceName: 'Radaris', baseUrl: 'https://radaris.com', optOutUrl: 'https://radaris.com/page/how-to-remove' },
+  { sourceName: 'MyLife', baseUrl: 'https://www.mylife.com', optOutUrl: 'https://www.mylife.com/ccpa/index.pubview' },
+  { sourceName: 'PeekYou', baseUrl: 'https://www.peekyou.com', optOutUrl: 'https://www.peekyou.com/about/contact/optout/' },
+  { sourceName: 'US Search', baseUrl: 'https://www.ussearch.com', optOutUrl: 'https://www.ussearch.com/opt-out/' },
+  { sourceName: 'FastPeopleSearch', baseUrl: 'https://www.fastpeoplesearch.com', optOutUrl: 'https://www.fastpeoplesearch.com/removal' },
+  { sourceName: 'InstantCheckmate', baseUrl: 'https://www.instantcheckmate.com', optOutUrl: 'https://www.instantcheckmate.com/opt-out/' },
+  { sourceName: 'TruthFinder', baseUrl: 'https://www.truthfinder.com', optOutUrl: 'https://www.truthfinder.com/opt-out/' },
+  { sourceName: 'PublicDataUSA', baseUrl: 'https://publicdatausa.com', optOutUrl: 'https://publicdatausa.com/remove.php' },
+  { sourceName: 'Nuwber', baseUrl: 'https://nuwber.com', optOutUrl: 'https://nuwber.com/removal/link' },
+  { sourceName: 'ThatsThem', baseUrl: 'https://thatsthem.com', optOutUrl: 'https://thatsthem.com/optout' },
+  { sourceName: 'FamilyTreeNow', baseUrl: 'https://www.familytreenow.com', optOutUrl: 'https://www.familytreenow.com/optout' },
+  { sourceName: 'SmartBackgroundChecks', baseUrl: 'https://www.smartbackgroundchecks.com', optOutUrl: 'https://www.smartbackgroundchecks.com/optout' },
+  { sourceName: 'AdvancedBackgroundChecks', baseUrl: 'https://www.advancedbackgroundchecks.com', optOutUrl: 'https://www.advancedbackgroundchecks.com/removal' },
+  { sourceName: 'SearchPeopleFree', baseUrl: 'https://www.searchpeoplefree.com', optOutUrl: 'https://www.searchpeoplefree.com/opt-out' },
+  { sourceName: 'USPhoneBook', baseUrl: 'https://www.usphonebook.com', optOutUrl: 'https://www.usphonebook.com/opt-out' },
+  { sourceName: 'ClustrMaps', baseUrl: 'https://clustrmaps.com', optOutUrl: 'https://clustrmaps.com/bl/opt-out' },
+  { sourceName: 'CheckPeople', baseUrl: 'https://www.checkpeople.com', optOutUrl: 'https://www.checkpeople.com/opt-out' },
+  { sourceName: 'PeopleSmart', baseUrl: 'https://www.peoplesmart.com', optOutUrl: 'https://www.peoplesmart.com/optout-signup' },
+  { sourceName: 'Addresses.com', baseUrl: 'https://www.addresses.com', optOutUrl: 'https://www.addresses.com/optout.php' },
+  { sourceName: 'Zabasearch', baseUrl: 'https://www.zabasearch.com', optOutUrl: 'https://www.zabasearch.com/block_records/' },
+  { sourceName: 'Pipl', baseUrl: 'https://pipl.com', optOutUrl: 'https://pipl.com/personal-information-removal-request' },
+  { sourceName: 'LexisNexis', baseUrl: 'https://lexisnexis.com', optOutUrl: 'https://optout.lexisnexis.com/' },
+  { sourceName: 'Acxiom', baseUrl: 'https://acxiom.com', optOutUrl: 'https://isapps.acxiom.com/optout/optout.aspx' },
+  { sourceName: 'Epsilon', baseUrl: 'https://www.epsilon.com', optOutUrl: 'https://www.epsilon.com/us/consumer-information/privacy-and-data' },
+  { sourceName: 'Oracle Data Cloud', baseUrl: null, optOutUrl: 'https://datacloudoptout.oracle.com/' },
+  { sourceName: 'PeopleConnect', baseUrl: 'https://www.peopleconnect.us', optOutUrl: 'https://www.peopleconnect.us/optout/' },
+  { sourceName: 'Verecor', baseUrl: 'https://verecor.com', optOutUrl: 'https://verecor.com/optout' },
+  { sourceName: 'GoLookUp', baseUrl: 'https://golookup.com', optOutUrl: 'https://golookup.com/optout' },
+  { sourceName: 'Dataveria', baseUrl: 'https://dataveria.com', optOutUrl: 'https://dataveria.com/ng/control/privacy' },
 ];
-
-// Opt-out method knowledge (the actionable half of a removal). These are FACTS about
-// how each broker's own opt-out works — the common case is a self-serve web form — not
-// copied from any third party's curated notes. Default 'form'; overrides where known.
-const METHOD_OVERRIDES: Record<string, string> = {
-  MyLife: 'phone',
-};
-const METHOD_NOTE: Record<string, string> = {
-  form: 'Self-serve web opt-out at the listed URL; typically confirmed by email or phone.',
-  phone: 'Opt out by phone or email to the broker; expect a slower, manual process.',
-};
 
 // Property and business record sources. Removal metadata is deliberately conservative:
 // where we could not confirm an opt-out URL it is null, and removalSupported is true
@@ -81,7 +64,7 @@ type RecordSource = {
   baseUrl: string | null;
   removalSupported: boolean;
   optOutUrl: string | null;
-  optOutMethod: string | null;
+  optOutMethod: schema.OptOutMethod | null;
   requiresId: boolean | null;
   riskCategory: string;
   removalNotes: string;
@@ -106,7 +89,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://www.zillow.com',
     removalSupported: false,
     optOutUrl: null,
-    optOutMethod: 'account',
+    optOutMethod: 'account_required',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -118,7 +101,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://www.redfin.com',
     removalSupported: false,
     optOutUrl: null,
-    optOutMethod: 'account',
+    optOutMethod: 'account_required',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -130,7 +113,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://www.realtor.com',
     removalSupported: false,
     optOutUrl: null,
-    optOutMethod: 'account',
+    optOutMethod: 'account_required',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -166,7 +149,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://rehold.com',
     removalSupported: true,
     optOutUrl: null,
-    optOutMethod: 'form',
+    optOutMethod: 'online_form',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -178,7 +161,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://homemetry.com',
     removalSupported: true,
     optOutUrl: null,
-    optOutMethod: 'form',
+    optOutMethod: 'online_form',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -203,7 +186,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://opencorporates.com',
     removalSupported: true,
     optOutUrl: null,
-    optOutMethod: 'form',
+    optOutMethod: 'online_form',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -239,7 +222,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://www.dnb.com',
     removalSupported: false,
     optOutUrl: null,
-    optOutMethod: 'account',
+    optOutMethod: 'account_required',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -263,7 +246,7 @@ const RECORD_SOURCES: RecordSource[] = [
     baseUrl: 'https://lookup.icann.org',
     removalSupported: false,
     optOutUrl: null,
-    optOutMethod: 'account',
+    optOutMethod: 'account_required',
     requiresId: null,
     riskCategory: 'privacy',
     removalNotes:
@@ -271,86 +254,60 @@ const RECORD_SOURCES: RecordSource[] = [
   },
 ];
 
+// MyLife is known to push people to the phone; everyone else here has a self-serve form.
+const METHOD_OVERRIDES: Record<string, schema.OptOutMethod> = { MyLife: 'phone' };
+
+const curated: directory.FactSet = {
+  origin: 'curated',
+  sourceUrl: null,
+  sourceLabel: null,
+  retrievedAt: new Date().toISOString(),
+  facts: [
+    ...brokers.map((b) => ({
+      key: directory.nameKey(b.sourceName),
+      name: b.sourceName,
+      baseUrl: b.baseUrl,
+      optOutUrl: b.optOutUrl,
+      optOutMethod: METHOD_OVERRIDES[b.sourceName] ?? ('online_form' as const),
+      removalSupported: true,
+      priorityTier: directory.isTierOne(b.sourceName) ? 1 : 2,
+      onCreate: { sourceType: 'broker', scanEnabled: true, riskCategory: 'privacy' },
+    })),
+    ...RECORD_SOURCES.map((r) => ({
+      key: directory.nameKey(r.sourceName),
+      name: r.sourceName,
+      baseUrl: r.baseUrl,
+      optOutUrl: r.optOutUrl,
+      optOutMethod: r.optOutMethod,
+      requiresId: r.requiresId,
+      removalSupported: r.removalSupported,
+      removalNotes: r.removalNotes,
+      onCreate: { sourceType: r.sourceType, scanEnabled: true, riskCategory: r.riskCategory },
+    })),
+  ],
+};
+
 async function main() {
-  // Snapshot existing rows so seeding is idempotent (there is no unique index on
-  // source_name, so a blind insert would duplicate the curated set on every rerun).
-  const existing = await db
-    .select({
-      id: schema.sourceRegistry.id,
-      sourceName: schema.sourceRegistry.sourceName,
-      optOutUrl: schema.sourceRegistry.optOutUrl,
-      optOutMethod: schema.sourceRegistry.optOutMethod,
-      removalNotes: schema.sourceRegistry.removalNotes,
-    })
-    .from(schema.sourceRegistry);
-  const byName = new Map(existing.map((e) => [e.sourceName.trim().toLowerCase(), e]));
-
-  let inserted = 0;
-  let enriched = 0;
-  for (const b of brokers) {
-    const method = METHOD_OVERRIDES[b.sourceName] ?? 'form';
-    const note = METHOD_NOTE[method];
-    if (byName.has(b.sourceName.toLowerCase())) {
-      // Enrich EVERY row with this name (pre-idempotency reruns left duplicates) that
-      // has no method yet — fill opt-out method + notes without overwriting real data.
-      await db
-        .update(schema.sourceRegistry)
-        .set({ optOutMethod: method, removalNotes: note, removalSupported: true })
-        .where(
-          and(
-            eq(schema.sourceRegistry.sourceName, b.sourceName),
-            isNull(schema.sourceRegistry.optOutMethod),
-          ),
-        );
-      enriched++;
-    } else {
-      await db.insert(schema.sourceRegistry).values({
-        sourceName: b.sourceName,
-        sourceType: 'broker',
-        optOutUrl: b.optOutUrl,
-        optOutMethod: method,
-        removalNotes: note,
-        removalSupported: true,
-        recheckIntervalDays: 30,
-        riskCategory: 'privacy',
-      });
-      inserted++;
-    }
-  }
-
   // Non-broker source-type anchors used by the discovery pipeline (insert once).
-  const sources = [
+  const anchors = [
     { sourceName: 'Search Engine (provider)', sourceType: 'search_engine' },
     { sourceName: 'Forum Index (provider)', sourceType: 'forum' },
     { sourceName: 'Blog/Comment Index (provider)', sourceType: 'blog' },
     { sourceName: 'Have I Been Pwned', sourceType: 'breach' },
   ];
-  for (const s of sources) {
-    if (!byName.has(s.sourceName.toLowerCase())) {
-      await db.insert(schema.sourceRegistry).values(s);
-    }
+  const existing = new Set(
+    (await db.select({ n: schema.sourceRegistry.sourceName }).from(schema.sourceRegistry)).map((r) => r.n.trim().toLowerCase()),
+  );
+  for (const a of anchors) {
+    if (!existing.has(a.sourceName.toLowerCase())) await db.insert(schema.sourceRegistry).values(a);
   }
 
-  // Property / business record sources: insert once; on re-runs refresh the curated
-  // removal metadata in place (these rows are ours, not registry imports).
-  let recordsInserted = 0;
-  let recordsUpdated = 0;
-  for (const r of RECORD_SOURCES) {
-    const values = { ...r, recheckIntervalDays: 30 };
-    if (byName.has(r.sourceName.toLowerCase())) {
-      await db
-        .update(schema.sourceRegistry)
-        .set({ ...values, updatedAt: new Date() })
-        .where(eq(schema.sourceRegistry.sourceName, r.sourceName));
-      recordsUpdated++;
-    } else {
-      await db.insert(schema.sourceRegistry).values(values);
-      recordsInserted++;
-    }
+  for (const set of [curated, directory.readWorkbookSnapshot()]) {
+    const { counts: c } = await directory.applyImport(db, set);
+    console.log(
+      `${directory.ORIGIN_LABEL[set.origin]}: ${c.added} added, ${c.updated} updated, ${c.unchanged} unchanged, ${c.newSuggestions} new suggestions for review.`,
+    );
   }
-
-  console.log(`Curated brokers: ${inserted} inserted, ${enriched} enriched (opt-out method + notes).`);
-  console.log(`Property/business record sources: ${recordsInserted} inserted, ${recordsUpdated} refreshed.`);
   process.exit(0);
 }
 

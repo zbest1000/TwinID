@@ -476,6 +476,7 @@ export interface ActionFindingContext {
     optOutUrl: string | null;
     optOutMethod: string | null;
     jurisdiction: string | null;
+    contact?: BrokerContact | null;
   } | null;
   verifications: Array<{
     id: string;
@@ -506,6 +507,11 @@ export interface ActionDetail {
   steps: ActionStep[];
   evidence: ActionEvidence[];
   emailTemplate: string | null;
+  /** Who to contact, from the broker directory (removal requests only). */
+  contact?: BrokerContact | null;
+  /** Set when this broker takes requests by email. */
+  emailTo?: string | null;
+  emailSubject?: string | null;
   verification: { status: string; checkedAt: string } | null;
 }
 
@@ -819,6 +825,8 @@ export interface FindingDetail {
     requiresId: boolean | null;
     removalNotes: string | null;
     jurisdiction: string | null;
+    /** Who to contact, from the broker directory. Null when there is nobody to ask. */
+    contact?: BrokerContact | null;
   } | null;
   openAction: FindingActionRef | null;
   latestAction: FindingActionRef | null;
@@ -1046,6 +1054,244 @@ export const billingApi = {
   concierge: () => api.post<BillingStatus>('/billing/concierge', {}),
 };
 
+// ── Broker directory ────────────────────────────────────────────────────────────
+
+export type OptOutMethod =
+  | 'online_form'
+  | 'email'
+  | 'online_and_email'
+  | 'mail'
+  | 'phone'
+  | 'account_required'
+  | 'parent_handles'
+  | 'none_known';
+/** `stale` = verified, but too long ago. Loading a page never makes a record `verified`. */
+export type BrokerFreshness = 'verified' | 'stale' | 'unverified' | 'changed' | 'broken';
+
+export interface BrokerRef {
+  id: string;
+  name: string;
+}
+
+/** Who to contact about a broker, and what they ask for (GET /brokers, finding and action details). */
+export interface BrokerContact {
+  id: string;
+  name: string;
+  type: 'broker' | 'property_record' | 'business_record' | string;
+  website: string | null;
+  removalSupported: boolean;
+  method: OptOutMethod | null;
+  methodLabel: string;
+  optOutUrl: string | null;
+  /** The opt-out control is on the listing page itself. */
+  optOutOnListing: boolean;
+  contactEmails: string[];
+  contactUrl: string | null;
+  privacyPolicyUrl: string | null;
+  /** What the broker is known to ask for. Empty = not recorded, not "nothing". */
+  requirements: Array<{ key: string; label: string }>;
+  instructions: string;
+  idAdvice: string | null;
+  handledBy: BrokerRef | null;
+  alsoCovers: BrokerRef[];
+  jurisdiction: string | null;
+  priorityTier: number;
+  /** False = TwinID knows how to opt out but scans do not search the site. */
+  scanned: boolean;
+  freshness: { status: BrokerFreshness; text: string; lastVerifiedAt: string | null; lastCheckedAt: string | null };
+}
+
+export interface BrokerDetail extends BrokerContact {
+  /** Null until enough requests were sent for the figures to mean anything. */
+  outcomes: { requests: number; verifiedGonePct: number | null; medianDaysToRemoval: number | null } | null;
+}
+
+function queryString(q: object): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+export const brokersApi = {
+  list: (q: { q?: string; scanned?: boolean; method?: OptOutMethod | ''; limit?: number; offset?: number } = {}) =>
+    requestWithTotal<BrokerContact>('GET', `/brokers${queryString(q)}`),
+  get: (id: string) => api.get<BrokerDetail>(`/brokers/${encodeURIComponent(id)}`),
+};
+
+export interface DirectorySummary {
+  total: number;
+  verified: number;
+  verifiedPct: number;
+  stale: number;
+  unverified: number;
+  changed: number;
+  broken: number;
+  unreachable: number;
+  withSuggestions: number;
+  needsAttention: number;
+  scanned: number;
+  lastCheckedAt: string | null;
+  staleDays: number;
+  checkIntervalDays: number;
+  lastImports: Record<
+    'workbook' | 'caRegistry',
+    { at: string; retrievedAt: string; sourceUrl: string | null; sourceLabel: string | null; counts: Record<string, number> } | null
+  >;
+}
+
+export type DirectoryCheckOutcome = 'ok' | 'changed' | 'http_error' | 'refused' | 'could_not_check';
+
+export interface DirectoryRow {
+  id: string;
+  name: string;
+  type: string;
+  website: string | null;
+  optOutUrl: string | null;
+  optOutMethod: OptOutMethod | null;
+  contactEmails: string[];
+  priorityTier: number;
+  scanEnabled: boolean;
+  freshness: BrokerFreshness;
+  statusReason: string | null;
+  lastVerifiedAt: string | null;
+  lastCheckedAt: string | null;
+  lastCheckOutcome: DirectoryCheckOutcome | null;
+  consecutiveUnchecked: number;
+  pendingSuggestions: number;
+  handledBy: BrokerRef | null;
+  covers: number;
+}
+
+export interface DirectoryFilter {
+  q?: string;
+  status?: 'attention' | BrokerFreshness | 'unreachable' | 'suggestions' | '';
+  method?: OptOutMethod | 'not_recorded' | '';
+  tier?: string;
+  hasEmail?: string;
+  family?: string;
+  scanned?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** The fields staff can edit. Null = not known. */
+export interface DirectoryFields {
+  sourceName: string;
+  baseUrl: string | null;
+  optOutUrl: string | null;
+  optOutMethod: OptOutMethod | null;
+  parentSourceId: string | null;
+  contactEmails: string[];
+  contactUrl: string | null;
+  privacyPolicyUrl: string | null;
+  requiresEmailVerification: boolean | null;
+  requiresPhoneVerification: boolean | null;
+  requiresId: boolean | null;
+  requiresAccount: boolean | null;
+  requiresListingUrl: boolean | null;
+  optOutOnListing: boolean;
+  jurisdiction: string | null;
+  removalNotes: string | null;
+  removalSupported: boolean;
+  priorityTier: number;
+  scanEnabled: boolean;
+}
+
+export type FactOrigin = 'curated' | 'workbook' | 'ca_registry' | 'staff';
+
+export interface DirectoryRecord extends DirectoryFields {
+  id: string;
+  sourceType: string;
+  healthStatus: string;
+  provenance: Record<string, { origin: FactOrigin; sourceUrl?: string | null; retrievedAt?: string | null }>;
+  directoryStatus: 'unverified' | 'verified' | 'changed' | 'broken';
+  statusReason: string | null;
+  lastVerifiedAt: string | null;
+  verifiedBy: 'staff' | 'automated' | null;
+  verifiedByEmail: string | null;
+  lastCheckedAt: string | null;
+  lastCheckOutcome: DirectoryCheckOutcome | null;
+  lastHttpStatus: number | null;
+  consecutiveFailures: number;
+  consecutiveUnchecked: number;
+  nextCheckAt: string | null;
+}
+
+export interface DirectoryDetail {
+  record: DirectoryRecord;
+  freshness: BrokerFreshness;
+  contact: BrokerContact;
+  suggestions: Array<{
+    id: string;
+    field: string;
+    label: string;
+    current: unknown;
+    suggested: unknown;
+    origin: FactOrigin;
+    originLabel: string;
+    sourceUrl: string | null;
+    retrievedAt: string | null;
+  }>;
+  checks: Array<{ id: string; outcome: DirectoryCheckOutcome; url: string; httpStatus: number | null; finalUrl: string | null; detail: string | null; checkedAt: string }>;
+  changes: Array<{
+    id: string;
+    field: string;
+    oldValue: unknown;
+    newValue: unknown;
+    actor: 'staff' | 'import' | 'seed' | 'monitor' | 'outcome';
+    actorEmail: string | null;
+    reason: string;
+    createdAt: string;
+  }>;
+  stats: {
+    requests: number;
+    brokerReplied: number;
+    verifiedGone: number;
+    verifiedGonePct: number | null;
+    medianDaysToRemoval: number | null;
+    reappeared: number;
+    reappearedPct: number | null;
+    stillPresentOverdue: number;
+  };
+}
+
+export interface ImportChangeLine {
+  field: string;
+  label: string;
+  from: unknown;
+  to: unknown;
+}
+export interface ImportPreview {
+  hash: string;
+  sourceUrl: string | null;
+  sourceLabel: string | null;
+  retrievedAt: string;
+  counts: Record<string, number>;
+  added: Array<{ name: string; method: string | null; optOutUrl: string | null }>;
+  updated: Array<{ id: string; name: string; changes: ImportChangeLine[] }>;
+  conflicts: Array<{ id: string; name: string; suggestions: ImportChangeLine[] }>;
+  removed: BrokerRef[];
+}
+
+const adminBroker = (id: string) => `/admin/brokers/${encodeURIComponent(id)}`;
+export const directoryApi = {
+  summary: () => api.get<DirectorySummary>('/admin/brokers/summary'),
+  list: (f: DirectoryFilter) => requestWithTotal<DirectoryRow>('GET', `/admin/brokers${queryString(f)}`),
+  get: (id: string) => api.get<DirectoryDetail>(adminBroker(id)),
+  create: (body: Partial<DirectoryFields> & { reason: string }) => api.post<DirectoryDetail>('/admin/brokers', body),
+  update: (id: string, body: Partial<DirectoryFields> & { reason: string; markVerified?: boolean }) =>
+    api.patch<DirectoryDetail>(adminBroker(id), body),
+  verify: (id: string, note?: string) => api.post<DirectoryDetail>(`${adminBroker(id)}/verify`, note ? { note } : {}),
+  check: (id: string) =>
+    api.post<{ outcome: DirectoryCheckOutcome; detail: string; broker: DirectoryDetail }>(`${adminBroker(id)}/check`),
+  decide: (id: string, suggestionId: string, decision: 'accept' | 'reject') =>
+    api.post<DirectoryDetail>(`${adminBroker(id)}/suggestions/${encodeURIComponent(suggestionId)}`, { decision }),
+  previewImport: () => api.post<ImportPreview>('/admin/brokers/import/preview'),
+  applyImport: (hash: string) => api.post<{ counts: Record<string, number> }>('/admin/brokers/import/apply', { hash }),
+  exportUrl: (format: 'csv' | 'json') => apiUrl(`/admin/brokers/export?format=${format}`),
+};
+
 // ── Admin console (staff only; server enforces requireRole('admin')) ────────────
 
 /** GET /admin/metrics — anonymised aggregate counts only. */
@@ -1071,6 +1317,8 @@ export interface AdminSource {
   optOutUrl: string | null;
   optOutMethod: string | null;
   jurisdiction: string | null;
+  /** Directory-only brokers (false) are never queried by scans. */
+  scanEnabled: boolean;
   recheckIntervalDays: number;
   riskCategory: string | null;
   healthStatus: SourceHealth | string;

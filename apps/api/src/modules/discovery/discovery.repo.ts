@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { HIGH_RISK_THRESHOLD } from '@twinid/shared';
 import type { RiskResult } from './risk.js';
@@ -17,6 +17,9 @@ export async function sourceIdByType(sourceType: string): Promise<string | null>
 }
 
 export async function listBrokers() {
+  // Only brokers switched on for scans: each one costs a search call, and the directory
+  // lists far more brokers than scans query. Highest priority first, so a
+  // DISCOVERY_MAX_BROKERS cap keeps the ones that matter.
   // Skip brokers the health check has marked 'down' — §7.1 step 3 selects only
   // healthy sources (audit F38). Degraded sources still run (best-effort).
   return db
@@ -25,9 +28,11 @@ export async function listBrokers() {
     .where(
       and(
         eq(schema.sourceRegistry.sourceType, 'broker'),
+        eq(schema.sourceRegistry.scanEnabled, true),
         ne(schema.sourceRegistry.healthStatus, 'down'),
       ),
-    );
+    )
+    .orderBy(asc(schema.sourceRegistry.priorityTier), asc(schema.sourceRegistry.sourceName));
 }
 
 /**
@@ -42,9 +47,12 @@ export async function listRecordSources() {
     .where(inArray(schema.sourceRegistry.sourceType, ['property_record', 'business_record']));
 }
 
-/** All sources with a base URL, for the periodic health check. */
+/** Sources scans use that have a website, for the periodic health check. */
 export async function listCheckableSources() {
-  return db.select().from(schema.sourceRegistry);
+  return db
+    .select()
+    .from(schema.sourceRegistry)
+    .where(and(eq(schema.sourceRegistry.scanEnabled, true), isNotNull(schema.sourceRegistry.baseUrl)));
 }
 
 export async function updateSourceHealth(

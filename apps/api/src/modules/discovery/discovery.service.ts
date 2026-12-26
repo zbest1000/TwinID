@@ -1,3 +1,4 @@
+import { directory } from '@twinid/db';
 import { randomUUID } from 'node:crypto';
 import {
   FunnelEvent,
@@ -60,6 +61,11 @@ const PROGRESS_WRITE_MS = 200;
 function capBrokers<T>(brokers: T[]): T[] {
   const cap = config.discovery.maxBrokersPerScan;
   return cap > 0 ? brokers.slice(0, cap) : brokers;
+}
+
+/** The host a broker's listings live on; its display name only when we know no host. */
+function brokerSite(b: { sourceName: string; baseUrl: string | null; optOutUrl: string | null }): string {
+  return directory.hostKey(b.baseUrl) ?? directory.hostKey(b.optOutUrl) ?? b.sourceName;
 }
 
 const staleAfterMs = () => config.discovery.staleJobMinutes * 60_000;
@@ -372,7 +378,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
       ? []
       : capBrokers(
           recordSources.filter(
-            (r) => r.sourceType === type && r.healthStatus !== 'down' && r.baseUrl && hostOf(r.baseUrl),
+            (r) => r.sourceType === type && r.scanEnabled && r.healthStatus !== 'down' && r.baseUrl && hostOf(r.baseUrl),
           ),
         );
   const propertySites = sitesFor(PROPERTY_RECORD, propertyCount);
@@ -596,12 +602,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
           await beginCall(broker.sourceName);
           // siteFilter should scope the search to the broker's DOMAIN, not its display
           // name (audit F38) — a real search API's site: filter needs a hostname.
-          let siteFilter = broker.sourceName;
-          try {
-            if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
-          } catch {
-            /* keep the display name as a fallback */
-          }
+          const siteFilter = brokerSite(broker);
           let results: Awaited<ReturnType<typeof search.search>> = [];
           try {
             results = await search.search(`"${fullName}" ${broker.sourceName}`, { siteFilter, limit: 1 });
@@ -1028,12 +1029,7 @@ async function executePhoneLookup(
     if (await cancelled()) return; // cooperative cancel between brokers
     // Per-broker isolation: one provider timeout/error must not fail the whole lookup.
     try {
-      let siteFilter = broker.sourceName;
-      try {
-        if (broker.baseUrl) siteFilter = new URL(broker.baseUrl).hostname;
-      } catch {
-        /* keep display name */
-      }
+      const siteFilter = brokerSite(broker);
       for (const q of qs) {
         const results = await search.search(`${q.text} ${broker.sourceName}`, { siteFilter, limit: 1 });
         const dq = await repo.createQuery(jobId, `phone-broker:${broker.sourceName}`, 'broker');

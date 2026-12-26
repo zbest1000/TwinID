@@ -21,6 +21,7 @@ import { useToast } from '../../../../components/ui/toast';
 import { SoonBadge } from '../../../../components/coming-soon';
 import { AGENT_SOON_LINE } from './authorization-panel';
 import { safeHref } from '../../../../lib/utils';
+import { BrokerContactBlock } from '../../../../components/broker-contact';
 import { ActionStatus, statusMeta } from './action-status';
 import { DeadlineClock } from './action-row';
 import { EvidenceSection, RequestTemplate, Section, StepChecklist, TrailTimeline } from './sections';
@@ -331,6 +332,12 @@ export function ActionDrawer({
           </Section>
         )}
 
+        {removal && action.contact && (sendable || approvalNeeded) && (
+          <Section title="Who to contact">
+            <BrokerContactBlock contact={action.contact} />
+          </Section>
+        )}
+
         <Section title="Evidence trail" aside={<span className="font-mono text-2xs text-subtle-foreground">UTC</span>}>
           {ctxError && (
             <Alert tone="error" action={<Button size="sm" variant="outline" onClick={() => void loadContext()}>Retry</Button>}>
@@ -364,7 +371,7 @@ export function ActionDrawer({
 
         {action.emailTemplate && (sendable || approvalNeeded) && (
           <Section title="Request to send">
-            <RequestTemplate text={action.emailTemplate} />
+            <RequestTemplate text={action.emailTemplate} to={action.emailTo} subject={action.emailSubject} />
           </Section>
         )}
 

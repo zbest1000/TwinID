@@ -193,8 +193,9 @@ export const config = {
     holehePath: process.env.HOLEHE_PATH || 'holehe',
   },
 
-  // Discovery cost controls. A full scan queries every broker in the registry (35+);
-  // against a paid search API that's 35 API calls per scan. Cap it to bound cost —
+  // Discovery cost controls. A full scan makes one search call per broker with
+  // `scan_enabled` (the curated set + high-priority tier, ~36) — NOT per directory entry
+  // (~180+). DISCOVERY_MAX_BROKERS caps it further, highest priority first —
   // DISCOVERY_MAX_BROKERS=0 means all (fine for the free mock provider).
   discovery: {
     maxBrokersPerScan: num('DISCOVERY_MAX_BROKERS', 0),
@@ -202,6 +203,23 @@ export const config = {
     maxScansPerDay: num('DISCOVERY_MAX_SCANS_PER_DAY', 20),
     // A queued/running job with no heartbeat for this long is treated as crashed.
     staleJobMinutes: num('DISCOVERY_STALE_JOB_MINUTES', 15),
+  },
+
+  // Broker directory upkeep (modules/directory, docs/BROKER_DIRECTORY.md).
+  directory: {
+    // How often each opt-out page is looked at, and how long a verification stays fresh.
+    checkIntervalDays: num('DIRECTORY_CHECK_INTERVAL_DAYS', 7),
+    staleDays: num('DIRECTORY_STALE_DAYS', 90),
+    // Real failures (HTTP errors, never network-policy ones) in a row before 'broken'.
+    brokenAfterFailures: num('DIRECTORY_BROKEN_AFTER_FAILURES', 3),
+    // Pages per sweep tick, and the minimum gap between two requests to one host.
+    sweepBatch: num('DIRECTORY_SWEEP_BATCH', 25),
+    hostDelayMs: num('DIRECTORY_HOST_DELAY_MS', 5_000),
+    timeoutMs: num('DIRECTORY_CHECK_TIMEOUT_MS', 10_000),
+    // Staff address that gets one email when a sweep flags links. Unset = admin badge only.
+    alertEmail: set('DIRECTORY_ALERT_EMAIL'),
+    // The reference page "Re-import from workbook" reads. Operator config, never user input.
+    workbookUrl: set('WORKBOOK_URL'),
   },
 
   // Object storage (§4). When S3_ENDPOINT is set, use S3/MinIO; otherwise the mock
@@ -224,6 +242,7 @@ export const config = {
     monitoringSweepMs: num('MONITORING_SWEEP_MS', 60 * 60 * 1000), // hourly
     purgeSweepMs: num('PURGE_SWEEP_MS', 24 * 60 * 60 * 1000), // daily
     healthSweepMs: num('HEALTH_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
+    directorySweepMs: num('DIRECTORY_SWEEP_MS', 60 * 60 * 1000), // hourly tick; each page weekly
     digestSweepMs: num('DIGEST_SWEEP_MS', 60 * 60 * 1000), // hourly; sends at most 1/user/week
     relistSweepMs: num('RELIST_SWEEP_MS', 6 * 60 * 60 * 1000), // every 6h
     // Stuck 'submitting' removal claims (removal.service.reapStuckSubmissions).

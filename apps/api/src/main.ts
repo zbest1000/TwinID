@@ -34,6 +34,7 @@ import { registerOsintRoutes } from './modules/osint/osint.routes.js';
 import { registerRemovalRoutes } from './modules/removal/removal.routes.js';
 import { registerAnalyticsRoutes } from './modules/analytics/analytics.routes.js';
 import { registerGuidanceRoutes } from './modules/guidance/guidance.routes.js';
+import { registerDirectoryRoutes } from './modules/directory/directory.routes.js';
 import { registerFeatureRoutes } from './modules/features/features.routes.js';
 
 /**
@@ -158,6 +159,7 @@ export async function buildServer() {
   await registerRemovalRoutes(app);
   await registerAnalyticsRoutes(app);
   await registerGuidanceRoutes(app);
+  await registerDirectoryRoutes(app);
   await registerFeatureRoutes(app);
 
   return app;

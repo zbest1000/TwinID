@@ -16,7 +16,8 @@ import {
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as discoveryRepo from '../discovery/discovery.repo.js';
-import { generateAction, type ActionType } from './templates.js';
+import { contactForSource } from '../directory/directory.service.js';
+import { generateAction, removalSubject, type ActionType } from './templates.js';
 import * as repo from './actions.repo.js';
 import { loadRemovalStatus } from '../removal/removal-status.loader.js';
 
@@ -29,6 +30,9 @@ function formatPhone(value: string): string {
   if (d.length === 10) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
   return value;
 }
+
+const fullNameOf = (i: { legalFirstName: string | null; legalLastName: string | null }) =>
+  [i.legalFirstName, i.legalLastName].filter(Boolean).join(' ') || null;
 
 async function ownIdentity(userId: string) {
   const identity = await identityRepo.getByUserId(userId);
@@ -73,7 +77,7 @@ export async function createAction(
       guidanceHref: topic ? `/app/protect/${topic}` : null,
     });
   }
-  const fullName = [identity.legalFirstName, identity.legalLastName].filter(Boolean).join(' ') || null;
+  const fullName = fullNameOf(identity);
 
   // Name the record by its strongest matched signal so the request is actionable even
   // when the finding URL is a volatile search page.
@@ -98,6 +102,7 @@ export async function createAction(
     sourceType: finding.contentType,
     sourceUrl: finding.sourceUrl,
     optOutUrl: source?.optOutUrl ?? null,
+    contact: actionType === 'request_removal' ? await contactForSource(source) : null,
     matchedDetail,
   });
 
@@ -167,7 +172,8 @@ export async function createAction(
 }
 
 export async function detail(userId: string, actionId: string) {
-  const { action, finding } = await ownedAction(userId, actionId);
+  const { identity, action, finding } = await ownedAction(userId, actionId);
+  const fullName = fullNameOf(identity);
   const [steps, evidence, verification] = await Promise.all([
     repo.listSteps(actionId),
     repo.listEvidenceForFinding(finding.id),
@@ -186,6 +192,9 @@ export async function detail(userId: string, actionId: string) {
       ? publicRecordDetail(finding.contentType ?? source?.sourceType)
       : null,
   });
+  // Read live, not from the stored steps: a link staff corrected since is the one to use.
+  const contact = action.actionType === 'request_removal' ? await contactForSource(source) : null;
+  const takesEmail = contact?.method === 'email' || contact?.method === 'online_and_email';
   return {
     id: action.id,
     actionType: action.actionType,
@@ -211,6 +220,10 @@ export async function detail(userId: string, actionId: string) {
       downloadPath: isStoredObjectKey(e.storageUrl) ? `/evidence/${e.id}/file` : null,
     })),
     emailTemplate: template?.description ?? null,
+    contact,
+    // Prefill for brokers that take requests by email.
+    emailTo: takesEmail ? (contact.contactEmails[0] ?? null) : null,
+    emailSubject: contact ? removalSubject(fullName) : null,
     verification: verification
       ? { status: verification.status, checkedAt: verification.checkedAt }
       : null,

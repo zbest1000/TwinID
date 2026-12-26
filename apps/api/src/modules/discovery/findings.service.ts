@@ -12,6 +12,7 @@ import { emitEvent } from '../../shared/events/analytics.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
+import { contactForSource } from '../directory/directory.service.js';
 import * as repo from './discovery.repo.js';
 import { assembleFootprintGraph } from './footprint.js';
 import { detectIndicators } from './risk.js';
@@ -161,6 +162,7 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
   });
 
   const sourceType = finding.contentType ?? source?.sourceType ?? null;
+  const contact = await contactForSource(source);
   const signals: MatchedSignal[] = entities
     .filter((e) => ENTITY_TO_SIGNAL[e.entityType])
     .map((e) => ({ type: ENTITY_TO_SIGNAL[e.entityType]!, value: e.entityValue }));
@@ -254,6 +256,9 @@ export async function detail(userId: string, id: string, ctx: ReqCtx) {
           requiresId: source.requiresId,
           removalNotes: source.removalNotes,
           jurisdiction: source.jurisdiction,
+          // "Who to contact": route, requirements, family and freshness from the broker
+          // directory. Null when there is nobody to ask (public records that stay up).
+          contact,
         }
       : null,
     openAction: openAction ? actionView(openAction) : null,

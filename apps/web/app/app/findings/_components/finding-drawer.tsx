@@ -31,6 +31,7 @@ import {
 import { REMOVAL_STATUS, describe } from '../../../../lib/removal-status';
 import { severityForFinding } from '../../../../lib/severity';
 import { cn } from '../../../../lib/utils';
+import { BrokerContactBlock } from '../../../../components/broker-contact';
 import {
   age,
   formatDate,
@@ -511,6 +512,12 @@ function DetailBody({
             </Link>
           </p>
         </div>
+      )}
+
+      {d.source?.contact && (
+        <Section title="Who to contact" id={`${ids}-contact`}>
+          <BrokerContactBlock contact={d.source.contact} />
+        </Section>
       )}
 
       <Section title="Is this you?" id={`${ids}-own`}>

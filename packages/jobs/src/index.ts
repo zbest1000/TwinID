@@ -20,6 +20,8 @@ export const QUEUE = {
   purge: 'purge',
   /** Sweep: source-registry health checks. */
   health: 'health',
+  /** Sweep: broker-directory monitor (are the opt-out pages still there and unchanged?). */
+  directory: 'directory-monitor',
   /** Sweep: resolve removal submissions left in 'submitting' by a crashed process. */
   removalReap: 'removal-reap',
 } as const;

@@ -14,6 +14,7 @@ import * as discoveryRepo from '../discovery/discovery.repo.js';
 import * as actionsRepo from '../actions/actions.repo.js';
 import * as verificationService from '../verification/verification.service.js';
 import { generateAction } from '../actions/templates.js';
+import { contactForSource } from '../directory/directory.service.js';
 import * as repo from './removal.repo.js';
 import { classifyBrokerReply } from './removal-status.js';
 import { loadRemovalStatus } from './removal-status.loader.js';
@@ -95,6 +96,7 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
   requireFeature('agentSubmission');
 
   const source = await discoveryRepo.sourceById(finding.sourceId);
+  const contact = await contactForSource(source);
   // Only submit where we have a verified broker opt-out contact. Non-broker findings
   // (search engines, breaches) have no agent contact channel — the user handles those.
   if (!source?.optOutUrl) {
@@ -111,12 +113,14 @@ export async function submitOnBehalf(userId: string, actionId: string, ctx: ReqC
     sourceType: finding.contentType,
     sourceUrl: finding.sourceUrl,
     optOutUrl: source?.optOutUrl ?? null,
+    contact,
   });
 
   // Per-action reply alias → routes broker responses to the inbound webhook.
   const replyToken = generateToken(16);
   const replyTo = `removals+${replyToken}@${config.removal.replyDomain}`;
-  const toAddr = brokerEmailFrom(source.optOutUrl);
+  // The directory's address for this broker; the privacy@ guess is only the fallback.
+  const toAddr = contact?.contactEmails[0] ?? brokerEmailFrom(source.optOutUrl);
   if (toAddr === 'privacy@unknown.example') {
     throw badRequest('Could not determine a removal contact for this source — submit manually.');
   }

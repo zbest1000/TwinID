@@ -93,6 +93,12 @@ environment.
 | `CSRF_TRUSTED_ORIGINS` | — | Extra web origins allowed to make non-GET requests (comma-separated; `WEB_BASE_URL` is always trusted) |
 | `CSRF_REQUIRE_ORIGIN` | `true` in prod | Refuse cookie-bearing non-GET requests with neither Origin nor Referer |
 | `JOBS_MODE` / `REDIS_URL` | `inline` | See Redis above |
+| `DISCOVERY_MAX_BROKERS` | 0 (all scanned brokers, 36) | Cap on paid search calls per scan; keeps the highest priority |
+| `DIRECTORY_SWEEP_MS` / `DIRECTORY_SWEEP_BATCH` | 1 h / 25 | Broker-directory monitor: tick and pages per tick |
+| `DIRECTORY_CHECK_INTERVAL_DAYS` / `DIRECTORY_STALE_DAYS` | 7 / 90 | How often each opt-out page is checked; how long a verification stays fresh |
+| `DIRECTORY_BROKEN_AFTER_FAILURES` / `DIRECTORY_HOST_DELAY_MS` / `DIRECTORY_CHECK_TIMEOUT_MS` | 3 / 5000 / 10000 | Real failures before "broken"; gap between requests to one host; per-page timeout |
+| `DIRECTORY_ALERT_EMAIL` | unset | Staff address for one email per sweep that flags links; unset = admin badge only |
+| `WORKBOOK_URL` | the live page | Reference page the admin re-import reads |
 | `VERIFY_TIMEOUT_MS` / `VERIFY_MAX_BYTES` | 8000 / 2000000 | Verification re-check fetch caps |
 | `REMOVAL_RESPONSE_WINDOW_DAYS` | 45 | Broker response window before a request shows overdue |
 | `REMOVAL_STUCK_SUBMISSION_MINUTES` / `REMOVAL_REAP_SWEEP_MS` | 10 / 300000 | Stuck-submission reaper threshold and cadence |
@@ -139,8 +145,20 @@ Render pre-deploy command) — never at API container boot:
 
 ```bash
 DATABASE_URL=postgres://... pnpm db:migrate                       # applies packages/db/migrations
-DATABASE_URL=postgres://... pnpm --filter @twinid/db exec tsx src/seed/brokers.ts   # once per env, idempotent registry seed
+DATABASE_URL=postgres://... pnpm --filter @twinid/db exec tsx src/seed/brokers.ts   # broker directory; idempotent, safe to run on every release
 ```
+
+The seed is offline (curated list + committed workbook snapshot) and never overwrites what
+staff edited or verified. To refresh from the live workbook use Admin → Broker directory, or
+`src/seed/import-workbook-brokers.ts`. Migration 0012 keeps the curated brokers in scans and
+takes companies loaded earlier from the California registry out of them (each scanned broker
+is a paid search call); turn individual ones on in Admin. Migration 0013 drops
+`contact_email` (moved to `contact_emails` by 0012), so do not run an older API against it.
+
+**Outbound access**: the directory monitor and the removal re-check connect straight to
+broker sites (any host, 443 and some 80) and do not use an HTTP proxy. Behind an egress
+allowlist, unreachable hosts are recorded as "could not check", never as broken. The admin
+re-import needs `inteltechniques.com`.
 
 (`pnpm db:generate` is a development step — it compiles the schema and writes
 new migration SQL. CI runs it and fails if it produces a migration that is not
@@ -150,7 +168,7 @@ committed.)
 
 1. Provision Postgres (PG16 + pgvector available), create the `twinid` database and app role.
 2. Put all fail-fast + required vars (secrets, real providers, S3) in the secret store; wire them to the services. A missing one stops the API at boot with a list of what to fix.
-3. Run migrations + broker seed (above) against the new database.
+3. Run migrations + broker directory seed (above) against the new database.
 4. Deploy `twinid-api`. LB target health check: **`/ready`** (probes the DB). The container's own HEALTHCHECK uses `/health` (liveness, no DB). With `JOBS_MODE=redis`, also deploy the worker (same image, `node dist/worker.js`).
 5. Deploy `twinid-web` built with the real `NEXT_PUBLIC_API_URL`.
 6. Manual smoke: register → verify email (real delivery) → MFA → identity → consent → scan → finding → action. (`pnpm --filter @twinid/api smoke` forces mock providers, so it runs in CI against a throwaway DB, not against production.)

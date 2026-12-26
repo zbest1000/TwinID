@@ -33,8 +33,10 @@ apps/
                   providers, storage, guardrails
     src/worker.ts BullMQ worker (JOBS_MODE=redis only)
 packages/
-  db/             Drizzle schema + migrations + broker seed (35 curated brokers +
-                  15 property/business record sources; optional CA DELETE Act registry import)
+  db/             Drizzle schema + migrations + broker directory import engine
+                  (src/directory) and seeds: 35 curated brokers, 15 property/business
+                  record sources, ~140 more from the workbook snapshot; optional CA
+                  DELETE Act registry import
   shared/         API envelope, confidence engine, risk engine, bands, §9 benchmark
   jobs/           Queue names + per-queue retry policy (shared by API and worker)
 infra/            docker-compose: Postgres 16 + pgvector (host port 5433), Redis,
@@ -59,6 +61,9 @@ infra/            docker-compose: Postgres 16 + pgvector (host port 5433), Redis
   Passwords k-anonymity check. Mocks exist for dev/CI only — **a production process
   refuses to start on any mock provider or without `S3_ENDPOINT`**
   (`production-guard.ts`).
+- **Broker directory** (`packages/db/src/directory`, `modules/directory`): TwinID's own,
+  maintained record of who to contact about each broker. See below and
+  `docs/BROKER_DIRECTORY.md`.
 - **Security core:** AES-256-GCM field encryption, HMAC-keyed hash-chained audit log,
   DB-backed sessions, single-use TOTP, Origin/Referer CSRF check, SSRF-safe capped
   fetches. See `SECURITY.md`.
@@ -85,8 +90,10 @@ pnpm infra:up                       # Postgres :5433, Redis, MinIO, OpenSearch
 # database is anywhere else, export it for these two commands.
 export DATABASE_URL=postgresql://twinid:twinid@localhost:5433/twinid
 pnpm db:migrate                     # migrations are committed; db:generate is only for schema changes
-pnpm --filter @twinid/db exec tsx src/seed/brokers.ts      # broker registry (required)
-# optional breadth: pnpm --filter @twinid/db exec tsx src/seed/import-registry-brokers.ts
+pnpm --filter @twinid/db exec tsx src/seed/brokers.ts      # broker directory (required, offline)
+# optional: refresh from the live workbook page, or add the 500+ California registry companies
+#   pnpm --filter @twinid/db exec tsx src/seed/import-workbook-brokers.ts
+#   pnpm --filter @twinid/db exec tsx src/seed/import-registry-brokers.ts
 
 pnpm dev                            # API :4000 (tsx watch) + web :3000
 
@@ -118,7 +125,7 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
   jobs. Sweeps: due monitoring re-scans, weekly digest emails (+ new-exposure alert
   emails from monitoring), re-listing re-verification of removed findings every 30
   days, stuck removal-submission reaper (every 5 min), account purge after the 7-day
-  deletion grace period, source-registry health.
+  deletion grace period, source health, broker-directory monitor.
 - **Reappearance.** A re-scan or a re-listing re-check that finds a removed listing
   again marks it `reappeared`, reopens it, refreshes exposure and raises an alert.
 - **Findings** `GET /findings` pages with `limit`/`offset`, searches with `q`, filters
@@ -160,7 +167,30 @@ reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
   with per-user step completion. The message throughout: **find it, show what it
   exposes, remove the copies that can be removed.**
 
+## The broker directory
+
+What it holds per broker: website, opt-out link and method, contact emails, what they ask
+for, which sites one opt-out covers, priority, where every fact came from, and whether a
+person has verified it. Users see it at `/app/brokers` and as "Who to contact" on findings
+and removal requests, whose steps and email follow the broker's real method.
+
+- **Sources**: our curated list, the IntelTechniques Data Removal Workbook (reference; facts
+  only, our own wording), the California broker registry, and staff. References fill gaps;
+  where one disagrees with us, both values are kept and a person decides.
+- **Kept current by** staff (verify, edit with a reason, decide suggestions, re-import with a
+  preview), a monitor that looks at every opt-out page about weekly, and real outcomes: a
+  removal our own re-check confirms also verifies the broker's details.
+- **Scans do not grow with it.** A scan makes one paid search call per broker, so only
+  brokers with `scan_enabled` are searched: the curated set plus the priority tier (36). The
+  rest are "opt-out info only". `DISCOVERY_MAX_BROKERS` caps it further, priority first.
+- **API**: `GET /brokers`, `GET /brokers/:id` (signed in); `/admin/brokers/**` (admin).
+
 ## Known limits (be honest about these)
+
+- Broker opt-out details start unverified. The workbook's own date is October 2024 and
+  no broker page has been opened by a person or reached by the monitor yet: the
+  development network blocks those hosts. Work through priority 1 before launch
+  (`docs/BROKER_DIRECTORY.md`).
 
 - The composite risk formula (§8 weights; family/executive sub-scores are ~0 for self
   profiles) rarely reaches the High band — on the demo account every finding is Low.

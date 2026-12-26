@@ -36,6 +36,7 @@ ready; what is not shows as "Coming soon", driven by `GET /features`.
 | `ACCOUNT_PROVIDER` | `emailrep` (optional `EMAILREP_API_KEY`) or `none` |
 | `SCREENSHOT_PROVIDER` | `html-snapshot` |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the bucket |
+| `DIRECTORY_ALERT_EMAIL` | staff address told when a broker's opt-out link breaks or changes |
 | `REMOVAL_AGENT_SUBMISSION_ENABLED` | leave unset/`false` |
 | `STRIPE_SECRET_KEY`, `FEATURES_SIMULATE_PRODUCTION` | leave unset |
 
@@ -93,6 +94,14 @@ Run on a deployment with the real keys above, with a real person's own details.
 14. Production database starts empty from migrations — no rows copied from dev or staging
     (older audit rows may hold personal data; see `docs/LEGAL_REVIEW.md` §4).
 15. Weekly summary and alert emails arrive and read correctly.
+16. Broker directory: after migrate + `src/seed/brokers.ts`, Admin → Broker directory shows
+    ~190 records. *Re-import from workbook* previews without error (needs
+    `inteltechniques.com`). *Run check now* on Spokeo gives a real answer, not "Could not
+    check" (that means the server cannot reach broker sites: open outbound 443/80).
+17. A person verifies every priority-1 broker and decides the open suggestions (17 records on
+    a fresh seed) — `docs/BROKER_DIRECTORY.md`. Until then users see "Not yet verified by
+    TwinID" or "may have changed".
+18. Two days later the monitor has run (Last check column) and nothing is mass-flagged.
 
 ## 4. Coming soon — and what turns each on
 

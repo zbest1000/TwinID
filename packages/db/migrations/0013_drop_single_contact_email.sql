@@ -1,0 +1,1 @@
+ALTER TABLE "source_registry" DROP COLUMN "contact_email";

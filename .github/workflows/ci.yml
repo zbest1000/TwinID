@@ -129,8 +129,13 @@ jobs:
       - name: Apply migrations
         run: pnpm db:migrate
 
-      - name: Seed broker registry
+      - name: Seed broker directory (curated list + workbook snapshot, offline)
         run: pnpm --filter @twinid/db exec tsx src/seed/brokers.ts
+
+      - name: Broker directory imports are idempotent
+        run: |
+          pnpm --filter @twinid/db exec tsx src/seed/import-workbook-brokers.ts --snapshot | tee /tmp/import.txt
+          grep -q "added 0 · matched [0-9]* (updated 0, unchanged [0-9]*, conflicts 0)" /tmp/import.txt
 
       - name: DB-backed integration tests (need a migrated Postgres)
         run: pnpm --filter @twinid/api test:db

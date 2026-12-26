@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 
 /** Read/write access for the exposure score: scoring inputs, history, scan coverage. */
@@ -168,7 +168,9 @@ export async function latestScanCoverage(identityId: string) {
         sourceName: schema.sourceRegistry.sourceName,
         sourceType: schema.sourceRegistry.sourceType,
       })
-      .from(schema.sourceRegistry),
+      .from(schema.sourceRegistry)
+      // Directory-only brokers are never scanned, so they are not missing coverage.
+      .where(or(ne(schema.sourceRegistry.sourceType, 'broker'), eq(schema.sourceRegistry.scanEnabled, true))),
   ]);
 
   const brokersQueried = new Set(

@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { api, apiUrl, ApiError, type ActionWithStatus } from '../../../../lib/api';
-import { Button } from '../../../../components/ui/button';
+import { Button, buttonClasses } from '../../../../components/ui/button';
 import { Field } from '../../../../components/ui/field';
 import { ConfirmDialog } from '../../../../components/ui/confirm-dialog';
 import { Timeline, TimelineItem } from '../../../../components/ui/timeline';
@@ -176,12 +176,23 @@ export function StepChecklist({
   );
 }
 
-export function RequestTemplate({ text }: { text: string }) {
+export function RequestTemplate({ text, to, subject }: { text: string; to?: string | null; subject?: string | null }) {
+  // Opens the person's own mail app; TwinID sends nothing.
+  const mailto = to ? `mailto:${to}?subject=${encodeURIComponent(subject ?? '')}&body=${encodeURIComponent(text)}` : null;
   return (
     <div className="overflow-hidden rounded-md border border-border">
       <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-2 px-3 py-1.5">
-        <span className="text-xs text-muted-foreground">Copy it into the broker&rsquo;s form or an email</span>
-        <CopyButton text={text} what="removal request" label="Copy request" />
+        <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {to ? <>To: {to}</> : <>Copy it into the broker&rsquo;s form or an email</>}
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {mailto && (
+            <a href={mailto} className={buttonClasses('outline', 'sm')}>
+              Open in email
+            </a>
+          )}
+          <CopyButton text={text} what="removal request" label="Copy request" />
+        </span>
       </div>
       <pre className="max-h-56 overflow-auto whitespace-pre-wrap p-3 font-sans text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{text}</pre>
     </div>

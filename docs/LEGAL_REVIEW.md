@@ -103,6 +103,21 @@ say "draft" publicly; this file is the reviewer's worksheet. Pages:
 9. **Not a consumer reporting agency.** Terms §6 prohibits eligibility uses (FCRA). Confirm
    wording.
 10. **Liability cap.** Terms §11 uses "greater of fees paid in 12 months or US $100".
+11. **Broker directory: reuse of the IntelTechniques workbook.** The page is marked
+    "Copyright © 2009-2026 IntelTechniques.com — All Rights Reserved". Our position: we take
+    facts only (broker names, URLs, contact addresses, and our own classification of method
+    and requirements), store and show none of its notes or introduction, write our own
+    instructions, and credit it in the admin screens and docs. Counsel to confirm that this is
+    acceptable, including copying facts from most of its entries (its selection may itself be
+    protected), committing the facts-only snapshot (`packages/db/src/seed/data/workbook-brokers.json`),
+    and any site terms. Asking the author for permission would settle it.
+    The page also masks email addresses against harvesting (Cloudflare); the importer decodes
+    them as a browser does. They are company privacy/support contacts; named people's and
+    free-mail addresses are dropped. Confirm, or import without addresses.
+12. **Statements about brokers.** Users see how a broker takes requests, "link not working",
+    and (from 5 requests) how often listings were gone afterwards. These come from the
+    references, our checks and aggregated, anonymous counts of users' own requests. Confirm
+    the wording and that the Privacy Policy covers that aggregate use.
 
 ## 3. Statements to confirm, with the code behind them
 

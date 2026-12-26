@@ -76,7 +76,10 @@ export function SourcesTab({ sources }: { sources: Resource<AdminSource[]> }) {
   const [pending, setPending] = React.useState<PendingChange | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
-  const list = sources.data ?? [];
+  // Directory-only brokers are never searched, so their health says nothing about scans.
+  const all = sources.data ?? [];
+  const list = React.useMemo(() => (sources.data ?? []).filter((s) => s.sourceType !== 'broker' || s.scanEnabled), [sources.data]);
+  const directoryOnly = all.length - list.length;
   const types = React.useMemo(() => Array.from(new Set(list.map((s) => s.sourceType))).sort(), [list]);
   const counts = React.useMemo(() => {
     const c = { healthy: 0, degraded: 0, down: 0 };
@@ -129,6 +132,12 @@ export function SourcesTab({ sources }: { sources: Resource<AdminSource[]> }) {
               <span className="font-mono text-foreground">{counts.healthy}</span> healthy ·{' '}
               <span className="font-mono text-foreground">{counts.degraded}</span> degraded ·{' '}
               <span className="font-mono text-foreground">{counts.down}</span> down (skipped by scans)
+              {directoryOnly > 0 && (
+                <>
+                  {' '}
+                  · <span className="font-mono text-foreground">{directoryOnly}</span> more in the broker directory only
+                </>
+              )}
             </>
           ) : (
             'Source health and scan inclusion.'

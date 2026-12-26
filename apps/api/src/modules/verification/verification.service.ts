@@ -13,6 +13,7 @@ import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
 import * as discoveryRepo from '../discovery/discovery.repo.js';
 import * as exposureService from '../exposure/exposure.service.js';
+import { recordRemovalOutcome } from '../directory/monitor.service.js';
 import * as actionsRepo from '../actions/actions.repo.js';
 import { loadRemovalStatus } from '../removal/removal-status.loader.js';
 import { isNonRemovableType, NOT_APPLICABLE_DETAIL, type RemovalStatus } from '../removal/removal-status.js';
@@ -272,6 +273,17 @@ export async function start(
     // Scheduled re-checks of already-removed findings must not re-emit it.
     if (actor === 'user' && !wasRemoved) {
       await emitEvent(FunnelEvent.VERIFIED_FIRST_REMOVAL, { userId, sessionId: ctx.sessionId });
+    }
+    // A request that really went out and a page we really re-checked: that is evidence the
+    // broker's opt-out details work (never from a simulated check).
+    if (live && !wasRemoved && action?.actionType === 'request_removal' && finding.sourceId) {
+      const { submittedAt } = await loadRemovalStatus({
+        action,
+        contentType: finding.contentType,
+        verification: null,
+        steps: await actionsRepo.listSteps(action.id),
+      });
+      if (submittedAt) await recordRemovalOutcome(finding.sourceId, new Date(submittedAt));
     }
   } else if (result.status === 'reappeared') {
     // It came back after we recorded a removal — reopen it and refresh exposure,

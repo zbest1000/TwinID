@@ -26,6 +26,7 @@ Do not access, modify, or exfiltrate data belonging to other users. Do not run a
 - **CSRF (defence in depth):** every non-GET/HEAD/OPTIONS request must carry an `Origin` (or, failing that, `Referer`) equal to `WEB_BASE_URL` or a `CSRF_TRUSTED_ORIGINS` entry; `Origin: null` is refused. In production (`CSRF_REQUIRE_ORIGIN`) a cookie-bearing request with neither header is refused too; requests without a session cookie and without origin headers (non-browser clients) are allowed because they carry no ambient authority. The two machine webhooks (`/webhooks/email/inbound`, secret-verified; `/billing/webhook`, a stub) are exempt (`apps/api/src/shared/authz/csrf.ts`).
 - **Security headers:** helmet on the API; the web app ships CSP (with `frame-ancestors 'none'`), `X-Frame-Options: DENY`, HSTS, `nosniff`, Referrer-Policy, and Permissions-Policy on every response (`apps/web/next.config.js`).
 - **SSRF guard:** verification re-checks and page snapshots fetch untrusted URLs only through `apps/api/src/shared/providers/safe-fetch.ts`: http(s) only, no URL credentials, the host is resolved once and every address must be public (private, loopback, link-local/metadata, CGNAT, reserved ranges refused), the socket is pinned to the vetted address (no DNS rebinding), redirects are never followed, and the body is streamed under a byte cap and one overall deadline (`VERIFY_MAX_BYTES`, `VERIFY_TIMEOUT_MS`).
+- **Broker directory:** every record keeps where each fact came from (curated list, workbook, state registry, staff) with URL and date, and an append-only change history (who, what, when, why); staff edits, verifications, suggestion decisions, imports and exports also go to the audit chain. Staff endpoints require the `admin` role. The monitor fetches opt-out pages through the same SSRF-safe fetcher and vets every redirect hop. The re-import URL is server configuration, never user input. CSV exports neutralise spreadsheet formulas. Outcome figures are counts only, shown to users from 5 requests up.
 - **Fail-fast configuration:** in production the API and worker refuse to boot without `SESSION_SECRET`, `INBOUND_WEBHOOK_SECRET`, and `AUDIT_HMAC_KEY`, and refuse any mock provider (mock search/breach/account data is fabricated, mock email silently drops mail), any provider name without an adapter or its key, and a missing `S3_ENDPOINT` (`apps/api/src/shared/providers/production-guard.ts`); the factory independently refuses to construct a mock in production. Verification has no simulated path in production. Outbound provider calls carry timeouts (`PROVIDER_TIMEOUT_MS`).
 - **Logging hygiene:** cookies, authorization headers, and API keys are redacted from logs; 4xx rejections are logged with request IDs for correlation.
 - **Consent:** enforced server-side before any discovery in a category; revocable; every change is audited. `property_records` and `business_records` default to OFF like every other category; no property or business query is planned without them.
@@ -66,13 +67,14 @@ These are invariants enforced in code. Changing them requires legal sign-off:
 - Text-only resume extraction (no image/photo/biometric processing).
 - Never accept third-party platform passwords or tokens.
 - No removal-guarantee language anywhere in copy or generated templates.
+- Never advise a false document. Where a broker asks for ID, TwinID says so and suggests covering what is not needed on the person's own real document. The admin edit endpoint refuses instructions that suggest a fake, random or someone else's ID or photo (`modules/directory/directory.service.ts` `assertConsistent`).
 
 ## Agent-assisted removal — legal gate
 
 Per **`analysis/DECISION_auto_submission.md`**, TwinID can submit removal requests on the user's behalf as their authorized agent. This is an intentional, recorded supersession of the build brief's §3 "no automated submission" deferral — and it is **gated off by default**: `REMOVAL_AGENT_SUBMISSION_ENABLED=false` until legal sign-off on:
 
 1. **Authorized-agent compliance** (CCPA/CPRA §1798.135 and state equivalents): signed authorization plus consumer identity verification before acting as agent.
-2. **Validated per-broker contacts** — the current `privacy@<host>` heuristic is not production-grade.
+2. **Validated per-broker contacts** — sending uses the broker directory's contact address and falls back to a `privacy@<host>` guess when it has none. Before enabling, require a *verified* directory record and drop the guess.
 3. **Deliverability + inbound infrastructure** — an authenticated sending domain (SPF/DKIM/DMARC) and an inbound-parse webhook bound to the reply domain.
 4. **Legal review** of agent ToS, broker ToS compatibility, and consumer disclosures.
 
