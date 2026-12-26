@@ -129,3 +129,21 @@ describe('planPropertySearches / planBusinessSearches (consent-gated, own record
     expect(plan.some((p) => p.kind === 'business_address')).toBe(false);
   });
 });
+
+describe('resultIsOnSite', () => {
+  it('accepts the site and its subdomains', async () => {
+    const { resultIsOnSite } = await import('./queries.js');
+    expect(resultIsOnSite('https://www.spokeo.com/Jane-Doe', 'spokeo.com')).toBe(true);
+    expect(resultIsOnSite('https://people.spokeo.com/x', 'www.spokeo.com')).toBe(true);
+  });
+  it('rejects another site, a look-alike host and a bad URL', async () => {
+    const { resultIsOnSite } = await import('./queries.js');
+    expect(resultIsOnSite('https://www.zoominfo.com/p/Jane-Doe/1', 'spokeo.com')).toBe(false);
+    expect(resultIsOnSite('https://notspokeo.com/x', 'spokeo.com')).toBe(false);
+    expect(resultIsOnSite('not a url', 'spokeo.com')).toBe(false);
+  });
+  it('accepts anything when the scope is only a display name', async () => {
+    const { resultIsOnSite } = await import('./queries.js');
+    expect(resultIsOnSite('https://example.com/x', 'Spokeo')).toBe(true);
+  });
+});

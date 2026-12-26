@@ -101,3 +101,15 @@ describe('BraveSearchProvider (commercial)', () => {
     await expect(new BraveSearchProvider('bad').search('x')).rejects.toThrow(/BRAVE_API_KEY/);
   });
 });
+
+describe('isDuckDuckGoChallenge', () => {
+  it('flags the anti-bot page', async () => {
+    const { isDuckDuckGoChallenge } = await import('./search.js');
+    expect(isDuckDuckGoChallenge('<div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div>')).toBe(true);
+  });
+  it('does not flag a results page or a genuine empty page', async () => {
+    const { isDuckDuckGoChallenge } = await import('./search.js');
+    expect(isDuckDuckGoChallenge('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com">x</a>')).toBe(false);
+    expect(isDuckDuckGoChallenge('<div class="no-results">No results.</div>')).toBe(false);
+  });
+});

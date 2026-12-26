@@ -35,6 +35,7 @@ import {
   planBusinessSearches,
   planPropertySearches,
   planWebSearches,
+  resultIsOnSite,
   type RecordSearch,
 } from './queries.js';
 import { maskAddress, normalizePhoneE164, safeHttpUrl, verifyResultSignals } from './normalize.js';
@@ -620,10 +621,12 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               identity: identity.id,
               userId,
               queryId: dq.id,
-              sourceId: broker.id,
-              sourceType: 'broker',
+              // A site-scoped search can still return a page from another site. Only call
+              // it this broker's listing when the page really is on the broker's domain.
+              ...(resultIsOnSite(r.url, siteFilter)
+                ? { sourceId: broker.id, sourceType: 'broker', title: `${broker.sourceName} listing` }
+                : { sourceId: null, sourceType: 'search_engine', title: r.title || 'Web result' }),
               url: r.url,
-              title: `${broker.sourceName} listing`,
               snippet: r.snippet,
               signals,
               hasPhone,
@@ -1040,10 +1043,10 @@ async function executePhoneLookup(
             identity: identityId,
             userId,
             queryId: dq.id,
-            sourceId: broker.id,
-            sourceType: 'broker',
+            ...(resultIsOnSite(r.url, siteFilter)
+              ? { sourceId: broker.id, sourceType: 'broker', title: `${broker.sourceName} listing` }
+              : { sourceId: null, sourceType: 'search_engine', title: r.title || 'Web result' }),
             url: r.url,
-            title: `${broker.sourceName} listing`,
             snippet: r.snippet,
             signals: q.signals,
             hasPhone: true,

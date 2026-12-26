@@ -405,3 +405,20 @@ export function planBusinessSearches(
   }
   return dedupeByText(out);
 }
+
+/**
+ * Whether a search result's URL is on the site the search was scoped to. When the
+ * scope is only a display name (no domain known), there is nothing to compare, so the
+ * result is accepted as before.
+ */
+export function resultIsOnSite(url: string, siteFilter: string): boolean {
+  if (!siteFilter.includes('.')) return true;
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  const site = siteFilter.toLowerCase().replace(/^www\./, '');
+  return host === site || host.endsWith(`.${site}`);
+}
