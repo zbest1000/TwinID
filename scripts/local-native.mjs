@@ -2,6 +2,7 @@
 // Runs a complete TwinID test copy on this computer WITHOUT Docker.
 //
 //   node scripts/local-native.mjs          start (first run installs and builds)
+//   node scripts/local-native.mjs prepare  install, create the database and build, then exit
 //   node scripts/local-native.mjs stop     stop a copy started earlier
 //
 // It keeps everything inside this folder: a self-contained Postgres (downloaded
@@ -131,6 +132,12 @@ pnpmRun(['--filter', '@twinid/db', 'exec', 'tsx', 'src/seed/brokers.ts'], { env 
 if (!existsSync(join(root, 'apps', 'web', '.next', 'BUILD_ID'))) {
   log('building the web app (first run only, a few minutes)…');
   pnpmRun(['--filter', '@twinid/web', 'build'], { env: { ...env, NEXT_PUBLIC_API_URL: 'http://localhost:4000' } });
+}
+
+if (process.argv[2] === 'prepare') {
+  await pg.stop();
+  log('prepared. Start it with:  node scripts/local-native.mjs');
+  process.exit(0);
 }
 
 function start(name, args, cwd) {
