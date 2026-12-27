@@ -13,6 +13,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, openSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -31,6 +32,17 @@ function run(cmd, args, opts = {}) {
 }
 function works(cmd, args) {
   return spawnSync(cmd, args, { cwd: root, stdio: 'ignore', shell: win }).status === 0;
+}
+
+function portInUse(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host: '127.0.0.1' });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
 }
 
 if (process.argv[2] === 'stop') {
@@ -116,6 +128,11 @@ const pg = new EmbeddedPostgres({
   onLog: () => {},
   onError: (e) => console.error(`[postgres] ${e}`),
 });
+if (existsSync(join(dataDir, 'postmaster.pid')) && (await portInUse(PG_PORT))) {
+  log(`A copy is already running (its database is on port ${PG_PORT}).`);
+  log('Open http://localhost:3000, or stop it first with:  node scripts/local-native.mjs stop');
+  process.exit(process.argv[2] === 'prepare' ? 0 : 1);
+}
 if (fresh) {
   log('creating the local database…');
   await pg.initialise();
