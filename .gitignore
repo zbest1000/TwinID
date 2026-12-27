@@ -17,3 +17,7 @@ coverage/
 apps/api/seed/
 # Local test stack secrets (created by scripts/local-up)
 .env.local
+
+# Local no-Docker test stack (scripts/local-native.mjs)
+.local/
+tools/local-native/
