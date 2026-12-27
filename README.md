@@ -87,6 +87,22 @@ in a local Docker volume. It is for hands-on testing, not production: see
 is rate-limited; if a scan reports that the search provider blocked it, wait a few minutes
 or add a Brave or SerpAPI key to `.env.local` (`SEARCH_PROVIDER=brave`, `BRAVE_API_KEY=…`).
 
+**No Docker?** With only Node 20+ and Git installed:
+
+```bash
+node scripts/local-native.mjs        # start (first run installs, builds, creates the database)
+node scripts/local-native.mjs stop   # stop it
+```
+
+This downloads a self-contained Postgres into the project folder and keeps all data in
+`.local/`. Settings are in `apps/api/.env`. To use Brave Search instead of the free search,
+paste a key after `BRAVE_API_KEY=` in that file and restart; the script switches over by
+itself.
+
+Searches are paced: one at a time, a few seconds apart on the free search and about one a
+second on Brave's free plan, so a full scan takes a few minutes rather than seconds
+(`SEARCH_MIN_INTERVAL_MS` changes the spacing).
+
 ## Getting started
 
 Needs Node ≥ 20 (images use 24), pnpm 9, Docker. Postgres **must have pgvector**

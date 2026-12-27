@@ -27,6 +27,7 @@ import { EmailRepAccountProvider } from './emailrep.js';
 import { PostmarkEmailProvider, ResendEmailProvider } from './email-http.js';
 import { DisabledScreenshotProvider, HtmlSnapshotProvider } from './page-snapshot.js';
 import { DuckDuckGoSearchProvider, SerpApiSearchProvider, BraveSearchProvider } from './search.js';
+import { withPacing } from './paced-search.js';
 
 /**
  * Resolves the concrete provider implementations from config (§4: "wrap every
@@ -95,16 +96,16 @@ export function getSearchProvider(): SearchProvider {
       config.providers.search,
       {
         // Keyless real web results — the "real data" option for dev.
-        duckduckgo: () => new DuckDuckGoSearchProvider(),
+        duckduckgo: () => withPacing('duckduckgo', new DuckDuckGoSearchProvider()),
         serpapi: () => {
           const key = process.env.SERPAPI_KEY;
           if (!key || key === 'CHANGE_ME') throw new Error('SEARCH_PROVIDER=serpapi requires SERPAPI_KEY.');
-          return new SerpApiSearchProvider(key);
+          return withPacing('serpapi', new SerpApiSearchProvider(key));
         },
         brave: () => {
           const key = process.env.BRAVE_API_KEY;
           if (!key || key === 'CHANGE_ME') throw new Error('SEARCH_PROVIDER=brave requires BRAVE_API_KEY.');
-          return new BraveSearchProvider(key);
+          return withPacing('brave', new BraveSearchProvider(key));
         },
       },
       () => new MockSearchProvider(),

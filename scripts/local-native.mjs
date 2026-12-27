@@ -103,6 +103,9 @@ if (!existsSync(envFile)) {
       `FIELD_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
       `DATABASE_URL=${DATABASE_URL}`,
       'SEARCH_PROVIDER=duckduckgo',
+      '# Paste a Brave Search API key after the = to use Brave instead of the free search',
+      '# (https://brave.com/search/api). Then stop and start this script.',
+      'BRAVE_API_KEY=',
       'BREACH_PROVIDER=leakcheck',
       'ACCOUNT_PROVIDER=emailrep',
       'SCREENSHOT_PROVIDER=none',
@@ -162,6 +165,15 @@ if (fresh) {
 log(`database running on port ${PG_PORT}`);
 
 const env = { ...process.env, DATABASE_URL, PORT: String(API_PORT) };
+// A Brave key in apps/api/.env (or the environment) switches web search to Brave.
+const braveKey =
+  process.env.BRAVE_API_KEY ?? (readFileSync(envFile, 'utf8').match(/^BRAVE_API_KEY=[ \t]*(\S+)/m)?.[1] ?? '');
+if (braveKey && braveKey !== 'CHANGE_ME' && !process.env.SEARCH_PROVIDER) {
+  env.SEARCH_PROVIDER = 'brave';
+  log('web search: Brave (key found)');
+} else {
+  log('web search: free DuckDuckGo search, paced (add BRAVE_API_KEY to apps/api/.env for Brave)');
+}
 log('applying migrations and loading the broker directory…');
 pnpmRun(['db:migrate'], { env });
 pnpmRun(['--filter', '@twinid/db', 'exec', 'tsx', 'src/seed/brokers.ts'], { env });
