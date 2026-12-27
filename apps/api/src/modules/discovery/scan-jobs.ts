@@ -113,3 +113,29 @@ export function decideScanStart(input: {
   }
   return { kind: 'start', staleJobIds };
 }
+
+/**
+ * Turns anything thrown during a scan into a short message that is safe to store and
+ * show. Database driver errors embed the full SQL and its parameters (the person's
+ * details and scraped page text), and scraped text can contain characters the store
+ * rejects, so those are replaced by a fixed sentence; other messages are stripped of
+ * control characters and capped.
+ */
+export function safeErrorMessage(err: unknown, fallback = 'failed'): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
+  const e = err as Error & { query?: unknown; code?: unknown; cause?: unknown };
+  const fromDatabase =
+    /^Failed query:/i.test(e.message) ||
+    typeof e.query === 'string' ||
+    (e.cause instanceof Error && /Postgres/i.test(e.cause.name ?? ''));
+  if (fromDatabase) return 'A result could not be saved (database error).';
+  // eslint-disable-next-line no-control-regex
+  const clean = e.message.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean.length > 200 ? `${clean.slice(0, 197)}...` : clean || fallback;
+}
+
+/** Text scraped from the web can carry NUL bytes, which Postgres text columns reject. */
+export function storableText<T extends string | null | undefined>(value: T): T {
+  // eslint-disable-next-line no-control-regex
+  return (typeof value === 'string' ? value.replace(/\u0000/g, '') : value) as T;
+}

@@ -45,7 +45,9 @@ import { DedupIndex, dedupKeys } from './dedup.js';
 import {
   isActiveStatus,
   parseScanDoc,
+  safeErrorMessage,
   serializeScanDoc,
+  storableText,
   type JobStatus,
   type ScanProgress,
 } from './scan-jobs.js';
@@ -281,8 +283,12 @@ export async function runScan(payload: DiscoveryJobPayload): Promise<ScanSummary
   try {
     return await executeScan(payload);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Scan failed.';
-    await jobsRepo.finishJob(jobId, 'failed', { error: message }).catch(() => {});
+    // The job row MUST reach a terminal state. Use a message that is always storable,
+    // and if even that write fails, retry once with a fixed sentence.
+    const message = safeErrorMessage(err, 'Scan failed.');
+    await jobsRepo
+      .finishJob(jobId, 'failed', { error: message })
+      .catch(() => jobsRepo.finishJob(jobId, 'failed', { error: 'Scan failed.' }).catch(() => {}));
     throw err;
   }
 }
@@ -424,7 +430,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
     } catch (err) {
       if (err instanceof ScanStopped) throw err;
       summary.partial = true;
-      summary.errors.push(`${label}: ${err instanceof Error ? err.message : 'failed'}`);
+      summary.errors.push(`${label}: ${safeErrorMessage(err, 'failed')}`);
     }
   };
 
@@ -450,7 +456,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
             results = await search.search(q.text, { limit: RESULTS_PER_QUERY });
           } catch (err) {
             summary.partial = true;
-            summary.errors.push(`${q.category}: ${err instanceof Error ? err.message : 'search failed'}`);
+            summary.errors.push(`${q.category}: ${safeErrorMessage(err, 'search failed')}`);
           }
           endCall();
           // The query row records what was actually asked: a web search, verbatim text.
@@ -496,7 +502,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
             // Per-email isolation: a rate-limit/timeout on one email must not drop the rest.
             endCall();
             summary.partial = true;
-            summary.errors.push(`breach ${email}: ${err instanceof Error ? err.message : 'failed'}`);
+            summary.errors.push(`breach ${email}: ${safeErrorMessage(err, 'failed')}`);
             continue;
           }
           endCall();
@@ -559,7 +565,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
             // Per-email isolation, like the breach loop.
             endCall();
             summary.partial = true;
-            summary.errors.push(`paste ${email}: ${err instanceof Error ? err.message : 'failed'}`);
+            summary.errors.push(`paste ${email}: ${safeErrorMessage(err, 'failed')}`);
             continue;
           }
           endCall();
@@ -609,7 +615,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
           } catch (err) {
             summary.partial = true;
             summary.errors.push(
-              `broker:${broker.sourceName}: ${err instanceof Error ? err.message : 'search failed'}`,
+              `broker:${broker.sourceName}: ${safeErrorMessage(err, 'search failed')}`,
             );
           }
           endCall();
@@ -682,7 +688,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
         } catch (err) {
           summary.partial = true;
           // Never echo the query: it may contain the street address.
-          summary.errors.push(`${q.category}: ${err instanceof Error ? err.message : 'search failed'}`);
+          summary.errors.push(`${q.category}: ${safeErrorMessage(err, 'search failed')}`);
         }
         endCall();
         const dq = await repo.createQuery(jobId, q.logText, q.sourceType);
@@ -707,7 +713,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
             results = await search.search(item.text, { siteFilter, limit: 1, kind: item.kind });
           } catch (err) {
             summary.partial = true;
-            summary.errors.push(`${category}:${site.sourceName}: ${err instanceof Error ? err.message : 'search failed'}`);
+            summary.errors.push(`${category}:${site.sourceName}: ${safeErrorMessage(err, 'search failed')}`);
           }
           endCall();
           const dq = await repo.createQuery(jobId, `${item.logText}:site:${site.sourceName}`, sourceType);
@@ -1056,7 +1062,7 @@ async function executePhoneLookup(
       }
     } catch (err) {
       summary.partial = true;
-      summary.errors.push(`${broker.sourceName}: ${(err as Error).message}`);
+      summary.errors.push(`${broker.sourceName}: ${safeErrorMessage(err)}`);
     }
   }
 
@@ -1090,7 +1096,7 @@ async function executePhoneLookup(
       }
     } catch (err) {
       summary.partial = true;
-      summary.errors.push(`web: ${(err as Error).message}`);
+      summary.errors.push(`web: ${safeErrorMessage(err)}`);
     }
   }
 
@@ -1311,8 +1317,8 @@ async function persistFinding(args: {
     sourceId: args.sourceId,
     queryId: args.queryId,
     sourceUrl: args.url,
-    title: args.title,
-    snippet: args.snippet ? `${args.snippet} (${explainMatch(signals)})` : explainMatch(signals),
+    title: storableText(args.title),
+    snippet: storableText(args.snippet ? `${args.snippet} (${explainMatch(signals)})` : explainMatch(signals)),
     contentType: args.sourceType,
     confidenceScore: confidence.score,
     riskScore: risk.overall,

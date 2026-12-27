@@ -118,6 +118,18 @@ const { default: EmbeddedPostgres } = await import(
   pathToFileURL(join(tools, 'node_modules', 'embedded-postgres', 'dist', 'index.js')).href
 );
 const dataDir = join(local, 'pgdata');
+if (existsSync(join(dataDir, 'postmaster.pid')) && (await portInUse(PG_PORT))) {
+  log(`A copy is already running (its database is on port ${PG_PORT}).`);
+  log('Open http://localhost:3000, or stop it first with:  node scripts/local-native.mjs stop');
+  process.exit(process.argv[2] === 'prepare' ? 0 : 1);
+}
+// A database created by an earlier version of this script on Windows is not UTF-8 and
+// breaks scans. It only ever held test data, so start it over.
+const marker = join(local, 'pg-utf8');
+if (existsSync(join(dataDir, 'PG_VERSION')) && !existsSync(marker)) {
+  log('the local test database was created without UTF-8 support; recreating it (test data is reset)…');
+  rmSync(dataDir, { recursive: true, force: true });
+}
 const fresh = !existsSync(join(dataDir, 'PG_VERSION'));
 const pg = new EmbeddedPostgres({
   databaseDir: dataDir,
@@ -125,20 +137,21 @@ const pg = new EmbeddedPostgres({
   password: 'twinid',
   port: PG_PORT,
   persistent: true,
+  // Windows would otherwise create the cluster in the system code page (WIN1252),
+  // which cannot store emoji or most non-Latin text found on the web.
+  initdbFlags: ['--encoding=UTF8', '--locale=C'],
   onLog: () => {},
   onError: (e) => console.error(`[postgres] ${e}`),
 });
-if (existsSync(join(dataDir, 'postmaster.pid')) && (await portInUse(PG_PORT))) {
-  log(`A copy is already running (its database is on port ${PG_PORT}).`);
-  log('Open http://localhost:3000, or stop it first with:  node scripts/local-native.mjs stop');
-  process.exit(process.argv[2] === 'prepare' ? 0 : 1);
-}
 if (fresh) {
   log('creating the local database…');
   await pg.initialise();
 }
 await pg.start();
-if (fresh) await pg.createDatabase('twinid');
+if (fresh) {
+  await pg.createDatabase('twinid');
+  writeFileSync(marker, 'ok');
+}
 log(`database running on port ${PG_PORT}`);
 
 const env = { ...process.env, DATABASE_URL };

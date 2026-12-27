@@ -118,3 +118,29 @@ describe('scan job document', () => {
     expect(parseScanDoc('not json').progress.total).toBe(0);
   });
 });
+
+describe('safeErrorMessage', () => {
+  it('never leaks SQL or parameters from a database error', async () => {
+    const { safeErrorMessage } = await import('./scan-jobs.js');
+    const err = Object.assign(new Error('Failed query: insert into "findings" (...) values ($1)\nparams: jane@example.com,412 Oak St'), {
+      query: 'insert into "findings"',
+    });
+    const msg = safeErrorMessage(err);
+    expect(msg).toBe('A result could not be saved (database error).');
+    expect(msg).not.toMatch(/jane@example\.com|insert into/);
+  });
+  it('strips control characters, caps length and falls back', async () => {
+    const { safeErrorMessage } = await import('./scan-jobs.js');
+    expect(safeErrorMessage(new Error('Search\u0000 failed\n(network error).'))).toBe('Search failed (network error).');
+    expect(safeErrorMessage(new Error('x'.repeat(500))).length).toBe(200);
+    expect(safeErrorMessage('boom', 'search failed')).toBe('search failed');
+  });
+});
+
+describe('storableText', () => {
+  it('removes NUL bytes and leaves other text, including emoji, alone', async () => {
+    const { storableText } = await import('./scan-jobs.js');
+    expect(storableText('a\u0000b \u{1F517} c')).toBe('ab \u{1F517} c');
+    expect(storableText(null)).toBeNull();
+  });
+});
