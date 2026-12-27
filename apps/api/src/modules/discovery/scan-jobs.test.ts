@@ -144,3 +144,13 @@ describe('storableText', () => {
     expect(storableText(null)).toBeNull();
   });
 });
+
+describe('summarizeScanErrors', () => {
+  it('groups identical messages and counts them', async () => {
+    const { summarizeScanErrors } = await import('./scan-jobs.js');
+    expect(summarizeScanErrors([])).toBeNull();
+    expect(
+      summarizeScanErrors(['broker:Spokeo: Blocked.', 'broker:Radaris: Blocked.', 'breach a@b.co: Timed out.']),
+    ).toBe('2 checks: Blocked. | Timed out.');
+  });
+});

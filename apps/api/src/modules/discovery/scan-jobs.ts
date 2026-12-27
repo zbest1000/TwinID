@@ -139,3 +139,24 @@ export function storableText<T extends string | null | undefined>(value: T): T {
   // eslint-disable-next-line no-control-regex
   return (typeof value === 'string' ? value.replace(/\u0000/g, '') : value) as T;
 }
+
+/**
+ * One short line for a scan's error column. A blocked search provider produces the same
+ * message for every source, so group identical messages and count them instead of
+ * repeating one sentence dozens of times. Per-source detail stays in `summary.errors`.
+ */
+export function summarizeScanErrors(errors: string[], max = 4): string | null {
+  if (errors.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const e of errors) {
+    const i = e.lastIndexOf(': ');
+    const message = i >= 0 ? e.slice(i + 2) : e;
+    counts.set(message, (counts.get(message) ?? 0) + 1);
+  }
+  const parts = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([message, n]) => (n > 1 ? `${n} checks: ${message}` : message));
+  if (counts.size > max) parts.push(`and ${counts.size - max} other kinds of error`);
+  return parts.join(' | ');
+}

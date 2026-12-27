@@ -48,6 +48,7 @@ import {
   safeErrorMessage,
   serializeScanDoc,
   storableText,
+  summarizeScanErrors,
   type JobStatus,
   type ScanProgress,
 } from './scan-jobs.js';
@@ -762,12 +763,14 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
     // A scan that produced findings OR hit no errors is 'completed' (partial failures
     // are noted in the error message + summary.partial); only a scan where every
     // category threw and nothing landed is 'failed'.
-    const status = summary.found > 0 || summary.errors.length === 0 ? 'completed' : 'failed';
+    // Results that were re-seen (deduped / reappeared) also prove part of the scan worked.
+    const landed = summary.found + summary.deduped + summary.reappeared > 0;
+    const status = landed || summary.errors.length === 0 ? 'completed' : 'failed';
     progress.currentSource = null;
     progress.found = summary.found;
     const finished = await jobsRepo.finishJob(jobId, status, {
       resultJson: serializeScanDoc({ progress, summary }),
-      error: summary.errors.join('; ') || null,
+      error: summarizeScanErrors(summary.errors),
     });
     // false → cancelled between the last call and here; `cancelled` stands.
     stopped = !finished;
