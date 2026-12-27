@@ -5,6 +5,10 @@
 //   node scripts/local-native.mjs prepare  install, create the database and build, then exit
 //   node scripts/local-native.mjs stop     stop a copy started earlier
 //
+// A second, API-only copy can run beside the first for an automated check:
+//   TWINID_STATE_DIR=.local-check TWINID_PG_PORT=5435 TWINID_API_PORT=4010 \
+//   TWINID_NO_WEB=1 TWINID_RUN_SECONDS=300 node scripts/local-native.mjs
+//
 // It keeps everything inside this folder: a self-contained Postgres (downloaded
 // through npm into tools/local-native), its data in .local/, and the app itself.
 // Real searches use keyless services (DuckDuckGo, LeakCheck, the Have I Been Pwned
@@ -18,10 +22,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const local = join(root, '.local');
+const local = join(root, process.env.TWINID_STATE_DIR ?? '.local');
 const tools = join(root, 'tools', 'local-native');
 const pidFile = join(local, 'pids.json');
 const PG_PORT = Number(process.env.TWINID_PG_PORT ?? 5434);
+const API_PORT = Number(process.env.TWINID_API_PORT ?? 4000);
+const NO_WEB = process.env.TWINID_NO_WEB === '1';
+const RUN_SECONDS = Number(process.env.TWINID_RUN_SECONDS ?? 0);
 const DATABASE_URL = `postgresql://twinid:twinid@localhost:${PG_PORT}/twinid`;
 const win = process.platform === 'win32';
 
@@ -154,12 +161,12 @@ if (fresh) {
 }
 log(`database running on port ${PG_PORT}`);
 
-const env = { ...process.env, DATABASE_URL };
+const env = { ...process.env, DATABASE_URL, PORT: String(API_PORT) };
 log('applying migrations and loading the broker directory…');
 pnpmRun(['db:migrate'], { env });
 pnpmRun(['--filter', '@twinid/db', 'exec', 'tsx', 'src/seed/brokers.ts'], { env });
 
-if (!existsSync(join(root, 'apps', 'web', '.next', 'BUILD_ID'))) {
+if (!NO_WEB && !existsSync(join(root, 'apps', 'web', '.next', 'BUILD_ID'))) {
   log('building the web app (first run only, a few minutes)…');
   pnpmRun(['--filter', '@twinid/web', 'build'], { env: { ...env, NEXT_PUBLIC_API_URL: 'http://localhost:4000' } });
 }
@@ -177,11 +184,11 @@ function start(name, args, cwd) {
   return child;
 }
 const api = start('api', ['exec', 'tsx', 'src/main.ts'], join(root, 'apps', 'api'));
-const web = start('web', ['exec', 'next', 'start', '-p', '3000'], join(root, 'apps', 'web'));
-writeFileSync(pidFile, JSON.stringify({ runner: process.pid, api: api.pid, web: web.pid }));
+const web = NO_WEB ? null : start('web', ['exec', 'next', 'start', '-p', '3000'], join(root, 'apps', 'web'));
+writeFileSync(pidFile, JSON.stringify({ runner: process.pid, api: api.pid, ...(web ? { web: web.pid } : {}) }));
 
 log('');
-log('TwinID is starting. Open http://localhost:3000 in about half a minute.');
+log(NO_WEB ? `TwinID API is starting on http://localhost:${API_PORT}.` : 'TwinID is starting. Open http://localhost:3000 in about half a minute.');
 log(`Logs: ${join(local, 'api.log')} and web.log`);
 log('Stop: press Ctrl+C here, or run  node scripts/local-native.mjs stop');
 
@@ -189,7 +196,7 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
-  for (const c of [api, web]) {
+  for (const c of [api, web].filter(Boolean)) {
     try {
       if (win) spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { stdio: 'ignore' });
       else process.kill(-c.pid, 'SIGTERM');
@@ -203,4 +210,5 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+if (RUN_SECONDS > 0) setTimeout(shutdown, RUN_SECONDS * 1000);
 setInterval(() => {}, 1 << 30);

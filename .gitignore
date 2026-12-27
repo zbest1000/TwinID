@@ -20,4 +20,5 @@ apps/api/seed/
 
 # Local no-Docker test stack (scripts/local-native.mjs)
 .local/
+.local-*/
 tools/local-native/
