@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
-import { db, schema } from '../index.js';
+import { db, directory } from '../index.js';
 
 /**
  * Imports the REAL California data-broker registry (DELETE Act / SB 362) into the
@@ -13,15 +12,15 @@ import { db, schema } from '../index.js';
  *
  * Source: https://cppa.ca.gov/data_broker_registry/ → registry2025.csv (public data).
  *
- * Idempotent: a broker already in the registry (matched case-insensitively by name) is
- * ENRICHED — we attach jurisdiction + contact email and backfill website/opt-out only
- * where they're missing, so curated opt-out URLs are never clobbered. Unseen brokers
- * are inserted. Re-running never duplicates.
+ * Goes through the same import engine as every other reference (directory/plan.ts): gaps
+ * are filled, a value that differs from ours becomes a suggestion for staff to decide, and
+ * re-running changes nothing. New companies are directory-only (not scanned).
  */
 
+const SOURCE_URL = 'https://cppa.ca.gov/data_broker_registry/';
 const CSV_PATH = fileURLToPath(new URL('./data/ca_registry2025.csv', import.meta.url));
 const JURISDICTION = 'CA';
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RETRIEVED_AT = '2026-08-09T00:00:00.000Z'; // when the committed CSV was downloaded
 
 /** RFC-4180 tokenizer — handles quoted fields with embedded commas, quotes, newlines. */
 function parseCsv(input: string): string[][] {
@@ -68,20 +67,6 @@ function parseCsv(input: string): string[][] {
   return rows;
 }
 
-/** Normalize a registry-provided URL to a validated absolute href, or null. */
-function normalizeUrl(raw: string | undefined): string | null {
-  const s = (raw ?? '').trim();
-  if (!s || !s.includes('.') || /^n\/?a$/i.test(s)) return null;
-  const candidate = s.includes('://') ? s : `https://${s}`;
-  try {
-    const u = new URL(candidate);
-    if (!u.hostname.includes('.')) return null;
-    return u.href;
-  } catch {
-    return null;
-  }
-}
-
 /** Collapse all whitespace (incl. the NBSPs the CPPA export sprinkles into headers). */
 function clean(s: string | undefined): string {
   return (s ?? '').replace(/\s+/g, ' ').trim();
@@ -91,7 +76,8 @@ function findColumn(header: string[], match: (h: string) => boolean): number {
   return header.findIndex((h) => match(clean(h).toLowerCase()));
 }
 
-async function main() {
+/** Reads the committed registry CSV and applies it through the import engine. */
+export async function importCaRegistry() {
   const rows = parseCsv(readFileSync(CSV_PATH, 'utf8'));
 
   // The CPPA export leads with an annotation row; the real header is the row whose
@@ -109,86 +95,42 @@ async function main() {
   );
   if (nameIdx === -1) throw new Error('Registry CSV missing the broker-name column.');
 
-  // Parse + dedupe within the file (case-insensitive by name), first occurrence wins.
-  const byName = new Map<string, { name: string; website: string | null; email: string | null; optOut: string | null }>();
+  const facts = new Map<string, directory.BrokerFact>();
   for (const r of rows.slice(headerIdx + 1)) {
     const name = clean(r[nameIdx]);
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (byName.has(key)) continue;
-    const website = normalizeUrl(websiteIdx >= 0 ? r[websiteIdx] : undefined);
-    const email = ((emailIdx >= 0 ? r[emailIdx] : '') ?? '').trim();
-    const optOut = normalizeUrl(ccpaIdx >= 0 ? r[ccpaIdx] : undefined) ?? website;
-    byName.set(key, {
+    const key = directory.nameKey(name);
+    if (!key || facts.has(key)) continue; // first row per company wins
+    const cell = (i: number) => (i >= 0 ? clean(r[i]) : '');
+    facts.set(key, {
+      key,
       name,
-      website,
-      email: EMAIL_RE.test(email) ? email.toLowerCase() : null,
-      optOut,
+      baseUrl: directory.originOf(cell(websiteIdx)),
+      contactEmails: directory.extractEmails(cell(emailIdx)).filter((e) => !directory.isPersonalAddress(e)),
+      optOutUrl: directory.firstUrl(cell(ccpaIdx)),
+      jurisdiction: JURISDICTION,
     });
   }
 
-  // Snapshot existing rows to decide enrich-vs-insert (no DB unique index on name).
-  const existing = await db
-    .select({
-      id: schema.sourceRegistry.id,
-      sourceName: schema.sourceRegistry.sourceName,
-      baseUrl: schema.sourceRegistry.baseUrl,
-      optOutUrl: schema.sourceRegistry.optOutUrl,
-    })
-    .from(schema.sourceRegistry);
-  const existingByName = new Map(existing.map((e) => [e.sourceName.trim().toLowerCase(), e]));
-
-  let inserted = 0;
-  let enriched = 0;
-  const toInsert: (typeof schema.sourceRegistry.$inferInsert)[] = [];
-
-  for (const [key, b] of byName) {
-    const hit = existingByName.get(key);
-    if (hit) {
-      // Enrich: add provenance; backfill website/opt-out only where currently empty so
-      // known-good curated opt-out URLs are preserved.
-      await db
-        .update(schema.sourceRegistry)
-        .set({
-          jurisdiction: JURISDICTION,
-          contactEmail: b.email,
-          baseUrl: hit.baseUrl ?? b.website,
-          optOutUrl: hit.optOutUrl ?? b.optOut,
-          removalSupported: true,
-        })
-        .where(eq(schema.sourceRegistry.id, hit.id));
-      enriched++;
-    } else {
-      toInsert.push({
-        sourceName: b.name,
-        sourceType: 'broker',
-        baseUrl: b.website,
-        optOutUrl: b.optOut,
-        contactEmail: b.email,
-        jurisdiction: JURISDICTION,
-        removalSupported: true,
-        recheckIntervalDays: 30,
-        riskCategory: 'privacy',
-      });
-      inserted++;
-    }
-  }
-
-  if (toInsert.length > 0) {
-    // Chunk the bulk insert to stay well under Postgres parameter limits.
-    const CHUNK = 200;
-    for (let i = 0; i < toInsert.length; i += CHUNK) {
-      await db.insert(schema.sourceRegistry).values(toInsert.slice(i, i + CHUNK));
-    }
-  }
-
+  const plan = await directory.applyImport(db, {
+    origin: 'ca_registry',
+    sourceUrl: SOURCE_URL,
+    sourceLabel: '2025',
+    retrievedAt: RETRIEVED_AT,
+    facts: [...facts.values()],
+  });
+  const c = plan.counts;
   console.log(
-    `CA registry import: ${byName.size} unique brokers in CSV → ${inserted} inserted, ${enriched} enriched.`,
+    `CA registry import: ${c.entries} companies → ${c.added} added, ${c.updated} updated, ${c.unchanged} unchanged, ${c.newSuggestions} new suggestions for review.`,
   );
-  process.exit(0);
+  return plan;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Run directly (`tsx src/seed/import-registry-brokers.ts`); `brokers.ts` also calls it.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  importCaRegistry()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}

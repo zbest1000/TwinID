@@ -1,4 +1,5 @@
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
+import type { BrokerContact } from '../directory/contact.js';
 
 /**
  * Generates the guided workflow for an action: ordered steps + (for removals) a
@@ -15,6 +16,8 @@ export interface ActionContext {
   sourceType: string | null;
   sourceUrl: string;
   optOutUrl: string | null;
+  /** The broker directory's "who to contact" for this source, when it has one. */
+  contact?: BrokerContact | null;
   // The specific matched identifier (e.g. the phone or email that was found), so the
   // removal request names the exact record instead of leaning on a flaky URL.
   matchedDetail?: { label: string; value: string } | null;
@@ -58,6 +61,96 @@ function guard(a: GeneratedAction): GeneratedAction {
   return a;
 }
 
+export const removalSubject = (fullName: string | null) =>
+  `Personal information removal request — ${fullName ?? 'the account holder'}`;
+
+const REQUIREMENT_STEP: Record<BrokerContact['requirements'][number]['key'], string> = {
+  listing_url: 'the link to your listing',
+  email_verification: 'an email address you can open, to confirm the request',
+  phone_verification: 'a phone you can answer, to confirm the request',
+  account: 'an account on the site (use as few details as you can)',
+  id: 'a copy of an ID',
+};
+
+/** How to reach this broker, from the directory: the first steps of a removal request. */
+function contactSteps(where: string, ctx: ActionContext): GeneratedStep[] {
+  const c = ctx.contact;
+  if (!c) {
+    return [
+      ctx.optOutUrl
+        ? { title: 'Open the opt-out page', instructions: `Go to ${ctx.optOutUrl} and start the opt-out / suppression process.` }
+        : { title: 'Find the removal/contact channel', instructions: `Locate the privacy, opt-out, or contact channel for ${where}.` },
+      { title: 'Submit your request', instructions: 'Use the email template below (copy it), or fill out their opt-out form with the same details.' },
+    ];
+  }
+  const site = c.handledBy?.name ?? where;
+  const email = c.contactEmails[0];
+  const steps: GeneratedStep[] = [];
+
+  if (c.requirements.length > 0) {
+    steps.push({
+      title: 'Have these ready',
+      instructions: `${site} may ask for: ${c.requirements.map((r) => REQUIREMENT_STEP[r.key]).join('; ')}.${c.idAdvice ? ` ${c.idAdvice}` : ''}`,
+    });
+  }
+  const emailStep: GeneratedStep | null = email
+    ? { title: `Email ${site}`, instructions: `Send the request below to ${email}. It already names you and the record.` }
+    : null;
+  const page = c.optOutUrl ?? c.contactUrl;
+  const via = c.handledBy ? ` ${site} handles opt-outs for ${where}.` : '';
+  const formStep: GeneratedStep | null = c.optOutUrl
+    ? {
+        title: 'Fill in the opt-out form',
+        instructions: `Go to ${c.optOutUrl}.${via} Give only what it needs to find your record, using the same details as the request below.`,
+      }
+    : c.optOutOnListing
+      ? { title: 'Use the control on your listing', instructions: `Open your listing on ${site} and choose its remove or opt-out option.` }
+      : c.contactUrl
+        ? { title: 'Use the contact page', instructions: `Go to ${c.contactUrl} and paste the request below.` }
+        : null;
+  const find: GeneratedStep = {
+    title: 'Find the privacy contact',
+    instructions: `We have no direct route on file for ${site}. Look for a privacy or contact link${c.privacyPolicyUrl ? ` in its privacy policy (${c.privacyPolicyUrl})` : ' on the site'} and send the request below.`,
+  };
+
+  switch (c.method) {
+    case 'email':
+      steps.push(emailStep ?? formStep ?? find);
+      break;
+    case 'online_and_email':
+      steps.push(formStep ?? emailStep ?? find);
+      if (formStep && emailStep) steps.push({ title: 'Or send it by email', instructions: `If the form does not work, email the request below to ${email}. You only need one of the two; mark this step done either way.` });
+      break;
+    case 'mail':
+      steps.push({
+        title: 'Send it by post or fax',
+        instructions: `${site} takes requests by post or fax. ${page ? `Get the current address or number, and any form, from ${page}` : 'Look for the current address or number in its privacy policy'}, then send the request below.`,
+      });
+      break;
+    case 'phone':
+      steps.push({
+        title: 'Ask by phone',
+        instructions: `${site} handles requests by phone. ${page ? `Get the current number from ${page}.` : 'Look for the number on its contact page.'} Use the request below as your script, and note the date and any reference number.`,
+      });
+      break;
+    case 'account_required':
+      steps.push({
+        title: 'Sign in and ask for removal',
+        instructions: `${page ? `Start from ${page}. ` : ''}${site} wants you to have an account. Use as few details as you can${email ? `, or email the request below to ${email} instead` : ''}.`,
+      });
+      break;
+    case 'none_known':
+      steps.push({
+        title: 'Ask anyway',
+        instructions: `We do not know of an opt-out for ${site}.${email ? ` You can still write to ${email}` : ' You can still write to them'} with the request below. The best route is often to remove the record at the site it was copied from.`,
+      });
+      break;
+    default:
+      steps.push(formStep ?? emailStep ?? find);
+  }
+  return steps;
+}
+
 export function generateAction(type: ActionType, ctx: ActionContext): GeneratedAction {
   const who = ctx.fullName ?? 'the account holder';
   const where = ctx.sourceName ?? ctx.sourceUrl;
@@ -94,7 +187,7 @@ export function generateAction(type: ActionType, ctx: ActionContext): GeneratedA
       });
 
     case 'request_removal': {
-      const subject = `Personal information removal request — ${who}`;
+      const subject = removalSubject(ctx.fullName);
       const body = [
         `To whom it may concern at ${where},`,
         ``,
@@ -122,10 +215,7 @@ export function generateAction(type: ActionType, ctx: ActionContext): GeneratedA
       ].join('\n');
 
       const steps: GeneratedStep[] = [
-        ctx.optOutUrl
-          ? { title: 'Open the opt-out page', instructions: `Go to ${ctx.optOutUrl} and start the opt-out / suppression process.` }
-          : { title: 'Find the removal/contact channel', instructions: `Locate the privacy, opt-out, or contact channel for ${where}.` },
-        { title: 'Submit your request', instructions: 'Use the email template below (copy it), or fill out their opt-out form with the same details.' },
+        ...contactSteps(where, ctx),
         { title: 'Save a copy', instructions: 'Keep the confirmation email or reference number. Upload it here as evidence.' },
         { title: 'Wait the stated window', instructions: 'Most services act within a few business days to a few weeks.' },
         { title: 'Verify', instructions: 'Run verification to check whether the listing is gone.' },

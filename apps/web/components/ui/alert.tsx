@@ -3,15 +3,34 @@ import { cn } from '../../lib/utils';
 
 type Tone = 'info' | 'success' | 'warning' | 'error';
 
-// Status is never conveyed by color alone (a11y rule): each tone has an icon glyph + label.
-const tones: Record<Tone, { wrap: string; glyph: string; label: string }> = {
-  info: { wrap: 'border-border bg-muted text-foreground', glyph: 'ℹ', label: 'Note' },
-  success: { wrap: 'border-success/30 bg-success/10 text-foreground', glyph: '✓', label: 'Success' },
-  warning: { wrap: 'border-warning/40 bg-warning/10 text-foreground', glyph: '!', label: 'Warning' },
+// Calm by design: every tone sits on the same neutral surface; only the glyph carries
+// colour (no red chrome). Status is never colour-only — each tone has a glyph and a
+// screen-reader word.
+const tones: Record<Tone, { glyph: React.ReactNode; color: string; label: string }> = {
+  info: {
+    color: 'text-muted-foreground',
+    label: 'Note',
+    glyph: (
+      <>
+        <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M8 7.2v3.6M8 4.9v.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </>
+    ),
+  },
+  success: {
+    color: 'text-resolved',
+    label: 'Success',
+    glyph: <path d="M2.6 8.4l3.4 3.4 7.4-7.6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />,
+  },
+  warning: {
+    color: 'text-high',
+    label: 'Warning',
+    glyph: <path d="M8 1.8l6.8 11.8H1.2z" fill="currentColor" />,
+  },
   error: {
-    wrap: 'border-destructive/40 bg-destructive/10 text-foreground',
-    glyph: '✕',
+    color: 'text-critical',
     label: 'Error',
+    glyph: <path d="M8 1.2L14.8 8 8 14.8 1.2 8z" fill="currentColor" />,
   },
 };
 
@@ -19,28 +38,34 @@ export function Alert({
   tone = 'info',
   title,
   label,
+  action,
   children,
   className,
 }: {
   tone?: Tone;
   title?: string;
-  // Overrides the screen-reader status word (default derived from tone). Use when the tone's
-  // colour is right but its generic label isn't — e.g. a breach result is red but not an "Error".
+  /** Overrides the screen-reader status word (default derived from tone). */
   label?: string;
+  /** Optional button(s) on the right, e.g. Retry / Resend. */
+  action?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
 }) {
   const t = tones[tone];
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className={cn('flex gap-3 rounded-md border p-3 text-sm', t.wrap, className)}>
-      <span aria-hidden className="mt-0.5 font-bold">
+    <div
+      role={tone === 'error' ? 'alert' : 'status'}
+      className={cn('flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-surface-2 px-3.5 py-3 text-sm', className)}
+    >
+      <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" className={cn('mt-0.5 shrink-0', t.color)}>
         {t.glyph}
-      </span>
-      <div>
+      </svg>
+      <div className="min-w-0 flex-1 basis-48">
         <span className="sr-only">{label ?? t.label}: </span>
-        {title && <p className="font-medium">{title}</p>}
-        {children && <div className={cn(title && 'mt-0.5 text-muted-foreground')}>{children}</div>}
+        {title && <p className="font-medium text-foreground">{title}</p>}
+        {children && <div className={cn('text-13', title ? 'mt-0.5 text-muted-foreground' : 'text-foreground')}>{children}</div>}
       </div>
+      {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>
   );
 }

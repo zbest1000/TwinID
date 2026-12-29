@@ -51,3 +51,18 @@ describe('compositeRisk', () => {
     expect(compositeRisk({ privacy: 0, security: 0, reputation: 0, employment: 0, family: 0, executive: 0 })).toBe(0);
   });
 });
+
+describe('compositeRisk dominant-dimension floor', () => {
+  const zero = { privacy: 0, security: 0, reputation: 0, employment: 0, family: 0, executive: 0 };
+  it('rates a single severe dimension as high risk', () => {
+    expect(compositeRisk({ ...zero, security: 90 })).toBe(77);
+    expect(riskBandFor(compositeRisk({ ...zero, security: 90 }))).toBe('high');
+  });
+  it('keeps a single mild dimension low', () => {
+    expect(riskBandFor(compositeRisk({ ...zero, privacy: 30 }))).toBe('low');
+  });
+  it('lets breadth exceed the floor', () => {
+    const broad = compositeRisk({ privacy: 90, security: 90, reputation: 90, employment: 90, family: 90, executive: 90 });
+    expect(broad).toBe(90);
+  });
+});

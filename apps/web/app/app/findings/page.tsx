@@ -1,353 +1,553 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../../../lib/auth-context';
 import {
-  api,
   ApiError,
-  type ConfidenceBand,
-  type Finding,
+  DATA_CHANGED_EVENT,
+  findingsApi,
+  type FindingListItem,
   type OwnershipStatus,
-  type RiskBand,
 } from '../../../lib/api';
-import { Button, buttonClasses } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
-import { Alert } from '../../../components/ui/alert';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
-import { Select } from '../../../components/ui/select';
-import { Input } from '../../../components/ui/input';
-import { Checkbox } from '../../../components/ui/checkbox';
-import { EmptyState } from '../../../components/ui/empty-state';
-import { LoadingRows } from '../../../components/ui/skeleton';
-import { cn, safeHref } from '../../../lib/utils';
+import { Alert, Button, EmptyState, Kbd, PageHeader, buttonClasses, useToast } from '../../../components/ui';
+import { FindingRow, FindingRowSkeleton } from './_components/finding-row';
+import { FilterBar, OwnershipTabs, type OwnershipCounts } from './_components/findings-toolbar';
+import { FindingDrawer } from './_components/finding-drawer';
+import {
+  hasNarrowing,
+  readFilters,
+  toQuery,
+  writeFilters,
+  type Filters,
+  type OwnershipTab,
+} from './_components/format';
 
-const bandTone = (b: ConfidenceBand) =>
-  b === 'very_high' || b === 'high' ? 'success' : b === 'medium' ? 'primary' : 'neutral';
+const PAGE = 50;
+const MAX_LIMIT = 200;
+const TABS: OwnershipTab[] = ['all', 'unreviewed', 'mine', 'not_mine'];
 
-// Risk band comes from the API (single source of truth for §8 thresholds); the
-// client only maps it to a label + badge tone.
-const RISK_LABEL: Record<RiskBand, { label: string; tone: 'danger' | 'warning' | 'neutral' }> = {
-  high: { label: 'High risk', tone: 'danger' },
-  moderate: { label: 'Moderate risk', tone: 'warning' },
-  low: { label: 'Low risk', tone: 'neutral' },
-};
-
-const SOURCE_LABEL: Record<string, string> = {
-  search_engine: 'Search engine',
-  forum: 'Forum',
-  blog: 'Blog',
-  broker: 'Data broker',
-  breach: 'Data breach',
-};
-
-// The top-bar search (layout) navigates here with ?q=…; useSearchParams needs a
-// Suspense boundary to keep the static build happy.
+// useSearchParams needs a Suspense boundary for the static build.
 export default function FindingsPage() {
   return (
-    <Suspense fallback={<LoadingRows variant="list" />}>
+    <Suspense fallback={<FindingsFallback />}>
       <FindingsContent />
     </Suspense>
   );
 }
 
+function FindingsFallback() {
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Findings" description="Every match shows the evidence behind it, so you decide what is really you." />
+      <div className="overflow-hidden rounded-lg border border-border bg-surface-1">
+        <FindingRowSkeleton />
+      </div>
+    </div>
+  );
+}
+
+function isTypingTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+}
+
 function FindingsContent() {
   const { user } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  const urlQuery = searchParams.get('q') ?? '';
-  const [findings, setFindings] = useState<Finding[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { toast } = useToast();
+
+  const spKey = searchParams.toString();
+  const filters = useMemo(() => readFilters(new URLSearchParams(spKey)), [spKey]);
+  const openId = searchParams.get('finding');
+  const listKey = JSON.stringify(toQuery(filters));
+  const countKey = JSON.stringify({ ...toQuery(filters, 'all'), sort: undefined });
+
+  const [items, setItems] = useState<FindingListItem[] | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filters, setFilters] = useState({ ownership: '', band: '', sourceType: '', highOnly: false });
-  const [query, setQuery] = useState(urlQuery);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const [counts, setCounts] = useState<OwnershipCounts>({});
+  const [version, setVersion] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [search, setSearch] = useState(filters.q);
+  const [retryTick, setRetryTick] = useState(0);
 
-  // Follow the top-bar search when it (re)navigates with a new ?q=.
+  const itemsRef = useRef<FindingListItem[] | null>(null);
+  itemsRef.current = items;
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const listReq = useRef(0);
+  const countReq = useRef(0);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusAfterClose = useRef<{ id: string; index: number } | null>(null);
+  const pendingQ = useRef<string | null>(null);
+
+  // ── URL helpers ────────────────────────────────────────────────────────────
+  const replaceParams = useCallback(
+    (mutate: (p: URLSearchParams) => URLSearchParams | void) => {
+      const current = new URLSearchParams(window.location.search);
+      const next = mutate(current) ?? current;
+      const s = next.toString();
+      router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
+    },
+    [router, pathname],
+  );
+
+  const setFilters = useCallback(
+    (patch: Partial<Filters>) => replaceParams((p) => writeFilters(p, { ...filtersRef.current, ...patch })),
+    [replaceParams],
+  );
+
+  const openFinding = useCallback(
+    (id: string) => {
+      setActiveId(id);
+      replaceParams((p) => {
+        p.set('finding', id);
+      });
+    },
+    [replaceParams],
+  );
+
+  const closeDrawer = useCallback(() => {
+    if (openId) {
+      const list = itemsRef.current ?? [];
+      focusAfterClose.current = { id: openId, index: Math.max(0, list.findIndex((f) => f.id === openId)) };
+    }
+    replaceParams((p) => {
+      p.delete('finding');
+    });
+  }, [openId, replaceParams]);
+
+  // ── Search: debounced into ?q=, and follows outside changes (command palette) ──
   useEffect(() => {
-    setQuery(urlQuery);
-  }, [urlQuery]);
-
-  const load = useCallback(async () => {
-    if (!user.emailVerified) {
-      setLoading(false);
+    if (pendingQ.current !== null) {
+      if (pendingQ.current === filters.q) pendingQ.current = null;
       return;
     }
-    const params = new URLSearchParams();
-    if (filters.ownership) params.set('ownership', filters.ownership);
-    if (filters.band) params.set('band', filters.band);
-    if (filters.sourceType) params.set('sourceType', filters.sourceType);
-    if (filters.highOnly) params.set('riskBand', 'high');
-    try {
-      const data = await api.get<Finding[]>(`/findings?${params.toString()}`);
-      setFindings(data);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to load findings.');
-    } finally {
-      setLoading(false);
-    }
-  }, [user.emailVerified, filters]);
+    setSearch(filters.q);
+  }, [filters.q]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (search.trim() === filtersRef.current.q.trim()) return;
+    const t = setTimeout(() => {
+      pendingQ.current = search.trim();
+      setFilters({ q: search });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search, setFilters]);
 
-  async function setOwnership(id: string, ownership: OwnershipStatus) {
-    setBusyId(id);
+  // ── Data ───────────────────────────────────────────────────────────────────
+  const loadCounts = useCallback(async () => {
+    const id = ++countReq.current;
+    const base = toQuery(filtersRef.current, 'all');
+    const results = await Promise.all(
+      TABS.map((t) =>
+        findingsApi.count({ ...base, ownership: t === 'all' ? undefined : t, sort: undefined }).catch(() => null),
+      ),
+    );
+    if (id !== countReq.current) return;
+    setCounts(Object.fromEntries(TABS.map((t, i) => [t, results[i]])) as OwnershipCounts);
+  }, []);
+
+  // New filter → fresh first page with a skeleton (never the previous filter's rows).
+  useEffect(() => {
+    if (!user.emailVerified) return;
+    const id = ++listReq.current;
+    setItems(null);
+    setError(null);
+    setMoreError(null);
+    findingsApi
+      .list({ ...toQuery(filtersRef.current), limit: PAGE, offset: 0 })
+      .then((page) => {
+        if (id !== listReq.current) return;
+        setItems(page.items);
+        setTotal(page.total);
+      })
+      .catch((e) => {
+        if (id !== listReq.current) return;
+        setError(e instanceof ApiError ? e.message : 'Could not load your findings.');
+      });
+  }, [listKey, user.emailVerified, retryTick]);
+
+  useEffect(() => {
+    if (!user.emailVerified) return;
+    void loadCounts();
+  }, [countKey, user.emailVerified, loadCounts]);
+
+  /** Re-fetch everything currently shown, in place (no skeleton, no jump to top). */
+  const refreshInPlace = useCallback(async () => {
+    const id = ++listReq.current;
+    const shown = itemsRef.current?.length ?? 0;
+    const limit = Math.min(MAX_LIMIT, Math.max(PAGE, shown));
+    void loadCounts();
     try {
-      const updated = await api.patch<Finding[]>(`/findings/${id}/ownership`, { ownership });
-      setFindings(updated);
+      const page = await findingsApi.list({ ...toQuery(filtersRef.current), limit, offset: 0 });
+      if (id !== listReq.current) return;
+      setItems(page.items);
+      setTotal(page.total);
+    } catch {
+      /* keep what is shown; the action itself already reported */
+    }
+  }, [loadCounts]);
+
+  useEffect(() => {
+    const on = () => void refreshInPlace();
+    window.addEventListener(DATA_CHANGED_EVENT, on);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, on);
+  }, [refreshInPlace]);
+
+  async function loadMore() {
+    const current = itemsRef.current ?? [];
+    const id = listReq.current;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await findingsApi.list({ ...toQuery(filtersRef.current), limit: PAGE, offset: current.length });
+      if (id !== listReq.current) return;
+      const seen = new Set(current.map((f) => f.id));
+      setItems([...current, ...page.items.filter((f) => !seen.has(f.id))]);
+      setTotal(page.total);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not update.');
+      setMoreError(e instanceof ApiError ? e.message : 'Could not load more.');
     } finally {
-      setBusyId(null);
+      setLoadingMore(false);
     }
   }
+
+  // ── Ownership (keeps the user's place, updates counts, Undo for "Not me") ──
+  const setOwnership = useCallback(
+    async (id: string, next: Exclude<OwnershipStatus, 'unreviewed'>, prev: OwnershipStatus, quiet = false) => {
+      const before = itemsRef.current ?? [];
+      const index = before.findIndex((f) => f.id === id);
+      const limit = Math.min(MAX_LIMIT, Math.max(PAGE, before.length));
+      const req = ++listReq.current;
+      try {
+        const page = await findingsApi.setOwnership(id, next, { ...toQuery(filtersRef.current), limit, offset: 0 });
+        if (req === listReq.current) {
+          setItems(page.items);
+          setTotal(page.total);
+          // If the row left this view, keep the cursor at the same position.
+          if (index >= 0 && !page.items.some((f) => f.id === id)) {
+            const neighbour = page.items[Math.min(index, page.items.length - 1)];
+            setActiveId(neighbour?.id ?? null);
+          }
+        }
+        void loadCounts();
+        setVersion((v) => v + 1);
+        if (quiet) return;
+        if (next === 'not_mine') {
+          const back: Exclude<OwnershipStatus, 'unreviewed'> = prev === 'unreviewed' || prev === 'not_mine' ? 'unsure' : prev;
+          toast({
+            title: 'Marked as not you',
+            description: 'It no longer counts toward your score.',
+            tone: 'success',
+            duration: 8000,
+            action: {
+              label: 'Undo',
+              onClick: () => {
+                void setOwnership(id, back, 'not_mine', true).then(() =>
+                  toast({
+                    title: back === 'unsure' ? 'Moved back to Not sure' : 'Undone',
+                    description: back === 'unsure' ? 'You can decide later.' : undefined,
+                    tone: 'info',
+                  }),
+                );
+              },
+            },
+          });
+        } else {
+          toast({ title: next === 'mine' ? 'Marked as you' : 'Marked as not sure', tone: 'success' });
+        }
+      } catch (e) {
+        toast({
+          title: 'That did not go through',
+          description: e instanceof ApiError ? e.message : 'Nothing was changed. Try again.',
+          tone: 'error',
+        });
+      }
+    },
+    [loadCounts, toast],
+  );
+
+  // ── Keyboard: J/K or arrows move, Enter opens (native), Escape closes (Drawer) ──
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+      if (document.querySelector('[role="alertdialog"]')) return;
+      const list = itemsRef.current ?? [];
+      if (e.key === '/' && !openId) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const isArrow = e.key === 'ArrowDown' || e.key === 'ArrowUp';
+      if (key !== 'j' && key !== 'k' && !isArrow) return;
+      if (!list.length) return;
+      const dir = key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
+      if (openId) {
+        // In the drawer, J/K step through findings; arrows keep scrolling the panel.
+        if (isArrow) return;
+        const i = list.findIndex((f) => f.id === openId);
+        const target = list[Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + dir))];
+        if (target && target.id !== openId) {
+          e.preventDefault();
+          openFinding(target.id);
+        }
+        return;
+      }
+      // Arrows only when focus is in the list (other widgets use arrows themselves).
+      if (isArrow && !listRef.current?.contains(document.activeElement)) return;
+      e.preventDefault();
+      const i = list.findIndex((f) => f.id === activeId);
+      const target = list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + dir))];
+      if (!target) return;
+      setActiveId(target.id);
+      listRef.current?.querySelector<HTMLElement>(`[data-finding-id="${target.id}"]`)?.focus();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [openId, activeId, openFinding]);
+
+  // Focus returns to the row (or its neighbour) after the drawer closes.
+  useEffect(() => {
+    if (openId || !focusAfterClose.current) return;
+    const { id, index } = focusAfterClose.current;
+    focusAfterClose.current = null;
+    const t = setTimeout(() => {
+      const root = listRef.current;
+      if (!root) return;
+      const row =
+        root.querySelector<HTMLElement>(`[data-finding-id="${id}"]`) ??
+        root.querySelectorAll<HTMLElement>('[data-finding-id]')[index] ??
+        root.querySelector<HTMLElement>('[data-finding-id]:last-of-type');
+      if (row) {
+        setActiveId(row.dataset.findingId ?? null);
+        row.focus({ preventScroll: false });
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [openId]);
+
+  // Keep the drawer's row in view while stepping with J/K.
+  useEffect(() => {
+    if (!openId) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-finding-id="${openId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [openId]);
 
   if (!user.emailVerified) {
     return (
-      <Alert tone="warning" title="Verify your email first">
-        Findings appear here after your email is verified and you run a scan.
-      </Alert>
+      <div className="space-y-5">
+        <PageHeader title="Findings" />
+        <Alert tone="warning" title="Verify your email first">
+          Findings appear here after your email is verified and you run a scan.
+        </Alert>
+      </div>
     );
   }
 
-  // Client-side text search over title/snippet (fed by the top-bar ⌘K search).
-  const q = query.trim().toLowerCase();
-  const visible = q
-    ? findings.filter(
-        (f) =>
-          (f.title ?? '').toLowerCase().includes(q) || (f.snippet ?? '').toLowerCase().includes(q),
-      )
-    : findings;
+  const list = items ?? [];
+  const tabStop = activeId && list.some((f) => f.id === activeId) ? activeId : list[0]?.id ?? null;
+  const openIndex = openId ? list.findIndex((f) => f.id === openId) : -1;
+  const narrowed = hasNarrowing(filters);
+  const clearFilters = () => {
+    setSearch('');
+    pendingQ.current = '';
+    setFilters({ q: '', sourceType: '', riskBand: '', band: '' });
+  };
+  const shownText =
+    items && total !== null ? `Showing ${list.length} of ${total} ${total === 1 ? 'finding' : 'findings'}` : '';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Findings</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Everywhere you show up. Confirm what&rsquo;s really you — &ldquo;Not mine&rdquo; teaches
-            TwinID to hide similar matches.
-          </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="Findings"
+        description="Every match shows the evidence behind it, so you decide what is really you."
+        actions={<OwnershipTabs value={filters.ownership} counts={counts} onChange={(o) => setFilters({ ownership: o })} />}
+      />
+
+      <div className="overflow-hidden rounded-lg border border-border bg-surface-1">
+        <div className="border-b border-border px-3.5 py-3">
+          <FilterBar
+            filters={filters}
+            search={search}
+            onSearch={setSearch}
+            onChange={setFilters}
+            onClear={narrowed || filters.sort !== 'risk' ? clearFilters : null}
+            searchRef={searchRef}
+          />
         </div>
-        <Link href="/app" className={buttonClasses('primary', 'sm')}>
-          Run a scan
-        </Link>
+
+        <p className="sr-only" aria-live="polite">
+          {items === null && !error ? 'Loading findings' : shownText}
+        </p>
+
+        {error ? (
+          <div className="p-4">
+            <Alert
+              tone="error"
+              title="Could not load your findings"
+              action={
+                <Button size="sm" variant="outline" onClick={() => setRetryTick((t) => t + 1)}>
+                  Try again
+                </Button>
+              }
+            >
+              {error}
+            </Alert>
+          </div>
+        ) : items === null ? (
+          <FindingRowSkeleton />
+        ) : list.length === 0 ? (
+          <Empty
+            filters={filters}
+            narrowed={narrowed}
+            allCount={counts.all ?? null}
+            onClear={clearFilters}
+            onTab={(o) => setFilters({ ownership: o })}
+          />
+        ) : (
+          <>
+            <ul ref={listRef} aria-label="Findings" className="divide-y divide-border">
+              {list.map((f) => (
+                <FindingRow
+                  key={f.id}
+                  item={f}
+                  active={f.id === tabStop}
+                  open={f.id === openId}
+                  onOpen={openFinding}
+                  onFocusRow={setActiveId}
+                />
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-3.5 py-3">
+              <p className="font-mono text-xs text-muted-foreground tabular-nums">{shownText}</p>
+              <div className="flex items-center gap-3">
+                <p className="hidden items-center gap-1.5 text-xs text-subtle-foreground lg:flex">
+                  <Kbd>J</Kbd>
+                  <Kbd>K</Kbd>
+                  <span>move</span>
+                  <Kbd className="ml-1.5">↵</Kbd>
+                  <span>open</span>
+                  <Kbd className="ml-1.5">/</Kbd>
+                  <span>search</span>
+                </p>
+                {total !== null && list.length < total && (
+                  <Button variant="outline" size="sm" loading={loadingMore} onClick={() => void loadMore()}>
+                    Load {Math.min(PAGE, total - list.length)} more
+                  </Button>
+                )}
+              </div>
+              {moreError && (
+                <p role="alert" className="basis-full text-13 text-critical">
+                  {moreError}
+                </p>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
-      {error && <Alert tone="error">{error}</Alert>}
-
-      <Card className="min-w-0">
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>All findings</CardTitle>
-            {!loading && (
-              <Badge tone="neutral" glyph={false}>
-                {visible.length} {visible.length === 1 ? 'finding' : 'findings'}
-              </Badge>
-            )}
-          </div>
-          <CardDescription>Highest-risk first. Confirm ownership to unlock actions.</CardDescription>
-        </CardHeader>
-
-        {/* Filter bar */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 pb-3">
-          <Input
-            type="search"
-            aria-label="Search findings"
-            placeholder="Search title or snippet…"
-            className="min-w-[10rem] flex-1 sm:max-w-[14rem]"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <Select
-            aria-label="Ownership"
-            value={filters.ownership}
-            onChange={(e) => setFilters((f) => ({ ...f, ownership: e.target.value }))}
-          >
-            <option value="">All ownership</option>
-            <option value="unreviewed">Unreviewed</option>
-            <option value="mine">Mine</option>
-            <option value="not_mine">Not mine</option>
-            <option value="unsure">Unsure</option>
-          </Select>
-          <Select
-            aria-label="Confidence"
-            value={filters.band}
-            onChange={(e) => setFilters((f) => ({ ...f, band: e.target.value }))}
-          >
-            <option value="">All confidence</option>
-            <option value="very_high">Very high</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </Select>
-          <Select
-            aria-label="Source"
-            value={filters.sourceType}
-            onChange={(e) => setFilters((f) => ({ ...f, sourceType: e.target.value }))}
-          >
-            <option value="">All sources</option>
-            <option value="search_engine">Search engine</option>
-            <option value="forum">Forum</option>
-            <option value="blog">Blog</option>
-            <option value="broker">Data broker</option>
-            <option value="breach">Data breach</option>
-          </Select>
-          <label className="flex min-h-[36px] items-center gap-2 text-sm">
-            <Checkbox
-              checked={filters.highOnly}
-              onChange={(e) => setFilters((f) => ({ ...f, highOnly: e.target.checked }))}
-            />
-            High risk only
-          </label>
-        </div>
-
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="p-4">
-              <LoadingRows variant="list" />
-            </div>
-          ) : visible.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                title="No findings match"
-                description="Run a scan from the dashboard to see where you appear, or clear the search and filters above. Make sure you've added a few identity signals and granted consent first."
-                action={
-                  <Link href="/app" className={buttonClasses('primary', 'sm')}>
-                    Go to dashboard
-                  </Link>
-                }
-              />
-            </div>
-          ) : (
-            <ul className="divide-y divide-border border-t border-border">
-              {visible.map((f) => {
-                const risk = RISK_LABEL[f.riskBand];
-                const busy = busyId === f.id;
-                return (
-                  <li key={f.id} className="px-4 py-3 hover:bg-muted/60">
-                    {/* Line 1 — title + source/view-source, confidence + risk right-aligned */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{f.title ?? 'Public mention'}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {f.sourceName ?? SOURCE_LABEL[f.sourceType ?? ''] ?? f.sourceType} ·{' '}
-                          <a
-                            href={safeHref(f.sourceUrl)}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            className="underline decoration-dotted hover:text-foreground"
-                          >
-                            view source
-                          </a>
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Badge tone={bandTone(f.confidenceBand)} glyph={false}>
-                          {f.confidenceScore}%
-                        </Badge>
-                        <Badge tone={risk.tone}>{risk.label}</Badge>
-                      </div>
-                    </div>
-
-                    {/* Preview so you can confirm it's you: which of your signals matched
-                        (account masked), then a snippet of the exposed data itself. */}
-                    {f.matchedSignals && f.matchedSignals.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        {f.matchedSignals.map((s, i) => (
-                          <span
-                            key={i}
-                            className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px]"
-                          >
-                            <span className="capitalize text-muted-foreground">{s.type}</span>
-                            <span className="font-medium">{s.value}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {f.snippet && (
-                      <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{f.snippet}</p>
-                    )}
-
-                    {/* Line 2 — why matched (truncate) + ownership control + actions */}
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground">Why:</span> {f.matchExplanation}
-                        {f.riskExplanation ? ` · ${f.riskExplanation}` : ''}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        <div className="flex items-center gap-1">
-                          {(['mine', 'not_mine', 'unsure'] as const).map((opt) => (
-                            <button
-                              key={opt}
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setOwnership(f.id, opt)}
-                              aria-pressed={f.ownershipStatus === opt}
-                              className={cn(
-                                'rounded-md border px-2 py-0.5 text-xs font-medium transition-colors disabled:opacity-50',
-                                f.ownershipStatus === opt
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-input bg-card hover:bg-muted',
-                              )}
-                            >
-                              {opt === 'mine' ? 'Mine' : opt === 'not_mine' ? 'Not mine' : 'Unsure'}
-                            </button>
-                          ))}
-                        </div>
-                        {f.ownershipStatus === 'mine' && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy}
-                              onClick={async () => {
-                                setBusyId(f.id);
-                                try {
-                                  await api.post('/actions', { findingId: f.id, actionType: 'monitor' });
-                                  await load();
-                                } catch (e) {
-                                  setError(e instanceof ApiError ? e.message : 'Could not start monitoring.');
-                                } finally {
-                                  setBusyId(null);
-                                }
-                              }}
-                            >
-                              Monitor
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={busy}
-                              onClick={async () => {
-                                setBusyId(f.id);
-                                try {
-                                  await api.post('/actions', { findingId: f.id, actionType: 'request_removal' });
-                                  router.push('/app/actions');
-                                } catch (e) {
-                                  setError(e instanceof ApiError ? e.message : 'Could not start the removal.');
-                                } finally {
-                                  setBusyId(null);
-                                }
-                              }}
-                            >
-                              Start removal
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      <FindingDrawer
+        findingId={openId}
+        preview={openIndex >= 0 ? list[openIndex] : undefined}
+        version={version}
+        onClose={closeDrawer}
+        onSetOwnership={(id, next, prev) => setOwnership(id, next, prev)}
+        onChanged={() => void refreshInPlace()}
+        position={openIndex >= 0 && total !== null ? { index: openIndex, count: total } : null}
+      />
     </div>
   );
+}
+
+function Empty({
+  filters,
+  narrowed,
+  allCount,
+  onClear,
+  onTab,
+}: {
+  filters: Filters;
+  narrowed: boolean;
+  allCount: number | null;
+  onClear: () => void;
+  onTab: (o: OwnershipTab) => void;
+}) {
+  if (narrowed) {
+    return (
+      <EmptyState
+        bare
+        title={filters.q.trim() ? `Nothing matches “${filters.q.trim()}”` : 'No findings match these filters'}
+        description="Try a shorter search or fewer filters. Nothing is hidden from you; it just isn't in this view."
+        action={
+          <Button variant="outline" size="sm" onClick={onClear}>
+            Clear filters
+          </Button>
+        }
+      />
+    );
+  }
+  switch (filters.ownership) {
+    case 'unreviewed':
+      return (
+        <EmptyState
+          bare
+          title="You have made a call on everything"
+          description="New matches from your next scan will show up here for you to check."
+          action={
+            <Button variant="outline" size="sm" onClick={() => onTab('mine')}>
+              See what is yours
+            </Button>
+          }
+        />
+      );
+    case 'mine':
+      return (
+        <EmptyState
+          bare
+          title="Nothing confirmed as yours yet"
+          description="Open a match and choose “This is me” to unlock removal requests and monitoring."
+          action={
+            <Button variant="outline" size="sm" onClick={() => onTab('unreviewed')}>
+              Review matches
+            </Button>
+          }
+        />
+      );
+    case 'not_mine':
+      return (
+        <EmptyState
+          bare
+          title="Nothing marked as not you"
+          description="When a match is someone else, choose “Not me”. It leaves your score, and repeated ones teach us to hide similar matches."
+          action={
+            <Button variant="outline" size="sm" onClick={() => onTab('unreviewed')}>
+              Review matches
+            </Button>
+          }
+        />
+      );
+    default:
+      return (
+        <EmptyState
+          bare
+          title={allCount === 0 ? 'No findings yet' : 'Nothing to show'}
+          description="Run a scan and we will list every place you show up, with the evidence for each match."
+          action={
+            <Link href="/app" className={buttonClasses('primary', 'sm')}>
+              Run a scan
+            </Link>
+          }
+        />
+      );
+  }
 }

@@ -3,54 +3,153 @@
 @tailwind utilities;
 
 /*
- * Design system — clean-light "Vercel/Geist" + data-dense/pro. Near-white canvas,
- * true-neutral (cool) grays, near-black high-contrast ink, 1px hairline borders
- * instead of drop shadows, teal accent used sparingly (<5%), tight 8pt rhythm,
- * 8px radius. All tokens are HSL CSS variables (single source of truth); status
- * pairs are verified ≥ WCAG AA by apps/web/scripts/contrast.mjs.
+ * TwinID design tokens — "calm instrument". See apps/web/DESIGN.md.
+ *
+ * Graphite near-monochrome surfaces, ONE teal accent, severity colour only on data.
+ * Dark-first: `:root` holds the dark values; the light values apply when the OS
+ * prefers light (and no explicit choice was made) or when <html data-theme="light">.
+ * Every token is an HSL channel triple consumed as hsl(var(--x)) by
+ * tailwind.config.ts, so opacity modifiers (bg-primary/10) keep working.
+ *
+ * scripts/contrast.mjs PARSES this file (the blocks between the "tokens:dark" and
+ * "tokens:light" markers) and fails if a text/surface pair drops below WCAG AA.
+ * The light block appears twice (media query + attribute); keep them identical —
+ * the script checks that too.
  */
 :root {
-  /* Geist Sans (self-hosted via next/font, see app/layout.tsx) with a system fallback. */
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --font-mono: var(--font-geist-mono), ui-monospace, 'SF Mono', Menlo, monospace;
 
-  /* Cool near-white canvas + near-black ink (high contrast) */
-  --background: 240 6% 98%;
-  --foreground: 240 7% 9%;
+  /* Radius: 6 controls / 10 cards / 14 dialogs (rounded-md / -lg / -xl). */
+  --radius: 0.625rem;
 
-  --card: 0 0% 100%;
-  --card-foreground: 240 7% 9%;
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  --muted: 240 5% 96%;
-  --muted-foreground: 240 4% 40%;
+  color-scheme: dark;
+  /* tokens:dark:start */
+  --background: 200 12% 4.9%;
+  --surface-1: 204 13% 7.6%;
+  --surface-2: 206 13% 10.4%;
+  --surface-3: 207 13% 13.9%;
+  --border: 207 13% 16.7%;
+  --control: 208 8% 44.5%;
+  --foreground: 200 9% 93.1%;
+  --muted-foreground: 210 8% 67.5%;
+  --subtle-foreground: 210 7% 57.6%;
+  --primary: 174 55% 52.9%;
+  --primary-foreground: 176 69% 7.6%;
+  --primary-soft: 180 30% 13.6%;
+  --ring: 174 55% 52.9%;
+  --critical: 5 100% 68.4%;
+  --critical-soft: 0 22% 16.1%;
+  --high: 34 88% 58.8%;
+  --high-soft: 36 29% 14.8%;
+  --medium: 50 63% 60.2%;
+  --medium-soft: 58 18% 15%;
+  --low: 218 10% 58.8%;
+  --low-soft: 210 10% 14.8%;
+  --resolved: 99 55% 62.4%;
+  --resolved-soft: 116 16% 15.8%;
+  --overlay: 200 12% 2%;
+  /* tokens:dark:end */
 
-  --border: 240 6% 90%;
-  --input: 240 6% 87%;
-  --ring: 174 76% 32%;
+  /* Aliases — older class names keep resolving. Prefer the names above in new code. */
+  --card: var(--surface-1);
+  --card-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --input: var(--control);
+  --secondary: var(--surface-3);
+  --secondary-foreground: var(--foreground);
+  --destructive: var(--critical);
+  --destructive-foreground: 5 60% 8%;
+  --danger: var(--critical);
+  --success: var(--resolved);
+  --success-foreground: 99 50% 8%;
+  --warning: var(--high);
+  --warning-foreground: var(--high);
 
-  /* Teal accent — reserved for CTAs, active nav, focus, key status */
-  --primary: 174 82% 26%;
+  /* Elevation in dark = a lighter surface, never a shadow. */
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: 0 16px 48px -12px rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    color-scheme: light;
+    /* tokens:light:start */
+    --background: 180 6% 96.7%;
+    --surface-1: 0 0% 100%;
+    --surface-2: 180 8% 94.9%;
+    --surface-3: 180 7% 91.6%;
+    --border: 192 9% 89.2%;
+    --control: 206 6% 51%;
+    --foreground: 200 13% 9%;
+    --muted-foreground: 206 8% 34.1%;
+    --subtle-foreground: 206 7% 40%;
+    --primary: 175 83% 24%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 175 26% 92.4%;
+    --ring: 175 83% 24%;
+    --critical: 3 64% 44%;
+    --critical-soft: 3 50% 94.4%;
+    --high: 36 100% 27%;
+    --high-soft: 36 37% 92.7%;
+    --medium: 53 100% 21%;
+    --medium-soft: 53 27% 92.1%;
+    --low: 216 10% 39%;
+    --low-soft: 216 6% 93.9%;
+    --resolved: 98 65% 26.5%;
+    --resolved-soft: 98 23% 92.7%;
+    --overlay: 200 13% 9%;
+    /* tokens:light:end */
+    --destructive-foreground: 0 0% 100%;
+    --success-foreground: 0 0% 100%;
+    --secondary: var(--foreground);
+    --secondary-foreground: 0 0% 100%;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+    --shadow-md: 0 1px 2px rgb(0 0 0 / 0.06);
+    --shadow-lg: 0 16px 48px -12px rgb(20 24 26 / 0.22);
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  /* tokens:light-attr:start */
+  --background: 180 6% 96.7%;
+  --surface-1: 0 0% 100%;
+  --surface-2: 180 8% 94.9%;
+  --surface-3: 180 7% 91.6%;
+  --border: 192 9% 89.2%;
+  --control: 206 6% 51%;
+  --foreground: 200 13% 9%;
+  --muted-foreground: 206 8% 34.1%;
+  --subtle-foreground: 206 7% 40%;
+  --primary: 175 83% 24%;
   --primary-foreground: 0 0% 100%;
-  --primary-soft: 174 52% 96%;
-
-  /* Near-black secondary (Vercel-style solid dark buttons) */
-  --secondary: 240 7% 11%;
-  --secondary-foreground: 0 0% 100%;
-
-  /* Status — tuned for AA on white + on /10–/15 tints (verified in contrast.mjs) */
-  --destructive: 358 70% 46%;
+  --primary-soft: 175 26% 92.4%;
+  --ring: 175 83% 24%;
+  --critical: 3 64% 44%;
+  --critical-soft: 3 50% 94.4%;
+  --high: 36 100% 27%;
+  --high-soft: 36 37% 92.7%;
+  --medium: 53 100% 21%;
+  --medium-soft: 53 27% 92.1%;
+  --low: 216 10% 39%;
+  --low-soft: 216 6% 93.9%;
+  --resolved: 98 65% 26.5%;
+  --resolved-soft: 98 23% 92.7%;
+  --overlay: 200 13% 9%;
+  /* tokens:light-attr:end */
   --destructive-foreground: 0 0% 100%;
-  --success: 152 58% 28%;
   --success-foreground: 0 0% 100%;
-  --warning: 36 92% 46%;
-  --warning-foreground: 33 90% 31%;
-
-  --radius: 0.5rem;
-
-  /* Minimal elevation — borders do the separating; shadows only for overlays */
-  --shadow-sm: 0 1px 2px 0 hsl(240 7% 9% / 0.05);
-  --shadow-md: 0 1px 2px 0 hsl(240 7% 9% / 0.06), 0 1px 1px -1px hsl(240 7% 9% / 0.04);
-  --shadow-lg: 0 10px 30px -10px hsl(240 7% 9% / 0.18), 0 4px 10px -6px hsl(240 7% 9% / 0.08);
+  --secondary: var(--foreground);
+  --secondary-foreground: 0 0% 100%;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 16px 48px -12px rgb(20 24 26 / 0.22);
 }
 
 * {
@@ -58,76 +157,127 @@
 }
 
 html {
-  scroll-behavior: smooth;
-  /* Larger, comfortable base (18px). High-contrast near-black ink keeps it crisp;
-     every rem-based size scales up with it. */
-  font-size: 18px;
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   background-color: hsl(var(--background));
   color: hsl(var(--foreground));
   font-family: var(--font-sans);
-  font-feature-settings: 'cv11', 'ss01';
+  font-size: 0.875rem; /* 14 / 20 body */
+  line-height: 1.25rem;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Sharp, tight headings (geometric/technical feel) */
 h1,
 h2,
 h3 {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
-/* Accessible teal focus ring (WCAG 2.1 AA) */
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+/* Numbers, timestamps and hashes: Geist Mono, tabular. */
+.font-mono,
+.num,
+code,
+kbd,
+time {
+  font-variant-numeric: tabular-nums;
+}
+.num {
+  font-family: var(--font-mono);
+}
+
+/* One focus ring everywhere: 2px accent, 2px offset. */
+:where(a, button, input, select, textarea, summary, [tabindex], [role='option']):focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
-  border-radius: 4px;
+}
+:where(a, button, summary, [tabindex]):focus-visible {
+  border-radius: 6px;
+}
+
+::selection {
+  background: hsl(var(--primary) / 0.3);
 }
 
 /* Thin neutral scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: hsl(var(--border)) transparent;
+  scrollbar-color: hsl(var(--surface-3)) transparent;
 }
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 *::-webkit-scrollbar-thumb {
-  background: hsl(var(--border));
+  background: hsl(var(--surface-3));
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
+/* Native form controls follow the theme. */
+input[type='checkbox'],
+input[type='radio'],
+progress {
+  accent-color: hsl(var(--primary));
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
-  html {
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
 }
 
 @layer utilities {
-  /* Subtle teal wash behind hero/illustrative areas only (landing/auth). */
-  .bg-aura {
-    background:
-      radial-gradient(50% 45% at 85% -5%, hsl(174 60% 42% / 0.07), transparent 70%),
-      radial-gradient(45% 40% at -5% 10%, hsl(240 40% 50% / 0.05), transparent 70%);
-  }
-  /* Crisp brand-neutral chevron for <Select> (pairs with appearance-none). */
+  /* Chevron for <Select> (pairs with appearance-none); mid-grey reads in both themes. */
   .select-chevron {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23818a91' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.625rem center;
-    background-size: 0.95rem 0.95rem;
+    background-size: 0.875rem 0.875rem;
   }
-  /* Flat hover affordance for interactive rows/cards (no layout-shifting lift). */
+  /* Flat hover affordance for interactive rows/cards. */
   .row-hover {
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 150ms var(--ease-out);
+  }
+  /* Kept so old markup resolves: hover is a border change, never a lift or shadow. */
+  .card-lift {
+    transition: border-color 150ms var(--ease-out);
+  }
+  /* Legacy landing/auth wash. Intentionally flat now (no gradient heroes). */
+  .bg-aura {
+    background: none;
+  }
+  /* Overline label used above groups of content (11/16, tracked, uppercase). */
+  .label-caps {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: hsl(var(--subtle-foreground));
+  }
+  /* Extends a small control's hit area to 44px without changing its visual size. */
+  .hit-44 {
+    position: relative;
+  }
+  .hit-44::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
   }
 }

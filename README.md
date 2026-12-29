@@ -14,140 +14,295 @@ One recorded exception: agent-assisted removal submission intentionally supersed
 
 ## What this repo gives you
 
+_Status as of 2026-11-25, verified against the code._
+
 ```
 apps/
-  web/            Next.js + React + TS frontend (19 routes: auth flows, dashboard,
-                  findings, actions, identity, consent, alerts, reports, billing,
-                  admin, labeling, security)
-  api/            Node/TS modular monolith (Fastify)
-    src/modules/  one folder per domain (auth, identity, consent, discovery,
-                  actions, account, monitoring, reporting, billing, admin,
-                  labeling, removal, osint)
-    src/shared/   crypto, audit, authz, events, providers, guardrails
+  web/            Next.js App Router frontend: 24 pages (8 public/auth incl. /privacy,
+                  /terms, /security, plus a 404; 16 in-app:
+                  dashboard, scan, findings, footprint graph, actions, alerts, reports,
+                  identity, consent, phone lookup, email accounts, password check,
+                  security, billing, admin, labeling). Dark/light design system
+                  (apps/web/DESIGN.md), app shell with sidebar + command palette.
+                  Being rebuilt page by page — counts move.
+  api/            Fastify modular monolith — 99 method+path endpoints (incl. GET /features)
+    src/modules/  account, actions, admin, analytics, auth, billing, consent,
+                  discovery, features, exposure, guidance, identity, labeling, monitoring, osint,
+                  pwned, removal, reporting, verification
+    src/shared/   audit, auth, authz (RBAC + CSRF), crypto, events, http, jobs,
+                  providers, storage, guardrails
+    src/worker.ts BullMQ worker (JOBS_MODE=redis only)
 packages/
-  db/             Drizzle schema (full §6 data model) + migrations + broker seed
-  shared/         API envelope, confidence engine, risk engine (with tests)
-  jobs/           BullMQ workers (scaffold only — workers not built yet)
-infra/            docker-compose for local Postgres/Redis/OpenSearch/MinIO
-SECURITY.md       disclosure policy, guardrails, legal gates, breach runbook
+  db/             Drizzle schema + migrations + broker directory import engine
+                  (src/directory) and seeds: 35 curated brokers, 15 property/business
+                  record sources, ~140 more from the workbook snapshot; optional CA
+                  DELETE Act registry import
+  shared/         API envelope, confidence engine, risk engine, bands, §9 benchmark
+  jobs/           Queue names + per-queue retry policy (shared by API and worker)
+infra/            docker-compose: Postgres 16 + pgvector (host port 5433), Redis,
+                  MinIO, OpenSearch (provisioned, unused)
+.github/          CI: typecheck, unit tests, web build, migrate + DB tests + smoke
 ```
 
-### The load-bearing shared pieces
+### Load-bearing pieces
 
-- **Full database schema** in `packages/db/src/schema/` — every table from brief §6, with `[ENC]` fields marked and enums constrained.
-- **Confidence engine** in `packages/shared/src/confidence.ts` — the rule-based weighted model from §7, including the disambiguation guardrail, with passing tests.
-- **Risk engine** in `packages/shared/src/risk.ts` — the six-category composite from §8.
-- **Field-level encryption** (AES-256-GCM) in `apps/api/src/shared/crypto/`.
-- **HMAC-keyed, hash-chained audit log** in `apps/api/src/shared/audit/` — keyed with `AUDIT_HMAC_KEY` so a database-only actor cannot forge history.
-- **Provider interfaces** (search, screenshot, breach, email, OSINT) in `apps/api/src/shared/providers/` — HIBP (breach) and Shodan (OSINT) have real adapters; the rest run deterministic offline mocks, and the factory refuses to silently mock in production.
-- **Guardrails** in `apps/api/src/shared/guardrails.ts` — the §3 hard prohibitions enforced in code. Treat a `GuardrailViolation` as a signal to STOP, not to work around.
+- **Matching + scoring:** confidence engine (`packages/shared/src/confidence.ts`) on
+  results that passed word-boundary match verification (`modules/discovery/normalize.ts`);
+  per-finding risk sub-scores driven by detected indicators (`modules/discovery/risk.ts`).
+- **Exposure score** (0–100, higher = better protected) computed from per-finding
+  sub-scores (`modules/exposure/exposure.score.ts`); `GET /exposure/summary` returns
+  score, band, 7-day delta, components, top contributors, coverage, the next
+  recommended action and 90-day history. Only *verified* removals improve it.
+- **Providers** (`apps/api/src/shared/providers/`), all behind interfaces:
+  search — SerpAPI, Brave, DuckDuckGo (keyless); breach — HIBP (breaches + pastes +
+  keyless breach catalogue enrichment), LeakCheck (keyless); account discovery —
+  EmailRep, Holehe (CLI); infrastructure — Shodan (staff only); email — Postmark,
+  Resend (HTTPS); page capture — SSRF-safe HTML snapshot to object storage; Pwned
+  Passwords k-anonymity check. Mocks exist for dev/CI only — **a production process
+  refuses to start on any mock provider or without `S3_ENDPOINT`**
+  (`production-guard.ts`).
+- **Broker directory** (`packages/db/src/directory`, `modules/directory`): TwinID's own,
+  maintained record of who to contact about each broker. See below and
+  `docs/BROKER_DIRECTORY.md`.
+- **Security core:** AES-256-GCM field encryption, HMAC-keyed hash-chained audit log,
+  DB-backed sessions, single-use TOTP, Origin/Referer CSRF check, SSRF-safe capped
+  fetches. See `SECURITY.md`.
+- **Guardrails** (`apps/api/src/shared/guardrails.ts`) — the §3 hard prohibitions in
+  code. A `GuardrailViolation` means STOP, not work around.
+
+## Try it on your own computer (real searches)
+
+With Docker Desktop installed, one command starts a complete test copy on your machine:
+
+```bash
+./scripts/local-up.sh        # macOS / Linux
+./scripts/local-up.ps1       # Windows PowerShell
+```
+
+Then open http://localhost:3000 and create an account. This stack uses keyless real data
+sources (DuckDuckGo web search, LeakCheck and the Have I Been Pwned breach catalogue,
+EmailRep), sends no email (your address is marked verified at sign-up), and keeps its data
+in a local Docker volume. It is for hands-on testing, not production: see
+`docker-compose.local.yml` for exactly what it runs and how to wipe it. Keyless web search
+is rate-limited; if a scan reports that the search provider blocked it, wait a few minutes
+or add a Brave or SerpAPI key to `.env.local` (`SEARCH_PROVIDER=brave`, `BRAVE_API_KEY=…`).
+
+**No Docker?** With only Node 20+ and Git installed:
+
+```bash
+node scripts/local-native.mjs        # start (first run installs, builds, creates the database)
+node scripts/local-native.mjs stop   # stop it
+```
+
+This downloads a self-contained Postgres into the project folder and keeps all data in
+`.local/`. Settings are in `apps/api/.env`. To use Brave Search instead of the free search,
+paste a key after `BRAVE_API_KEY=` in that file and restart; the script switches over by
+itself.
+
+Searches are paced: one at a time, a few seconds apart on the free search and about one a
+second on Brave's free plan, so a full scan takes a few minutes rather than seconds
+(`SEARCH_MIN_INTERVAL_MS` changes the spacing).
 
 ## Getting started
 
+Needs Node ≥ 20 (images use 24), pnpm 9, Docker. Postgres **must have pgvector**
+(`db:migrate` runs `CREATE EXTENSION vector`) — the compose image does.
+
 ```bash
-# 1. Install
 pnpm install
 
-# 2. Configure — the API loads env from apps/api/.env (dotenv resolves from the
-#    API's working directory, NOT the repo root):
+# API env lives in apps/api/.env (dotenv reads the API's working dir, not the root).
 cp .env.example apps/api/.env
-# then set FIELD_ENCRYPTION_KEY to a REAL 32-byte base64 key — the API refuses
-# the placeholder (and any key that doesn't decode to exactly 32 bytes):
-#   openssl rand -base64 32   →  FIELD_ENCRYPTION_KEY
+# Set FIELD_ENCRYPTION_KEY to a real key (placeholder and wrong lengths are refused):
+#   openssl rand -base64 32
+# Keep it stable — rotating it makes existing encrypted fields unreadable.
 
-# 3. Start local dependencies (Postgres on host port 5433, Redis, OpenSearch, MinIO)
-pnpm infra:up
+pnpm infra:up                       # Postgres :5433, Redis, MinIO, OpenSearch
 
-# 4. Generate + apply DB migrations
-pnpm db:generate
-pnpm db:migrate
+# packages/db does NOT read apps/api/.env. It falls back to the compose DSN; if your
+# database is anywhere else, export it for these two commands.
+export DATABASE_URL=postgresql://twinid:twinid@localhost:5433/twinid
+pnpm db:migrate                     # migrations are committed; db:generate is only for schema changes
+pnpm --filter @twinid/db exec tsx src/seed/brokers.ts      # broker directory (required, offline)
+# optional: refresh from the live workbook page, or add the 500+ California registry companies
+#   pnpm --filter @twinid/db exec tsx src/seed/import-workbook-brokers.ts
+#   pnpm --filter @twinid/db exec tsx src/seed/import-registry-brokers.ts
 
-# 5. Seed the broker registry (required for broker findings + the admin source view)
-pnpm --filter @twinid/db exec tsx src/seed/brokers.ts
+pnpm dev                            # API :4000 (tsx watch) + web :3000
 
-# 6. Run
-pnpm dev
+pnpm --filter @twinid/api smoke     # end-to-end smoke (forces mock providers)
+pnpm --filter @twinid/api test      # unit tests
+pnpm --filter @twinid/api test:db   # DB-backed tests (migrated DB + FIELD_ENCRYPTION_KEY)
 
-# 7. Verify M1–M4 end-to-end (register → verify → MFA → identity → consent → scan
-#    → ownership → actions → evidence → verification → monitoring → digest →
-#    billing upgrade → RBAC), with the audit chain and activation funnel asserted.
-#    Requires a migrated DB and a real FIELD_ENCRYPTION_KEY in apps/api/.env.
-pnpm --filter @twinid/api smoke
-
-# 8. Seed a ready-to-use demo account, then sign in with the on-screen
-#    "Take a tour with the demo account" button (or the credentials below).
-pnpm --filter @twinid/api seed:demo
-#    →  email: demo@twinid.app   password: TwinID-demo-2026
+pnpm --filter @twinid/api seed:demo # demo account: demo@twinid.app / TwinID-demo-2026
 ```
 
-> **Dev env:** `apps/api/.env` is gitignored — create it in step 2, and keep the same
-> `FIELD_ENCRYPTION_KEY` across restarts so encrypted fields round-trip (and the demo
-> seed keeps working). The web reads `NEXT_PUBLIC_API_URL` (defaults to
-> `http://localhost:4000`).
+With no provider keys everything runs on deterministic mocks, and verification
+re-checks are **simulated** (flagged `simulated: true`). For real data in dev set e.g.
+`SEARCH_PROVIDER=duckduckgo` and `BREACH_PROVIDER=leakcheck` (both keyless). The web
+reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 
-> **Local Postgres note:** docker-compose maps Postgres to host port **5433** (not 5432)
-> to avoid clashing with a native Postgres, and uses the `pgvector/pgvector:pg16` image
-> (the migration creates the `vector` extension). `db:generate` compiles the schema to
-> JS first (`packages/db/dist`) because drizzle-kit can't resolve NodeNext `.js` import
-> suffixes from TypeScript sources directly.
+## How it works now
 
-## Build status
+- **Scans are always asynchronous.** `POST /discover/start` → `202 {jobId, status:
+  "queued"}`; poll `GET /discover/jobs/:id` (real progress counts, final summary);
+  `POST /discover/jobs/:id/cancel`. One active scan per identity (409
+  `scan_in_progress` with the existing jobId), a daily cap (429, default 20/day,
+  scheduled rescans exempt), and stale jobs (no heartbeat for 15 min, or every active
+  job at boot in single-instance inline mode) are failed so they stop blocking. Phone
+  and email-account lookups run the same way (`/lookups/:jobId`).
+- **Jobs.** `JOBS_MODE=inline` (default): scans run in the API process and an
+  in-process scheduler ticks the sweeps (advisory-locked per sweep;
+  `INLINE_SCHEDULER=false` turns it off). `JOBS_MODE=redis`: BullMQ queues, consumed by
+  `pnpm --filter @twinid/api worker`, which also registers the sweeps as repeatable
+  jobs. Sweeps: due monitoring re-scans, weekly digest emails (+ new-exposure alert
+  emails from monitoring), re-listing re-verification of removed findings every 30
+  days, stuck removal-submission reaper (every 5 min), account purge after the 7-day
+  deletion grace period, source health, broker-directory monitor.
+- **Reappearance.** A re-scan or a re-listing re-check that finds a removed listing
+  again marks it `reappeared`, reopens it, refreshes exposure and raises an alert.
+- **Findings** `GET /findings` pages with `limit`/`offset`, searches with `q`, filters
+  by ownership/status/source/confidence band/risk band, and returns the total in
+  `x-total-count`.
+- **Removal status is honest.** Actions, verification and removal-thread responses
+  carry a derived `displayStatus` (`verified_gone`, `broker_says_removed`,
+  `broker_says_no_record`, `broker_declined`, `awaiting_response`, `still_present`,
+  `reappeared`, `unverifiable`, `submitting`, `not_submitted`, `not_requested`,
+  `not_applicable`) plus `displayLabel`, `displayDetail`, `submittedAt`, `deadlineAt`,
+  `deadlineDays`, `dayOfDeadline`, `overdue`, `brokerRespondedAt`, `lastCheckedAt`.
+  Only our own re-check yields `verified_gone`; a broker's word never does. Breach and
+  paste findings are `not_applicable` (nothing to fetch, nothing removable).
+- **Verification** fetches the live page through the SSRF-safe fetcher (pinned DNS,
+  no redirects, 8 s / 2 MB caps) and says "removed" only on a 404/410 or when details
+  we previously saw in the raw HTML are gone.
+- **Evidence and files** go to S3/MinIO when `S3_ENDPOINT` is set (in-memory mock
+  otherwise, refused in production): before/after page snapshots, evidence uploads
+  (`/actions/:id/evidence/upload`), résumé uploads (PDF/DOCX, text-only extraction).
+- **Account**: complete JSON export (right to know; per-file downloads), import (accepts
+  the export file), and self-service deletion with a 7-day grace period (cancel from the
+  sign-in page) and a scheduled purge that also deletes stored files.
+- **Property, business and government-ID exposure.** The identity profile takes the
+  user's own businesses (`/identities/:id/businesses`) and properties
+  (`/identities/:id/properties`; the street line is field-encrypted). With the
+  `property_records` / `business_records` consents (default off) a scan searches for
+  the user's addresses (street + city, street + own name, public lien records under the
+  name) and businesses (legal/DBA name + state, registered agent, own name + business,
+  business + home address), plus site-scoped searches on known record sites. Results are
+  verified (the address / business name must appear in the text), scored with the
+  `address_exact` / `business_name` signals, and attributed to registry sources
+  (property portals, county records, state registries, OpenCorporates, EDGAR, WHOIS …)
+  with honest removal metadata. New risk indicators: `property_ownership`,
+  `home_address_on_business_record`, `business_officer`; `government_id` now reads the
+  HIBP government-ID data classes and ID-number patterns in text. The exposure summary
+  adds `government_id`, `property_records` and `business_records` contributor groups and
+  a `protect_government_id` next action. `GET /guidance/:topic` serves step-by-step
+  guidance (`government-id`, `tax-identity`, `property-records`, `business-records`)
+  with per-user step completion. The message throughout: **find it, show what it
+  exposes, remove the copies that can be removed.**
 
-**M1–M4 core: COMPLETE and smoke-verified.** All four milestones from
-`TwinID_BUILD_BRIEF.md` §13 are wired end-to-end and proven by
-`pnpm --filter @twinid/api smoke` against real Postgres (see `BUILD_PLAN.md` for the
-per-milestone record):
+## The broker directory
 
-- **M1 — Foundation:** auth (email+password, TOTP MFA, passkeys/WebAuthn, email
-  verification, password reset, DB-backed sessions), identity profile CRUD with
-  field-encrypted phone/DOB, granular consent, HMAC-chained audit log,
-  activation-funnel analytics.
-- **M2 — Discovery + matching:** normalization (§7.1), consent-gated discovery across
-  search/forum/blog/breach/broker sources, dedup via content hash, confidence scoring,
-  risk derivation with explanations (§8), findings inventory UI, Not-Mine suppression
-  (§7.4), exposure score + history.
-- **M3 — Risk + action + evidence:** action workflows (keep/monitor/make-private/
-  request-removal) with generated steps and removal templates (every string passes the
-  no-removal-guarantee guardrail), hashed + timestamped evidence, verification
-  re-check (Verified Removed / Unverifiable / Reappeared / Still Present), the finding
-  graph, and the Actions UI.
-- **M4 — Monitoring + reporting + billing + admin + labeling:** monitoring runs with
-  new-exposure alerts, weekly digest + guardrail-checked digest email, Stripe-stub
-  billing (upgrade/cancel/concierge), admin metrics + activation-funnel report +
-  break-glass (justified, audited, user-notified), and the internal labeling tool with
-  the §9 precision-at-high-confidence eval harness. RBAC enforced throughout.
-- **Plus:** account export, bulk identity import (round-trips the export), text-only
-  résumé parsing to user-approved suggestions, and agent-assisted removal submission
-  (legal-gated — see `analysis/DECISION_auto_submission.md`).
+What it holds per broker: website, opt-out link and method, contact emails, what they ask
+for, which sites one opt-out covers, priority, where every fact came from, and whether a
+person has verified it. Users see it at `/app/brokers` and as "Who to contact" on findings
+and removal requests, whose steps and email follow the broker's real method.
 
-The full §2.2 activation funnel fires end-to-end (visited → upgraded_to_paid). The
-workspace typecheck, unit tests, web build, and the M1–M4 smoke are all green. A
-hardening pass (2026-08) added the HMAC-keyed audit chain, per-route auth rate limits,
-strict proxy trust, CSP/security headers on the web app, an SSRF guard on verification
-fetches, a fail-fast provider factory, and health/readiness + graceful shutdown.
+- **Sources**: our curated list, the IntelTechniques Data Removal Workbook (reference; facts
+  only, our own wording), the California broker registry, and staff. References fill gaps;
+  where one disagrees with us, both values are kept and a person decides.
+- **Kept current by** staff (verify, edit with a reason, decide suggestions, re-import with a
+  preview), a monitor that looks at every opt-out page about weekly, and real outcomes: a
+  removal our own re-check confirms also verifies the broker's details.
+- **Scans do not grow with it.** A scan makes one paid search call per broker, so only
+  brokers with `scan_enabled` are searched: the curated set plus the priority tier (36). The
+  rest are "opt-out info only". `DISCOVERY_MAX_BROKERS` caps it further, priority first.
+- **API**: `GET /brokers`, `GET /brokers/:id` (signed in); `/admin/brokers/**` (admin).
 
-**Actually deferred** (tracked in `BUILD_PLAN.md` and `analysis/AUDIT_2026-08-08.md`):
+## Assisted opt-out (web forms)
 
-- **Real search / screenshot / email providers** — mock-only today. The factory throws
-  in production rather than silently mocking, but no real adapter exists yet for these
-  three (HIBP breach data and Shodan OSINT are the two live integrations).
-- **Async workers + scheduler** — discovery runs synchronously in the request path;
-  `packages/jobs` is scaffold-only, so weekly monitoring and the weekly digest run
-  on demand, not on a schedule.
-- **S3 binary evidence** — evidence today is hashed, timestamped URL/note records; no
-  binary upload to object storage yet (MinIO is provisioned in compose but unused).
-- **Real Stripe keys** — billing is a stub gateway (no SDK installed, no real checkout,
-  no webhook signature verification).
-- Account-delete self-service and résumé *file* upload (text-paste parsing exists).
+Most people-search sites only take removal requests through a web form with a CAPTCHA and an
+emailed confirmation link. TwinID does not bypass either. For requests you have approved:
+
+1. In **Actions**, press **Download the plan** (`GET /actions/assist-plan`). The file holds your
+   name, email, city and listing links; it is built on request and not stored by the server.
+2. On your own computer run `node scripts/optout-assist.mjs twinid-optout-plan.json`.
+3. A browser window opens each broker's form and fills the fields it recognises from their labels.
+   You solve any CAPTCHA, check the form and press Submit. The helper never clicks anything.
+4. Mark the requests as sent in Actions so the listing gets re-checked, and delete the plan file.
+
+`node scripts/optout-assist.mjs --self-test` checks the form filler against two stand-in forms in
+`scripts/fixtures/`. It has not yet been run against every broker's live form; a form whose fields
+it does not recognise is simply left for you to fill in.
+
+## Known limits (be honest about these)
+
+- Broker opt-out details start unverified. The workbook's own date is October 2024 and
+  no broker page has been opened by a person or reached by the monitor yet: the
+  development network blocks those hosts. Work through priority 1 before launch
+  (`docs/BROKER_DIRECTORY.md`).
+
+- The composite risk formula (§8 weights; family/executive sub-scores are ~0 for self
+  profiles) rarely reaches the High band — on the demo account every finding is Low.
+- "Forums" and "blogs" consent categories are general web searches with a topical hint,
+  not separate indexes.
+- **What is not ready is shown as "Coming soon", driven by the server.** `GET /features`
+  (public, cached 1 min) reports what this deployment really has, derived from config
+  (`apps/api/src/shared/features.ts`); the web reads it (`apps/web/lib/features.ts`) and
+  the API refuses gated endpoints with 503 `feature_unavailable`. Outside production,
+  mock providers count as available and `demoData: true` puts a "Demo mode" banner in
+  the app. `FEATURES_SIMULATE_PRODUCTION=true` previews production's answer locally.
+- Billing is a Stripe **stub**. In production paid plans are gated off: checkout,
+  concierge, portal and the webhook refuse with 503, and Pro/Concierge show as "Coming
+  soon" with no prices. Outside production the stub is a labelled test-mode demo
+  (checkout upgrades the plan with no payment).
+- `JOBS_MODE=redis` is unit-tested with mocks only; no test runs against a live queue.
+- Phone matching is US/NANP only; signups are US-only.
+- Agent-assisted removal submission stays off until legal sign-off
+  (`analysis/DECISION_auto_submission.md`); the app shows "Send on my behalf" as
+  "Coming soon" and never calls the submit endpoint.
+- SSN exposure matching is not built ("Coming soon" on Protection plans). Property and
+  business records work but are labelled **Beta**: their removal options are not yet
+  verified and they have only been exercised with example data.
+- Account purge deletes the account's object-storage files (résumés, page snapshots,
+  evidence uploads) before its rows; if storage is down the purge is deferred and retried
+  (rows kept, so no file is orphaned) and logs a count each run. `GET /account/export` is
+  one JSON document with every section (`exportVersion` 2); stored files are listed with
+  an owner-only download route rather than inlined, and each section is capped at 50,000
+  rows with a `truncated` flag. Neither has been exercised against a real S3 bucket yet
+  (`docs/LAUNCH_CHECKLIST.md` §3).
+- Signup requires an "I am 18 or older" attestation (`users.age_confirmed_at`); no date of
+  birth is collected for it. Accounts created before migration 0010 have no attestation
+  recorded (pre-launch only — reset those environments).
+- Security-log rows written before 2026-11-26 for phone-ownership attestations hold the
+  number's last four digits, and agent-removal rows hold the authorized name; new rows do
+  not. The chain cannot be edited — reset pre-launch databases (`docs/LEGAL_REVIEW.md` §4).
+- Legal pages (`/privacy`, `/terms`, `/security`) are drafts awaiting legal review; the
+  placeholders and statements to confirm are in `docs/LEGAL_REVIEW.md`.
+- Dependency advisories: none known in production dependencies as of 2026-11-26; CI fails
+  on new high or critical ones (`docs/DEPENDENCY_NOTES.md`).
+- OpenSearch is provisioned in compose but unused.
+- Public records usually cannot be removed. County property records, state business
+  filings and SEC filings stay public; removal requests for registry sources marked
+  non-removable are refused (`removal_not_supported`) and verification reports
+  `not_applicable` with guidance instead. Removal metadata for property/business sites
+  is conservative: opt-out URLs we could not confirm are null.
+- TwinID never asks for or stores an SSN, and IRS records are not public: tax-identity
+  "checks" are limited to breach data classes, public lien records found by search, and
+  guidance. Government-ID exposure in breaches depends on the breach provider's data
+  classes (the keyless HIBP catalogue when a real breach source is configured).
+- Property/business searches run through the general search provider (no paid record
+  vendor), so coverage depends on what the search index has; site-scoped record searches
+  skip sources the health check marks `down`.
 
 ## Security
 
 `SECURITY.md` is the security front door: the disclosure policy, the controls actually
 enforced in code (field encryption, HMAC audit chain, RBAC + break-glass, consent
-enforcement, rate limits, SSRF guard), the hard product guardrails, the agent-removal
+enforcement, rate limits, CSRF, SSRF guard), the hard product guardrails, the agent-removal
 legal gate, and the breach runbook. The full adversarial audit of this codebase — the
-findings register and prioritized roadmap — is `analysis/AUDIT_2026-08-08.md`; read it
-before making claims about what is production-ready.
+findings register and prioritized roadmap — is `analysis/AUDIT_2026-08-08.md` (many
+items since closed; see its status note). `DEPLOY.md` lists the launch blockers;
+`docs/LAUNCH_CHECKLIST.md` is the go-live list.
 
 ## Non-negotiables
 

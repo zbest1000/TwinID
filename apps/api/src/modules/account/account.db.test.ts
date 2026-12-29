@@ -16,6 +16,7 @@ import { db, schema } from '@twinid/db';
 import { buildServer } from '../../main.js';
 import { verifyChain, type AuditPayload } from '../../shared/audit/audit-chain.js';
 import * as accountService from './account.service.js';
+import * as identityRepo from '../identity/identity.repo.js';
 
 const COOKIE = 'twinid_session';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,7 +48,7 @@ describe('account deletion (grace-period erasure)', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/auth/register',
-      payload: { email, password, countryCode: 'US' },
+      payload: { email, password, countryCode: 'US', ageConfirmed: true },
     });
     expect(res.statusCode).toBe(201);
     const sessionCookie = res.cookies.find((c) => c.name === COOKIE)?.value;
@@ -95,6 +96,20 @@ describe('account deletion (grace-period erasure)', () => {
     // The revoked session (and the non-active account) must fail auth'd calls.
     const me = await app.inject({ method: 'GET', url: '/auth/me', cookies });
     expect(me.statusCode).toBe(401);
+
+    // And no new session can be started while the deletion is pending. With the right
+    // password, sign-in answers deletion_scheduled (so the login page can offer to
+    // cancel) and sets no cookie; with a wrong one it is the usual uniform 401.
+    const login = await app.inject({ method: 'POST', url: '/auth/login', payload: { email, password } });
+    expect(login.statusCode).toBe(403);
+    expect(login.json().error.code).toBe('deletion_scheduled');
+    expect(login.json().error.details).toEqual({ purgeAt: data.purgeAt, mfaRequired: false });
+    expect(login.cookies.find((c) => c.name === COOKIE)).toBeUndefined();
+    const wrong = await app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'not-the-password-at-all' } });
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json().error.code).not.toBe('deletion_scheduled');
+    const live = await db.select().from(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+    expect(live.every((s) => s.revokedAt !== null)).toBe(true);
   });
 
   it('is idempotent: a repeat request keeps the original purge date and audits once', async () => {
@@ -172,6 +187,15 @@ describe('account deletion (grace-period erasure)', () => {
       title: 'Purge Target — people search listing',
       contentHash: `purge-test-${Date.now()}`,
     });
+    // Property / business signals + guidance progress must be erased too.
+    await identityRepo.addProperty(identityId, {
+      addressLine1: '412 Oak Hollow Dr',
+      city: 'Austin',
+      relationship: 'own',
+      isPrimaryResidence: true,
+    });
+    await identityRepo.addBusiness(identityId, { legalName: 'Purge Target LLC', state: 'TX' });
+    await db.insert(schema.guidanceStepCompletions).values({ identityId, topic: 'government-id', stepId: 'credit-freeze' });
 
     // Schedule, then force the grace period to be over.
     await accountService.scheduleDeletion(userId, {});
@@ -185,6 +209,11 @@ describe('account deletion (grace-period erasure)', () => {
 
     // Personal data is gone (users row + cascades + explicit analytics delete).
     expect(await userRow()).toBeNull();
+    // Nothing can sign in or cancel any more.
+    const login = await app.inject({ method: 'POST', url: '/auth/login', payload: { email, password } });
+    expect(login.statusCode).toBe(401);
+    const cancel = await app.inject({ method: 'POST', url: '/account/delete/cancel', payload: { email, password } });
+    expect(cancel.statusCode).toBe(401);
     const identities = await db
       .select()
       .from(schema.identities)
@@ -195,6 +224,9 @@ describe('account deletion (grace-period erasure)', () => {
       .from(schema.findings)
       .where(eq(schema.findings.identityId, identityId));
     expect(findings).toHaveLength(0);
+    for (const t of [schema.identityProperties, schema.identityBusinesses, schema.guidanceStepCompletions]) {
+      expect(await db.select().from(t).where(eq(t.identityId, identityId))).toHaveLength(0);
+    }
     const events = await db
       .select()
       .from(schema.analyticsEvents)

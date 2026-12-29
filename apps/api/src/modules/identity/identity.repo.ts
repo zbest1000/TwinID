@@ -1,10 +1,11 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '@twinid/db';
 import { decryptField, encryptField } from '../../shared/crypto/field-encryption.js';
 
 /**
- * DB access for the identity module. [ENC] fields — identities.date_of_birth and
- * identity_phones.phone_number — are encrypted on write / decrypted on read here.
+ * DB access for the identity module. [ENC] fields — identities.date_of_birth,
+ * identity_phones.phone_number and identity_properties.address_line1 — are encrypted
+ * on write / decrypted on read here.
  */
 
 export interface IdentityView {
@@ -71,17 +72,22 @@ export async function create(userId: string, fields: IdentityFields): Promise<Id
   return toView(rows[0]!);
 }
 
+/**
+ * Partial update: a key that is absent is left alone; an explicit null (or empty
+ * string) clears it. It used to null every omitted field, so a client that sent only
+ * the name silently wiped the middle name and date of birth.
+ */
 export async function update(id: string, fields: IdentityFields): Promise<IdentityView | null> {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  const has = (k: keyof IdentityFields) => Object.prototype.hasOwnProperty.call(fields, k) && fields[k] !== undefined;
+  if (has('legalFirstName')) set.legalFirstName = fields.legalFirstName || null;
+  if (has('legalMiddleName')) set.legalMiddleName = fields.legalMiddleName || null;
+  if (has('legalLastName')) set.legalLastName = fields.legalLastName || null;
+  if (has('preferredName')) set.preferredName = fields.preferredName || null;
+  if (has('dateOfBirth')) set.dateOfBirth = fields.dateOfBirth ? encryptField(fields.dateOfBirth) : null;
   const rows = await db
     .update(schema.identities)
-    .set({
-      legalFirstName: fields.legalFirstName ?? null,
-      legalMiddleName: fields.legalMiddleName ?? null,
-      legalLastName: fields.legalLastName ?? null,
-      preferredName: fields.preferredName ?? null,
-      dateOfBirth: fields.dateOfBirth ? encryptField(fields.dateOfBirth) : null,
-      updatedAt: new Date(),
-    })
+    .set(set)
     .where(eq(schema.identities.id, id))
     .returning();
   return rows[0] ? toView(rows[0]) : null;
@@ -108,10 +114,16 @@ export async function listEmails(identityId: string) {
 export async function addPhone(
   identityId: string,
   v: { phoneNumber: string; countryCode: string; isPrimary: boolean; historical: boolean },
+  opts: { id?: string } = {},
 ) {
   const rows = await db
     .insert(schema.identityPhones)
-    .values({ identityId, ...v, phoneNumber: encryptField(v.phoneNumber) })
+    .values({
+      ...(opts.id ? { id: opts.id } : {}),
+      identityId,
+      ...v,
+      phoneNumber: encryptField(v.phoneNumber),
+    })
     .returning();
   const row = rows[0]!;
   return { ...row, phoneNumber: decryptField(row.phoneNumber) };
@@ -184,15 +196,89 @@ export async function listSchools(identityId: string) {
   return db.select().from(schema.identitySchools).where(eq(schema.identitySchools.identityId, identityId));
 }
 
+export interface BusinessValue {
+  legalName: string;
+  dbaName?: string;
+  state?: string;
+  entityType?: string;
+  role?: string;
+  usesHomeAddress?: boolean;
+  website?: string;
+}
+
+export async function addBusiness(identityId: string, v: BusinessValue) {
+  const rows = await db
+    .insert(schema.identityBusinesses)
+    .values({
+      identityId,
+      legalName: v.legalName,
+      dbaName: v.dbaName ?? null,
+      state: v.state ?? null,
+      entityType: v.entityType ?? null,
+      role: v.role ?? null,
+      usesHomeAddress: v.usesHomeAddress ?? null,
+      website: v.website ?? null,
+    })
+    .returning();
+  return rows[0]!;
+}
+export async function listBusinesses(identityId: string) {
+  return db.select().from(schema.identityBusinesses).where(eq(schema.identityBusinesses.identityId, identityId));
+}
+
+export interface PropertyValue {
+  addressLine1: string;
+  city: string;
+  state?: string;
+  postalCode?: string;
+  relationship: string;
+  isPrimaryResidence: boolean;
+}
+
+/** addressLine1 is [ENC]: encrypted here on write, decrypted on read. Never log it. */
+export async function addProperty(identityId: string, v: PropertyValue) {
+  const rows = await db
+    .insert(schema.identityProperties)
+    .values({
+      identityId,
+      addressLine1: encryptField(v.addressLine1),
+      city: v.city,
+      state: v.state ?? null,
+      postalCode: v.postalCode ?? null,
+      relationship: v.relationship,
+      isPrimaryResidence: v.isPrimaryResidence,
+    })
+    .returning();
+  const row = rows[0]!;
+  return { ...row, addressLine1: decryptField(row.addressLine1) };
+}
+export async function listProperties(identityId: string) {
+  const rows = await db
+    .select()
+    .from(schema.identityProperties)
+    .where(eq(schema.identityProperties.identityId, identityId));
+  return rows.map((r) => ({ ...r, addressLine1: decryptField(r.addressLine1) }));
+}
+
 /** Generic sub-resource delete, scoped to the owning identity so we can't delete across identities. */
-type SubTable = 'aliases' | 'emails' | 'phones' | 'locations' | 'employers' | 'schools';
-const SUB_TABLES = {
+export type SubTable =
+  | 'aliases'
+  | 'emails'
+  | 'phones'
+  | 'locations'
+  | 'employers'
+  | 'schools'
+  | 'businesses'
+  | 'properties';
+export const SUB_TABLES = {
   aliases: schema.identityAliases,
   emails: schema.identityEmails,
   phones: schema.identityPhones,
   locations: schema.identityLocations,
   employers: schema.identityEmployers,
   schools: schema.identitySchools,
+  businesses: schema.identityBusinesses,
+  properties: schema.identityProperties,
 } as const;
 
 export async function deleteSubResource(
@@ -210,28 +296,22 @@ export async function deleteSubResource(
 
 /**
  * Count distinct identifying signals (§2.2 funnel: ">=3 signals"). A complete name
- * counts once; every alias/email/phone/location/employer/school counts individually.
+ * counts once; every alias/email/phone/location/employer/school counts individually,
+ * and so does every business and every property (each is a separate thing we search
+ * for). Rows are counted without decrypting (the property street line is [ENC]).
  */
 export async function signalCount(identityId: string): Promise<number> {
   const identity = await getById(identityId);
   const hasName = !!(identity?.legalFirstName && identity?.legalLastName);
-  const [aliases, emails, phones, locations, employers, schools] = await Promise.all([
-    listAliases(identityId),
-    listEmails(identityId),
-    listPhones(identityId),
-    listLocations(identityId),
-    listEmployers(identityId),
-    listSchools(identityId),
-  ]);
-  return (
-    (hasName ? 1 : 0) +
-    aliases.length +
-    emails.length +
-    phones.length +
-    locations.length +
-    employers.length +
-    schools.length
-  );
+  const count = async (t: (typeof SUB_TABLES)[SubTable]) => {
+    const rows = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(t)
+      .where(eq(t.identityId, identityId));
+    return Number(rows[0]?.n ?? 0);
+  };
+  const counts = await Promise.all(Object.values(SUB_TABLES).map((t) => count(t)));
+  return (hasName ? 1 : 0) + counts.reduce((a, b) => a + b, 0);
 }
 
 // ── Onboarding flag (used to emit the funnel event exactly once) ───────────────

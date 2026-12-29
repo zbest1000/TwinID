@@ -5,6 +5,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
@@ -28,6 +29,9 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash'), // null if passkey-only
   mfaEnabled: boolean('mfa_enabled').default(false).notNull(),
   mfaSecret: text('mfa_secret'), // [ENC]
+  // Last accepted TOTP time-step (RFC 6238 §5.2): a code is single-use — any code at
+  // or before this step is rejected, so an observed code can't be replayed in-window.
+  mfaLastStep: integer('mfa_last_step'),
   role: roleEnum('role').default('owner').notNull(),
   accountStatus: accountStatusEnum('account_status').default('active').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
@@ -35,6 +39,10 @@ export const users = pgTable('users', {
   // (account_status flips to 'deleted'); the purge job hard-deletes once this
   // moment passes. Cleared if the user cancels within the window.
   deletionScheduledAt: timestamp('deletion_scheduled_at', { withTimezone: true }),
+  // When the user attested at signup that they are 18 or older (Terms §2). An
+  // attestation only — no date of birth is collected for it. Null for accounts
+  // created before the attestation existed (pre-launch environments only).
+  ageConfirmedAt: timestamp('age_confirmed_at', { withTimezone: true }),
   ...timestamps,
   ...softDelete,
 });
@@ -147,6 +155,64 @@ export const identitySchools = pgTable('identity_schools', {
   source: text('source').default('user').notNull(),
   ...timestamps,
 });
+
+// A business the USER owns, runs or is an officer / registered agent of. Own identity
+// only: co-owners, other officers and agents are never stored. Values are validated
+// in the API (identity.schemas.ts); kept as text to avoid enum churn.
+export const identityBusinesses = pgTable('identity_businesses', {
+  id: primaryId(),
+  identityId: uuid('identity_id')
+    .notNull()
+    .references(() => identities.id, { onDelete: 'cascade' }),
+  legalName: text('legal_name').notNull(),
+  dbaName: text('dba_name'),
+  state: text('state'), // 2-letter US state of registration
+  entityType: text('entity_type'), // llc | corporation | sole_proprietorship | partnership | nonprofit | other
+  role: text('role'), // owner | officer | registered_agent | other
+  usesHomeAddress: boolean('uses_home_address'), // null = the user didn't say
+  website: text('website'),
+  ...timestamps,
+});
+
+// A property the USER owns, rents or previously owned. The street line is personal
+// data on its own, so it is [ENC] like phone/DOB; city/state/ZIP are coarse and are
+// stored in the clear so they can drive queries without decrypting.
+export const identityProperties = pgTable('identity_properties', {
+  id: primaryId(),
+  identityId: uuid('identity_id')
+    .notNull()
+    .references(() => identities.id, { onDelete: 'cascade' }),
+  addressLine1: text('address_line1').notNull(), // [ENC] — never log
+  city: text('city').notNull(),
+  state: text('state'),
+  postalCode: text('postal_code'),
+  relationship: text('relationship').notNull(), // own | rent | previously_owned
+  isPrimaryResidence: boolean('is_primary_residence').default(false).notNull(),
+  ...timestamps,
+});
+
+// Per-identity completion of guidance-plan steps (GET/POST /guidance/:topic/...).
+// One row per completed (topic, step); deleting the row undoes it.
+export const guidanceStepCompletions = pgTable(
+  'guidance_step_completions',
+  {
+    id: primaryId(),
+    identityId: uuid('identity_id')
+      .notNull()
+      .references(() => identities.id, { onDelete: 'cascade' }),
+    topic: text('topic').notNull(),
+    stepId: text('step_id').notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }).defaultNow().notNull(),
+    ...timestamps,
+  },
+  (t) => ({
+    identityTopicStepUnique: uniqueIndex('idx_guidance_steps_identity_topic_step').on(
+      t.identityId,
+      t.topic,
+      t.stepId,
+    ),
+  }),
+);
 
 export const identityDocuments = pgTable('identity_documents', {
   id: primaryId(),

@@ -1,5 +1,8 @@
 # TwinID — Modernization Assessment
 
+> **Status as of 2026-11-25:** historical (June) assessment. For the current state see
+> `README.md`, `BUILD_PLAN.md` ("Since then") and `SECURITY.md`.
+
 > **Scope note.** The command targets `legacy/`, but no `legacy/` directory exists. The only
 > system present is the **active TwinID codebase** (`twinid-scaffold/twinid-scaffold/`), so this
 > assessment was run against it. TwinID is *not* a legacy system — it is a freshly-built,

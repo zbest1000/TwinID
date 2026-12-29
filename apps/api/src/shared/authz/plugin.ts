@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config } from '../../config.js';
 import { resolveSession, type SessionUser } from '../auth/session-service.js';
-import { forbidden, unauthorized } from '../http/errors.js';
+import { AppError, forbidden, unauthorized } from '../http/errors.js';
+import { csrfCheck } from './csrf.js';
 
 /**
  * Authn/authz wiring (§12 RBAC). A global onRequest hook hydrates `request.authUser`
@@ -21,6 +22,25 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
   app.decorateRequest('authUser', null);
   app.decorateRequest('sessionToken', null);
 
+  // CSRF defence in depth (on top of the SameSite=Lax session cookie): every
+  // state-changing request must come from the web origin. Registered before session
+  // hydration so a forged request is refused without touching the session store.
+  app.addHook('onRequest', async (req: FastifyRequest) => {
+    const verdict = csrfCheck({
+      method: req.method,
+      path: req.url,
+      origin: header(req.headers.origin),
+      referer: header(req.headers.referer),
+      hasSessionCookie: Boolean(req.cookies?.[config.cookie.name]),
+      trustedOrigins: config.csrf.trustedOrigins,
+      requireOrigin: config.csrf.requireOrigin,
+    });
+    if (!verdict.ok) {
+      req.log.warn({ reason: verdict.reason, origin: req.headers.origin }, 'CSRF check rejected request');
+      throw new AppError(403, 'csrf_rejected', 'This request did not come from the TwinID app.');
+    }
+  });
+
   app.addHook('onRequest', async (req: FastifyRequest) => {
     const raw = req.cookies?.[config.cookie.name];
     if (!raw) return;
@@ -31,6 +51,8 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
     }
   });
 }
+
+const header = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
 /** Returns the authenticated user or throws 401. */
 export function requireUser(req: FastifyRequest): SessionUser {

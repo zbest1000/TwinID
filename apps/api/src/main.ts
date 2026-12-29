@@ -14,11 +14,14 @@ import { config } from './config.js';
 import { GuardrailViolation } from './shared/guardrails.js';
 import { AppError } from './shared/http/errors.js';
 import { authPlugin } from './shared/authz/plugin.js';
-import { registerJobProcessors } from './shared/jobs/processors.js';
+import { dispatcher } from './shared/jobs/dispatcher.js';
+import { registerJobProcessors, scheduledSweeps } from './shared/jobs/processors.js';
+import { startInlineScheduler, type InlineScheduler } from './shared/jobs/inline-scheduler.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIdentityRoutes } from './modules/identity/identity.routes.js';
 import { registerConsentRoutes } from './modules/consent/consent.routes.js';
 import { registerDiscoveryRoutes } from './modules/discovery/discovery.routes.js';
+import { reapStaleJobs } from './modules/discovery/discovery.service.js';
 import { registerPwnedRoutes } from './modules/pwned/pwned.routes.js';
 import { registerActionRoutes } from './modules/actions/actions.routes.js';
 import { registerAccountRoutes } from './modules/account/account.routes.js';
@@ -30,6 +33,9 @@ import { registerLabelingRoutes } from './modules/labeling/labeling.routes.js';
 import { registerOsintRoutes } from './modules/osint/osint.routes.js';
 import { registerRemovalRoutes } from './modules/removal/removal.routes.js';
 import { registerAnalyticsRoutes } from './modules/analytics/analytics.routes.js';
+import { registerGuidanceRoutes } from './modules/guidance/guidance.routes.js';
+import { registerDirectoryRoutes } from './modules/directory/directory.routes.js';
+import { registerFeatureRoutes } from './modules/features/features.routes.js';
 
 /**
  * API entrypoint. Security middleware is wired here so every route inherits it (§12).
@@ -37,6 +43,10 @@ import { registerAnalyticsRoutes } from './modules/analytics/analytics.routes.js
  */
 export async function buildServer() {
   const app = Fastify({
+    // JSON bodies here are small (the largest is a profile import), so a tight cap
+    // limits the parse/validation work and memory any one request can cost. File
+    // uploads go through multipart, which has its own 8 MB limit.
+    bodyLimit: 128 * 1024,
     logger: {
       level: config.isProd ? 'info' : 'debug',
       // Never let secrets reach the logs (audit F50).
@@ -65,10 +75,19 @@ export async function buildServer() {
     // Explicitly allow every method the web client uses. The consent toggle is a PATCH and
     // the default preflight response omitted it, so the browser blocked it cross-origin.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    // Lets the web read the findings total for paging.
+    exposedHeaders: ['x-total-count'],
   });
   await app.register(cookie, { secret: config.sessionSecret });
   // Aggressive default rate limit; discovery/export routes tighten this further.
-  await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
+  // Global per-IP ceiling. A single dashboard load makes several calls and a running scan
+  // polls every ~1.5s, so 100/min locked real users out; auth routes keep their own tight
+  // per-route limits. Health probes are exempt so a busy client cannot fail readiness.
+  await app.register(rateLimit, {
+    max: Number(process.env.RATE_LIMIT_MAX) || (config.isProd ? 300 : 2000),
+    timeWindow: '1 minute',
+    allowList: (req) => req.url === '/health' || req.url === '/ready',
+  });
   // Résumé/evidence file uploads (multipart); 8 MB cap matches the service checks.
   await app.register(multipart, { limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
@@ -139,12 +158,39 @@ export async function buildServer() {
   await registerOsintRoutes(app);
   await registerRemovalRoutes(app);
   await registerAnalyticsRoutes(app);
+  await registerGuidanceRoutes(app);
+  await registerDirectoryRoutes(app);
+  await registerFeatureRoutes(app);
 
   return app;
 }
 
+/**
+ * Inline mode has no worker process, so the API itself ticks the recurring sweeps
+ * (monitoring, weekly digest, re-listing, purge, source health). Started only from
+ * the real entrypoint — never from buildServer(), so tests/smoke stay timer-free.
+ * In redis mode the worker owns scheduling and this returns null.
+ */
+function startSchedulerIfInline(logger: {
+  info: (o: unknown, m?: string) => void;
+  error: (o: unknown, m?: string) => void;
+}): InlineScheduler | null {
+  if (config.jobs.mode !== 'inline' || !config.jobs.inlineScheduler) return null;
+  const sweeps = scheduledSweeps();
+  return startInlineScheduler({
+    sweeps: sweeps.map((s) => ({ name: s.queue, everyMs: s.everyMs })),
+    run: (name) => {
+      const sweep = sweeps.find((s) => s.queue === name);
+      if (!sweep) throw new Error(`Unknown scheduled sweep "${name}"`);
+      return dispatcher.dispatch(sweep.queue, {});
+    },
+    logger,
+  });
+}
+
 async function main() {
   const app = await buildServer();
+  let scheduler: InlineScheduler | null = null;
 
   // Graceful shutdown: stop accepting new connections and drain in-flight
   // requests before the process exits, so a rolling deploy / SIGTERM doesn't
@@ -155,8 +201,9 @@ async function main() {
       if (shuttingDown) return;
       shuttingDown = true;
       app.log.info({ signal }, 'shutting down');
-      app
-        .close()
+      // Stop scheduling first (no new sweeps; brief wait for one in flight), then drain HTTP.
+      Promise.resolve(scheduler?.stop())
+        .then(() => app.close())
         .then(() => process.exit(0))
         .catch((err) => {
           app.log.error(err, 'error during shutdown');
@@ -165,7 +212,15 @@ async function main() {
     });
   }
 
+  // Scans left `running` by a crashed process would otherwise block new scans.
+  await reapStaleJobs({ olderThanMs: config.jobs.mode === 'inline' ? 0 : undefined }).catch((err) =>
+    app.log.error(err, 'stale job reap failed'),
+  );
   await app.listen({ port: config.port, host: '0.0.0.0' });
+  scheduler = startSchedulerIfInline({
+    info: (o, m) => app.log.info(o, m),
+    error: (o, m) => app.log.error(o, m),
+  });
 }
 
 // Run only when this file is the process entrypoint. Compare resolved URLs so it

@@ -1,0 +1,84 @@
+# Run TwinID on your own computer for a hands-on test, with REAL searches.
+#
+#   Windows (PowerShell):   ./scripts/local-up.ps1
+#   macOS / Linux:          ./scripts/local-up.sh
+#
+# Then open http://localhost:3000 and create an account.
+#
+# What this is: a single-machine TEST stack, not a production deployment. It uses
+# keyless real data sources (DuckDuckGo web search, LeakCheck + the Have I Been Pwned
+# breach catalogue, EmailRep), sends no email (your address is marked verified at
+# sign-up), stores files in memory, and keeps everything in a local Docker volume.
+# To wipe it:  docker compose -f docker-compose.local.yml down -v
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: twinid
+      POSTGRES_PASSWORD: twinid
+      POSTGRES_DB: twinid
+    volumes:
+      - twinid_local_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U twinid -d twinid']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: apply migrations and load the broker directory, then exit.
+  setup:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: build
+    environment:
+      DATABASE_URL: postgresql://twinid:twinid@postgres:5432/twinid
+    command: >
+      sh -c "pnpm db:migrate &&
+             pnpm --filter @twinid/db exec tsx src/seed/brokers.ts"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    # Secrets and the choice of data providers live in .env.local (created by the
+    # start script), so you can switch search provider there without editing this file.
+    env_file: .env.local
+    environment:
+      # Development mode on purpose: production mode requires real email and file
+      # storage providers and refuses the keyless ones used here.
+      NODE_ENV: development
+      PORT: '4000'
+      DATABASE_URL: postgresql://twinid:twinid@postgres:5432/twinid
+      WEB_BASE_URL: http://localhost:3000
+      WEBAUTHN_RP_ID: localhost
+      WEBAUTHN_RP_NAME: TwinID
+      WEBAUTHN_ORIGIN: http://localhost:3000
+      ALLOWED_SIGNUP_COUNTRIES: US
+      SCREENSHOT_PROVIDER: none
+      EMAIL_PROVIDER: mock
+      EMAIL_FROM: alerts@twinid.example
+      LOCAL_AUTO_VERIFY_EMAIL: 'true'
+      REMOVAL_AGENT_SUBMISSION_ENABLED: 'false'
+    ports:
+      - '4000:4000'
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4000
+    ports:
+      - '3000:3000'
+    depends_on:
+      - api
+
+volumes:
+  twinid_local_pg:

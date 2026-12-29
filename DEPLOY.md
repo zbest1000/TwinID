@@ -13,10 +13,10 @@ Docker containers on a managed platform — **AWS ECS/Fargate or Render** — in
 | API (`apps/api`) | ECS Fargate service / Render web service — image from `apps/api/Dockerfile` |
 | Web (`apps/web`) | ECS Fargate service / Render web service — image from `apps/web/Dockerfile` |
 | Postgres | Managed Postgres 16 **with pgvector** (RDS PG16 supports it; `db:migrate` runs `CREATE EXTENSION vector` and `uuid-ossp`, which the default RDS master user may run) |
-| Redis | Managed Redis 7 (ElastiCache / Render Redis). **Not yet consumed by the API** — BullMQ workers (`packages/jobs`) are still to be built. Provision when they land. |
-| Object storage | S3 (screenshots + evidence; server-side encryption). Not yet wired — MinIO in local compose is a placeholder for later milestones. |
-| Search index | OpenSearch — later milestone; not required to run M1. |
-| Email | Transactional ESP (Postmark/SES). **No real adapter exists yet** — see Launch blockers. |
+| Redis | Managed Redis 7 (ElastiCache / Render Redis). Required only when `JOBS_MODE=redis`: the API enqueues to BullMQ and a separate worker service (same image, command `node dist/worker.js`) consumes the queues and schedules the recurring sweeps. With the default `JOBS_MODE=inline` the API runs scans and sweeps in-process and Redis is unused — fine for a single API instance; sweeps are advisory-locked, but run more than one instance only with `JOBS_MODE=redis` (the boot-time stale-scan reap assumes a sole runner in inline mode). |
+| Object storage | S3 (page snapshots, evidence uploads, résumé files; enable server-side encryption). **Required** — production refuses to start without `S3_ENDPOINT`. MinIO locally. |
+| Search index | OpenSearch — not used by any code; do not provision. |
+| Email | Postmark or Resend (HTTPS adapters in `providers/email-http.ts`). Required — production refuses the mock. Authenticate the sending domain (SPF/DKIM/DMARC). |
 | Secrets | AWS Secrets Manager / Render env groups. Never env files baked into images (`.dockerignore` enforces this). |
 
 ## Building the images
@@ -52,7 +52,8 @@ docker run --rm -p 3000:3000 twinid-web
 ## API environment variables
 
 Every `process.env` read in `apps/api/src` + `packages/db`, cross-checked
-2026-08. Source of truth: `apps/api/src/config.ts`.
+2026-11-25. Source of truth: `apps/api/src/config.ts`; `.env.example` documents every
+variable including the tuning knobs not listed here.
 
 **Dev note:** locally the API loads `apps/api/.env` (cwd-relative dotenv), *not*
 a repo-root `.env`. In containers there is no `.env` — everything comes from the
@@ -81,25 +82,49 @@ environment.
 
 | Var | Default | Notes |
 |---|---|---|
-| `NODE_ENV` | set to `production` by the image | Enables fail-fast, secure cookies, `TRUST_PROXY=1` |
+| `NODE_ENV` | set to `production` by the image | Enables fail-fast, secure cookies, `TRUST_PROXY=uniquelocal` |
 | `PORT` | `4000` | |
-| `TRUST_PROXY` | `1` in prod | Number of proxy hops (ALB = 1). Never a bare "trust all" — IP rate limits depend on it. |
+| `TRUST_PROXY` | `uniquelocal` in prod | Which proxies to trust for the client IP: a comma-separated IP/CIDR list or a preset (`loopback`, `linklocal`, `uniquelocal`). The default assumes the load balancer is on a private network; if it is not, set this to its subnet, or every visitor shares one rate-limit bucket. A hop count or `true` stops the API at startup. |
 | `COOKIE_SECURE` | `true` in prod | Set explicitly only for TLS-terminated non-prod envs |
 | `SESSION_TTL_SECONDS` | 14 days | |
 | `EMAIL_VERIFY_TTL_SECONDS` / `PASSWORD_RESET_TTL_SECONDS` / `WEBAUTHN_CHALLENGE_TTL_SECONDS` | 24 h / 1 h / 5 m | |
 | `ALLOWED_SIGNUP_COUNTRIES` | `US` | Comma-separated ISO codes |
-| `PROVIDER_TIMEOUT_MS` | provider default | Outbound provider HTTP timeout (HIBP) |
+| `PROVIDER_TIMEOUT_MS` | 10000 | Outbound provider HTTP timeout (HIBP, LeakCheck, EmailRep, Shodan, email, snapshot) |
+| `CSRF_TRUSTED_ORIGINS` | — | Extra web origins allowed to make non-GET requests (comma-separated; `WEB_BASE_URL` is always trusted) |
+| `CSRF_REQUIRE_ORIGIN` | `true` in prod | Refuse cookie-bearing non-GET requests with neither Origin nor Referer |
+| `JOBS_MODE` / `REDIS_URL` | `inline` | See Redis above |
+| `DISCOVERY_MAX_BROKERS` | 0 (all scanned brokers, 36) | Cap on paid search calls per scan; keeps the highest priority |
+| `DIRECTORY_SWEEP_MS` / `DIRECTORY_SWEEP_BATCH` | 1 h / 25 | Broker-directory monitor: tick and pages per tick |
+| `DIRECTORY_CHECK_INTERVAL_DAYS` / `DIRECTORY_STALE_DAYS` | 7 / 90 | How often each opt-out page is checked; how long a verification stays fresh |
+| `DIRECTORY_BROKEN_AFTER_FAILURES` / `DIRECTORY_HOST_DELAY_MS` / `DIRECTORY_CHECK_TIMEOUT_MS` | 3 / 5000 / 10000 | Real failures before "broken"; gap between requests to one host; per-page timeout |
+| `DIRECTORY_ALERT_EMAIL` | unset | Staff address for one email per sweep that flags links; unset = admin badge only |
+| `WORKBOOK_URL` | the live page | Reference page the admin re-import reads |
+| `VERIFY_TIMEOUT_MS` / `VERIFY_MAX_BYTES` | 8000 / 2000000 | Verification re-check fetch caps |
+| `REMOVAL_RESPONSE_WINDOW_DAYS` | 45 | Broker response window before a request shows overdue |
+| `REMOVAL_STUCK_SUBMISSION_MINUTES` / `REMOVAL_REAP_SWEEP_MS` | 10 / 300000 | Stuck-submission reaper threshold and cadence |
 
 ### Providers and integrations
 
-| Var | Default | Notes |
+**Production refuses to start** (API and worker, at config load —
+`providers/production-guard.ts`) if any provider resolves to `mock`, names an adapter
+that does not exist, lacks its key, or if `S3_ENDPOINT` is unset. The error lists every
+offending variable.
+
+| Var | Production values | Notes |
 |---|---|---|
-| `SEARCH_PROVIDER` / `SCREENSHOT_PROVIDER` / `EMAIL_PROVIDER` / `BREACH_PROVIDER` | `mock` | Naming an **unimplemented** non-mock provider fail-fasts in prod (F09). But see Launch blockers: `mock` itself is currently allowed in prod. |
-| `EMAIL_FROM` | `alerts@twinid.example` | |
-| `HIBP_API_KEY` / `HIBP_USER_AGENT` | — | `BREACH_PROVIDER=hibp` without a key fail-fasts in prod |
-| `SHODAN_API_KEY` | — | Unset → no-op infrastructure provider |
-| `STRIPE_SECRET_KEY` | — | Billing module |
-| `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN` | `.example` placeholders | Agent-removal sending identity + reply-alias domain — see Launch blockers before setting real values |
+| `SEARCH_PROVIDER` | `serpapi` (+`SERPAPI_KEY`) · `brave` (+`BRAVE_API_KEY`) · `duckduckgo` | Blank auto-selects by key |
+| `BREACH_PROVIDER` | `hibp` (+`HIBP_API_KEY`) · `leakcheck` | Blank auto-selects `hibp` when keyed. Real sources also use the keyless HIBP catalogue |
+| `PASTE_PROVIDER` | `hibp` (+`HIBP_API_KEY`) or unset | Unset/`mock` is a no-op (no findings), allowed |
+| `EMAIL_PROVIDER` | `postmark` (+`POSTMARK_SERVER_TOKEN`, optional `POSTMARK_MESSAGE_STREAM`) · `resend` (+`RESEND_API_KEY`) | Blank auto-selects by key. `EMAIL_FROM` sets the sender |
+| `ACCOUNT_PROVIDER` | `emailrep` (optional `EMAILREP_API_KEY`) · `holehe` (CLI on host) · `none` | |
+| `SCREENSHOT_PROVIDER` | `html-snapshot` · `none` | |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | required | Bucket auto-created on first use |
+| `HIBP_USER_AGENT` | — | Sent to HIBP |
+| `SHODAN_API_KEY` | optional | Unset → no-op; staff-only OSINT route |
+| `STRIPE_SECRET_KEY` | leave unset | Billing is a stub; paid plans are gated off (`/features`) — see Launch blockers |
+| `REMOVAL_AGENT_SUBMISSION_ENABLED` | `false` | Defaults off in production (`/features` → `agentSubmission: false`); see Launch blockers |
+| `FEATURES_SIMULATE_PRODUCTION` | unset | Dev-only preview of production's "Coming soon" states; ignored in production |
+| `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN` | `.example` placeholders | Agent-removal sending identity + reply-alias domain |
 
 (`SHOTS_API`/`SHOTS_WEB`/`SHOTS_DIR` are a local screenshot dev script only —
 not deployment config.)
@@ -109,6 +134,7 @@ not deployment config.)
 | Var | When | Notes |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | **Build-time** (`--build-arg`) | Inlined into the client bundle; also read at runtime by `next.config.js` for the CSP `connect-src`. Rebuild to change it; keep the runtime env identical to the build arg. |
+| `NEXT_PUBLIC_SITE_URL` | Build-time | Absolute base for Open Graph / Twitter image URLs (`app/layout.tsx`). Set to the public web origin. |
 | `PORT` | Runtime | Default 3000 |
 
 ## Database: migrations and seed
@@ -119,37 +145,81 @@ Render pre-deploy command) — never at API container boot:
 
 ```bash
 DATABASE_URL=postgres://... pnpm db:migrate                       # applies packages/db/migrations
-DATABASE_URL=postgres://... pnpm --filter @twinid/db exec tsx src/seed/brokers.ts   # once per env, idempotent registry seed
+DATABASE_URL=postgres://... pnpm --filter @twinid/db exec tsx src/seed/brokers.ts   # broker directory; idempotent, safe to run on every release
 ```
 
+The seed is offline (curated list + committed workbook snapshot) and never overwrites what
+staff edited or verified. To refresh from the live workbook use Admin → Broker directory, or
+`src/seed/import-workbook-brokers.ts`. Migration 0012 keeps the curated brokers in scans and
+takes companies loaded earlier from the California registry out of them (each scanned broker
+is a paid search call); turn individual ones on in Admin. Migration 0013 drops
+`contact_email` (moved to `contact_emails` by 0012), so do not run an older API against it.
+
+**Outbound access**: the directory monitor and the removal re-check connect straight to
+broker sites (any host, 443 and some 80) and do not use an HTTP proxy. Behind an egress
+allowlist, unreachable hosts are recorded as "could not check", never as broken. The admin
+re-import needs `inteltechniques.com`.
+
 (`pnpm db:generate` is a development step — it compiles the schema and writes
-new migration SQL; CI runs it to catch schema/migration drift.)
+new migration SQL. CI runs it and fails if it produces a migration that is not
+committed.)
 
 ## Release sequence
 
 1. Provision Postgres (PG16 + pgvector available), create the `twinid` database and app role.
-2. Put all fail-fast + required vars in the secret store; wire them to the services.
-3. Run migrations + broker seed (above) against the new database.
-4. Deploy `twinid-api`. LB target health check: **`/ready`** (probes the DB). The container's own HEALTHCHECK uses `/health` (liveness, no DB).
+2. Put all fail-fast + required vars (secrets, real providers, S3) in the secret store; wire them to the services. A missing one stops the API at boot with a list of what to fix.
+3. Run migrations + broker directory seed (above) against the new database.
+4. Deploy `twinid-api`. LB target health check: **`/ready`** (probes the DB). The container's own HEALTHCHECK uses `/health` (liveness, no DB). With `JOBS_MODE=redis`, also deploy the worker (same image, `node dist/worker.js`).
 5. Deploy `twinid-web` built with the real `NEXT_PUBLIC_API_URL`.
-6. Smoke: register → verify → MFA → identity → consent (mirrors `pnpm --filter @twinid/api smoke`, which CI runs against a throwaway DB on every push).
+6. Manual smoke: register → verify email (real delivery) → MFA → identity → consent → scan → finding → action. (`pnpm --filter @twinid/api smoke` forces mock providers, so it runs in CI against a throwaway DB, not against production.)
 
 Rolling deploys are safe: the API traps SIGTERM and drains in-flight requests.
 
 ## Launch blockers (deploy honesty — do not skip)
 
-1. **Agent-removal submission MUST stay disabled until legal sign-off.**
-   `analysis/DECISION_auto_submission.md` lists mandatory pre-production work
-   (authorized-agent compliance records, validated per-broker contact map, real
-   ESP with SPF/DKIM/DMARC + inbound parse, legal sign-off). Until then: do not
-   point `REMOVAL_AGENT_FROM`/`REMOVAL_REPLY_DOMAIN` at a real sending domain,
-   and leave `EMAIL_PROVIDER` unset/mock so no agent mail can leave.
-2. **No real email adapter exists yet** (Postmark/SES are commented out in
-   `providers/factory.ts`), and `EMAIL_PROVIDER=mock` is currently *permitted*
-   in production — meaning verification and reset emails would silently go into
-   an in-memory buffer. Implement a real adapter (and consider making prod
-   reject `mock` email) before any real-user deployment.
-3. Search/screenshot providers are mock-only today — discovery results in prod
-   would be fabricated. Same treatment as email before exposing discovery.
-4. Redis/BullMQ workers, OpenSearch, and S3 evidence storage are future
-   milestones; provision them when the code that uses them lands.
+_As of 2026-11-26._ The owner's decision: launch with what is genuinely ready and show
+the rest as "Coming soon". `GET /features` (public, `modules/features`,
+`shared/features.ts`) reports what this deployment really has, derived from config; the
+web reads it (`apps/web/lib/features.ts`) and the API enforces it (503
+`feature_unavailable`). The step-by-step go-live list is `docs/LAUNCH_CHECKLIST.md`;
+the legal review list is `docs/LEGAL_REVIEW.md`.
+
+### Gated as "Coming soon" (no longer blocking — do not turn on without the work)
+
+| Capability | Flag in `/features` | Production today | Turns on when |
+|---|---|---|---|
+| Paid plans (Pro, Concierge) | `billing.paidPlans` | **false**: billing is a stub with no Stripe adapter. `POST /billing/checkout`, `/billing/concierge`, `/billing/portal` and `/billing/webhook` refuse with 503 before touching anything, so a plan can never change without payment. The web shows Pro/Concierge as "Coming soon" with no prices. | A real gateway is built in `stripe-gateway.ts` (`simulated = false`, signed webhook with `STRIPE_WEBHOOK_SECRET`, plan flips only on `checkout.session.completed`). |
+| Sending requests on the user's behalf | `agentSubmission` | **false** (`REMOVAL_AGENT_SUBMISSION_ENABLED` defaults off). `POST /removal/submit` refuses with 503; the web never calls it and says "For now, you send each request yourself; we prepare it and track the reply." | Legal sign-off and the work in `analysis/DECISION_auto_submission.md`, then `REMOVAL_AGENT_SUBMISSION_ENABLED=true` and real `REMOVAL_AGENT_FROM` / `REMOVAL_REPLY_DOMAIN`. Update the Terms (section 5) first. |
+| Email account lookup | `accountLookup` | false when `ACCOUNT_PROVIDER=none`; `POST /discover/email-accounts` then refuses with 503 instead of reporting "no accounts". | `ACCOUNT_PROVIDER=emailrep` (or `holehe`). |
+| Phone lookup | `phoneLookup` | follows the search provider (always real in production, so on). | — |
+| SSN exposure matching | `ssnMatching` (always false) | not built; shown as "Coming soon" on Protection plans. TwinID flags breaches that reported government ID numbers. | Built, reviewed, without storing the number. |
+| Outside the US / non-US numbers | `regions`, `internationalNumbers` (false) | US only. | `ALLOWED_SIGNUP_COUNTRIES` plus matching/legal work. |
+| Property and business records | (no flag) | Working, labelled **Beta**: removal links for those sources are not verified and the flows have only been exercised with example data. | Verify each registry source's removal metadata with real searches. |
+
+### Still blocking (a "Coming soon" label cannot fix these)
+
+1. ~~Dependency advisories~~ — **resolved 2026-11-26.** `pnpm audit --prod` reports no
+   known vulnerabilities (zod upgraded to 4.x; see `docs/DEPENDENCY_NOTES.md`), and the CI
+   audit job now fails the build on high or critical advisories in production dependencies.
+2. ~~Account purge leaves stored files behind~~ — **resolved 2026-11-26.** The purge
+   enumerates every stored key of the account (`identity_documents.file_url`,
+   `evidence.storage_url`), deletes each object (idempotent), and only then deletes the
+   rows; a storage failure defers that account to the next run with its rows intact.
+   Résumé delete removes the object first too. Still to do: exercise it against the real
+   bucket (§3 of the launch checklist) — the IAM policy must allow `s3:DeleteObject`.
+3. ~~Account export is partial~~ — **resolved 2026-11-26.** `GET /account/export` returns
+   one document (`exportVersion`, `generatedAt`, `sections`, `meta`) covering every table
+   that holds the user's data or activity; stored files are fetched through
+   `GET /evidence/:id/file` and `GET /identities/documents/:id/file`.
+4. **Legal review** of `/privacy`, `/terms`, `/security` and every placeholder in
+   `docs/LEGAL_REVIEW.md` (legal entity, contact email, postal address, security contact,
+   effective date, governing law). Signup now requires an 18+ attestation (resolved
+   2026-11-26). **Reset every pre-launch database before go-live** (fresh migrate, no
+   copied data): older security-log rows can hold phone last-four digits and authorized
+   names, and cannot be edited without breaking the chain (`docs/LEGAL_REVIEW.md` §4).
+5. **Real-provider verification pass** (`docs/LAUNCH_CHECKLIST.md` §3): CI and smoke run
+   on mocks only; nothing automated has exercised the real search/breach/email/S3 path.
+6. **Audit-chain tail truncation** needs an external high-water-mark anchor (ops layer,
+   not built).
+7. **Redis mode** has not been exercised against a live queue — run one API instance
+   with `JOBS_MODE=inline` at launch, or soak `JOBS_MODE=redis` + worker in staging first.

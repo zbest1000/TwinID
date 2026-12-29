@@ -28,7 +28,7 @@ async function main() {
       name: schema.sourceRegistry.sourceName,
       baseUrl: schema.sourceRegistry.baseUrl,
       optOutUrl: schema.sourceRegistry.optOutUrl,
-      email: schema.sourceRegistry.contactEmail,
+      email: schema.sourceRegistry.contactEmails,
       jurisdiction: schema.sourceRegistry.jurisdiction,
     })
     .from(schema.sourceRegistry)
@@ -41,7 +41,7 @@ async function main() {
   console.log(`  CA-registered (sample of 6, each with a real deletion URL + contact):`);
   for (const b of registered) {
     console.log(`   · ${b.name}`);
-    console.log(`       site=${b.baseUrl ?? '—'}  contact=${b.email ?? '—'}`);
+    console.log(`       site=${b.baseUrl ?? '—'}  contact=${b.email[0] ?? '—'}`);
     console.log(`       opt-out=${b.optOutUrl ?? '—'}`);
   }
 

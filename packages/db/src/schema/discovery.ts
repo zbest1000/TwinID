@@ -1,13 +1,22 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
+  index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
+  type DirectoryCheckOutcome,
+  type DirectoryStatus,
+  type FactProvenance,
+  type OptOutMethod,
   consentCategoryEnum,
   findingStatusEnum,
   jobStatusEnum,
@@ -37,22 +46,73 @@ export const sourceRegistry = pgTable('source_registry', {
   apiAvailable: boolean('api_available').default(false).notNull(),
   removalSupported: boolean('removal_supported').default(false).notNull(),
   optOutUrl: text('opt_out_url'),
-  // Provenance for brokers sourced from an official state registry (e.g. the
-  // California DELETE Act registry): the broker's registered privacy-contact email
-  // and the jurisdiction whose registry lists it. Null for curated/non-registry rows.
-  contactEmail: text('contact_email'),
+  // Addresses that take privacy / removal requests, best first.
+  contactEmails: text('contact_emails').array().default(sql`'{}'::text[]`).notNull(),
+  contactUrl: text('contact_url'), // contact page, when there is no usable address
+  privacyPolicyUrl: text('privacy_policy_url'),
   jurisdiction: text('jurisdiction'), // e.g. 'CA' | 'VT' | 'OR' | 'TX' — state registry of record
-  // Removal knowledge (the actionable half of an opt-out). Methodology, not copied prose.
-  optOutMethod: text('opt_out_method'), // email | form | phone | account | mail
+  // Removal knowledge (the actionable half of an opt-out).
+  optOutMethod: text('opt_out_method').$type<OptOutMethod>(),
+  // What the broker asks for. NULL means "we do not know", never "no".
+  requiresEmailVerification: boolean('requires_email_verification'),
+  requiresPhoneVerification: boolean('requires_phone_verification'),
   requiresId: boolean('requires_id'), // opt-out demands a gov/photo ID — itself a privacy cost
-  removalNotes: text('removal_notes'), // short freeform opt-out guidance
+  requiresAccount: boolean('requires_account'),
+  requiresListingUrl: boolean('requires_listing_url'),
+  // The opt-out control sits on the listing itself, so there is no single opt-out URL.
+  optOutOnListing: boolean('opt_out_on_listing').default(false).notNull(),
+  // TwinID's own instructions. NULL → generated from the structured fields above
+  // (directory/instructions.ts). Never third-party prose.
+  removalNotes: text('removal_notes'),
+  // The record whose opt-out also covers this site ("removing Whitepages covers 411").
+  parentSourceId: uuid('parent_source_id').references((): AnyPgColumn => sourceRegistry.id, {
+    onDelete: 'set null',
+  }),
+  priorityTier: integer('priority_tier').default(3).notNull(), // 1 = do first … 3 = long tail
+  // Scans make one paid search per broker, so being in the directory is not enough.
+  scanEnabled: boolean('scan_enabled').default(false).notNull(),
+  // Per-field provenance: { optOutUrl: { origin, sourceUrl, retrievedAt }, … }.
+  provenance: jsonb('provenance').$type<Record<string, FactProvenance>>().default({}).notNull(),
+  // Which entries of each reference map to this record: { workbook: ['411'] }. Lets a
+  // re-import find the record again and notice when the reference dropped it.
+  importKeys: jsonb('import_keys').$type<Record<string, string[]>>().default({}).notNull(),
+  // Verification (a person, or a real removal) and automated monitoring.
+  directoryStatus: text('directory_status').$type<DirectoryStatus>().default('unverified').notNull(),
+  statusReason: text('status_reason'),
+  lastVerifiedAt: timestamp('last_verified_at', { withTimezone: true }),
+  verifiedBy: text('verified_by').$type<'staff' | 'automated'>(),
+  verifiedByUserId: uuid('verified_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+  lastCheckOutcome: text('last_check_outcome').$type<DirectoryCheckOutcome>(),
+  lastHttpStatus: integer('last_http_status'),
+  consecutiveFailures: integer('consecutive_failures').default(0).notNull(), // real HTTP failures
+  consecutiveUnchecked: integer('consecutive_unchecked').default(0).notNull(), // never got an answer
+  nextCheckAt: timestamp('next_check_at', { withTimezone: true }),
+  // What a person last accepted (baseline) vs. what the monitor last saw.
+  baselineUrl: text('baseline_url'),
+  baselineFingerprint: text('baseline_fingerprint'),
+  observedUrl: text('observed_url'),
+  observedFingerprint: text('observed_fingerprint'),
   recheckIntervalDays: integer('recheck_interval_days').default(30).notNull(),
   riskCategory: text('risk_category'),
   healthStatus: text('health_status').default('healthy').notNull(), // healthy|degraded|down
   lastHealthCheckAt: timestamp('last_health_check_at', { withTimezone: true }),
   successRate: integer('success_rate').default(100).notNull(),
   ...timestamps,
-});
+}, (t) => ({
+  nextCheckIdx: index('idx_source_registry_next_check').on(t.nextCheckAt),
+  parentIdx: index('idx_source_registry_parent').on(t.parentSourceId),
+  methodCheck: check(
+    'source_registry_opt_out_method_check',
+    sql`${t.optOutMethod} IS NULL OR ${t.optOutMethod} IN ('online_form','email','online_and_email','mail','phone','account_required','parent_handles','none_known')`,
+  ),
+  statusCheck: check(
+    'source_registry_directory_status_check',
+    sql`${t.directoryStatus} IN ('unverified','verified','changed','broken')`,
+  ),
+  tierCheck: check('source_registry_priority_tier_check', sql`${t.priorityTier} BETWEEN 1 AND 3`),
+  notOwnParent: check('source_registry_not_own_parent_check', sql`${t.parentSourceId} IS DISTINCT FROM ${t.id}`),
+}));
 
 export const discoveryJobs = pgTable('discovery_jobs', {
   id: primaryId(),

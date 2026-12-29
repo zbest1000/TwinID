@@ -11,3 +11,4 @@ const client = postgres(connectionString, { max: 10 });
 export const db = drizzle(client, { schema });
 export { schema };
 export type Db = typeof db;
+export * as directory from './directory/index.js';

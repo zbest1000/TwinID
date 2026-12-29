@@ -14,6 +14,27 @@ import { computeRowHash, type AuditPayload } from './audit-chain.js';
  */
 
 // Arbitrary fixed key; all audit writers contend on the same lock.
+//
+// WHY THIS IS STILL ONE GLOBAL LOCK (reviewed; deliberately not changed):
+// the chain's tamper evidence comes from there being exactly ONE total order in which
+// every row commits to its predecessor. Each alternative considered trades that away
+// or is not provably safe:
+//   - Per-user / sharded chains: removes cross-user ordering, so whole users' histories
+//     (or a shard) can be dropped or reordered without breaking any other chain, and
+//     multiplies the tail-truncation problem (one external anchor per chain).
+//   - Folding the lock and the tail read into one statement: under READ COMMITTED the
+//     statement snapshot is taken BEFORE the lock is granted, so a waiter would read a
+//     stale tail and fork the chain.
+//   - Optimistic insert with a UNIQUE(prev_hash) retry loop: needs a schema change and
+//     turns contention into retries rather than removing it.
+//   - In-process batching (one lock + one multi-row INSERT per batch): relies on
+//     sequence values being assigned in VALUES order, which Postgres does not
+//     guarantee, and makes one bad row fail every writer batched with it.
+// The critical section is already minimal — lock, one indexed tail read, one insert,
+// commit (the HMAC is computed in-process; the key never reaches the DB) — and audit
+// writes are a few per user action. If audit throughput ever becomes the bottleneck,
+// the safe fix is a single dedicated writer (queue consumer) appending in order, not
+// a finer-grained lock.
 const AUDIT_LOCK_KEY = 4_201_975;
 
 export type AuditInput = Omit<AuditPayload, 'createdAt'> & { createdAt?: string };

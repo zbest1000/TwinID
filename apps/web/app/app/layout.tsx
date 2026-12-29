@@ -1,186 +1,238 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Brand } from '../../components/brand';
-import { Button } from '../../components/ui/button';
 import { Alert } from '../../components/ui/alert';
+import { Button } from '../../components/ui/button';
+import { Kbd } from '../../components/ui/kbd';
+import { CloseIcon } from '../../components/ui/drawer';
+import { ThemeToggle } from '../../components/ui/theme-toggle';
+import { useToast } from '../../components/ui/toast';
+import { CommandPalette, type Command } from '../../components/shell/command-palette';
+import { NavIcon, isNavActive, navGroupsFor } from '../../components/shell/nav';
 import { AuthProvider, useAuth } from '../../lib/auth-context';
-import { api, ApiError } from '../../lib/api';
+import { ApiError, authApi, monitoringApi, type MonitoringRule } from '../../lib/api';
+import { setThemePreference, useTheme } from '../../lib/theme';
+import { useDialog } from '../../lib/use-dialog';
 import { cn } from '../../lib/utils';
+import { useFeatures } from '../../lib/features';
 
-type Item = { href: string; label: string; icon: keyof typeof ICONS };
-type Group = { label: string; items: Item[] };
+function useSignOut() {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [signingOut, setSigningOut] = useState(false);
+  const signOut = useCallback(async () => {
+    setSigningOut(true);
+    try {
+      await authApi.logout();
+      router.push('/login');
+    } catch (e) {
+      // Don't pretend the session ended: the cookie is still live server-side.
+      toast({
+        tone: 'error',
+        title: 'You are still signed in',
+        description: e instanceof ApiError ? e.message : 'We could not sign you out. Check your connection and try again.',
+      });
+      setSigningOut(false);
+    }
+  }, [router, toast]);
+  return { signOut, signingOut };
+}
 
-const ICONS = {
-  dashboard: <path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z" />,
-  identity: (
-    <>
-      <circle cx="12" cy="8" r="3.2" />
-      <path d="M5 20a7 7 0 0 1 14 0" />
-    </>
-  ),
-  consent: <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z M9 12l2 2 4-4" />,
-  findings: (
-    <>
-      <circle cx="11" cy="11" r="6" />
-      <path d="M20 20l-3.5-3.5" />
-    </>
-  ),
-  actions: <path d="M20 6L9 17l-5-5" />,
-  alerts: <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0" />,
-  reports: <path d="M7 3h7l4 4v14H7zM14 3v4h4M9 13h6M9 17h6" />,
-  billing: (
-    <>
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M3 10h18" />
-    </>
-  ),
-  security: (
-    <>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-    </>
-  ),
-  phone: <path d="M4 4h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 14l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 4 6a2 2 0 0 1 0-2z" />,
-  accounts: <path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />,
-  graph: (
-    <>
-      <circle cx="6" cy="6" r="2" />
-      <circle cx="18" cy="7" r="2" />
-      <circle cx="12" cy="18" r="2" />
-      <path d="M7.6 7.3l3 8.5M16.3 8.3l-3 8M8 6.3l8 .6" />
-    </>
-  ),
-  key: (
-    <>
-      <circle cx="8" cy="8" r="4" />
-      <path d="M11 11l8 8M16 16l2-2M18 18l2-2" />
-    </>
-  ),
-  labeling: <path d="M3 3h8l9 9-8 8-9-9zM7.5 7.5h.01" />,
-  admin: <path d="M12 3v3M12 18v3M5 12H2M22 12h-3M6 6l-2-2M20 20l-2-2M18 6l2-2M4 20l2-2 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />,
-} as const;
-
-function NavIcon({ name }: { name: keyof typeof ICONS }) {
+function SearchIcon({ size = 15 }: { size?: number }) {
   return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      {ICONS[name]}
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden className="shrink-0">
+      <circle cx="11" cy="11" r="6" />
+      <path d="M20 20l-4-4" />
     </svg>
   );
 }
 
-function groupsFor(role: string): Group[] {
-  const groups: Group[] = [
-    {
-      label: 'Overview',
-      items: [
-        { href: '/app', label: 'Dashboard', icon: 'dashboard' },
-        { href: '/app/footprint', label: 'Footprint', icon: 'graph' },
-      ],
-    },
-    {
-      label: 'My data',
-      items: [
-        { href: '/app/identity', label: 'Identity', icon: 'identity' },
-        { href: '/app/consent', label: 'Consent', icon: 'consent' },
-      ],
-    },
-    {
-      label: 'Protection',
-      items: [
-        { href: '/app/findings', label: 'Findings', icon: 'findings' },
-        { href: '/app/phone', label: 'Phone lookup', icon: 'phone' },
-        { href: '/app/email-accounts', label: 'Email accounts', icon: 'accounts' },
-        { href: '/app/password', label: 'Password checkup', icon: 'key' },
-        { href: '/app/actions', label: 'Actions', icon: 'actions' },
-        { href: '/app/alerts', label: 'Alerts', icon: 'alerts' },
-        { href: '/app/reports', label: 'Reports', icon: 'reports' },
-      ],
-    },
-    {
-      label: 'Account',
-      items: [
-        { href: '/app/billing', label: 'Billing', icon: 'billing' },
-        { href: '/app/security', label: 'Security', icon: 'security' },
-      ],
-    },
-  ];
-  const staff: Item[] = [];
-  if (role === 'admin' || role === 'support_agent') staff.push({ href: '/app/labeling', label: 'Labeling', icon: 'labeling' });
-  if (role === 'admin') staff.push({ href: '/app/admin', label: 'Admin', icon: 'admin' });
-  if (staff.length) groups.push({ label: 'Staff', items: staff });
-  return groups;
-}
-
-function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+/** Account menu: a disclosure popover (email, quick links, theme, sign out). */
+function AccountMenu({ placement }: { placement: 'top' | 'bottom' }) {
   const { user } = useAuth();
-  const pathname = usePathname();
-  const router = useRouter();
-  const groups = groupsFor(user.role);
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const { signOut, signingOut } = useSignOut();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const initials = user.email.slice(0, 2).toUpperCase();
+  const menuId = `account-menu-${placement}`;
 
-  async function signOut() {
-    setSigningOut(true);
-    setSignOutError(null);
-    try {
-      await api.post('/auth/logout');
-      router.push('/login');
-    } catch (e) {
-      // Don't pretend the session ended (F62): the cookie is still live server-side.
-      setSignOutError(
-        e instanceof ApiError ? e.message : 'Could not sign you out — check your connection and try again.',
-      );
-      setSigningOut(false);
-    }
-  }
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const linkCls =
+    'flex min-h-9 items-center rounded-md px-2.5 text-sm text-muted-foreground hover:bg-surface-3 hover:text-foreground max-lg:min-h-11';
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center border-b border-border px-4">
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={btnRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`Account menu for ${user.email}`}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          'flex items-center gap-2 rounded-md text-left hover:bg-surface-2',
+          placement === 'top' ? 'w-full px-2 py-1.5' : 'hit-44 p-0.5',
+        )}
+      >
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-3 font-mono text-2xs font-medium text-foreground">
+          {initials}
+        </span>
+        {placement === 'top' && (
+          <>
+            <span className="min-w-0 flex-1 truncate text-13 text-muted-foreground">{user.email}</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0 text-subtle-foreground">
+              <path d="M3.5 7.5L6 10l2.5-2.5M3.5 4.5L6 2l2.5 2.5" />
+            </svg>
+          </>
+        )}
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          className={cn(
+            'absolute z-40 animate-pop-in rounded-lg border border-border bg-surface-2 p-1.5 shadow-overlay',
+            placement === 'top' ? 'inset-x-0 bottom-full mb-1.5' : 'right-0 top-full mt-1.5 w-60',
+          )}
+        >
+          <p className="truncate px-2.5 pb-1.5 pt-1 text-13 text-foreground">{user.email}</p>
+          <Link href="/app/security" className={linkCls} onClick={() => setOpen(false)}>
+            Security settings
+          </Link>
+          <Link href="/app/billing" className={linkCls} onClick={() => setOpen(false)}>
+            Plan and billing
+          </Link>
+          <div className="my-1.5 flex items-center justify-between gap-2 border-y border-border px-2.5 py-2">
+            <span className="text-13 text-muted-foreground">Theme</span>
+            <ThemeToggle />
+          </div>
+          <button type="button" className={cn(linkCls, 'w-full')} onClick={signOut} disabled={signingOut} aria-busy={signingOut || undefined}>
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SidebarNav({
+  onNavigate,
+  onOpenPalette,
+  onClose,
+  keyHint,
+}: {
+  onNavigate?: () => void;
+  onOpenPalette: () => void;
+  /** Mobile drawer only: renders a Close button next to the brand. */
+  onClose?: () => void;
+  keyHint: string;
+}) {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  const groups = navGroupsFor(user.role);
+  const { features, ready } = useFeatures();
+  // "Soon" only once we know: a marker must never flash on for a capability that exists.
+  const soon = (f?: 'phoneLookup' | 'accountLookup') => Boolean(f && ready && !features[f]);
+
+  return (
+    <div className="flex h-full flex-col gap-3 px-2.5 py-3.5">
+      <div className="flex min-h-8 items-center justify-between gap-2 px-2">
         <Brand href="/app" />
+        {/* As in the mockup: the ⌘K hint next to the brand opens search + commands. */}
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          aria-label="Search and commands"
+          title={`Search and commands (${keyHint})`}
+          className={cn(
+            'hit-44 ml-auto flex h-7 items-center gap-1.5 rounded-md px-1.5 text-subtle-foreground hover:bg-surface-2 hover:text-foreground',
+            onClose && 'hidden',
+          )}
+        >
+          <SearchIcon size={13} />
+          <Kbd aria-hidden>{keyHint}</Kbd>
+        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close menu"
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <CloseIcon />
+          </button>
+        )}
       </div>
-      <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
-        {groups.map((g) => (
+      {onClose && (
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          className="flex h-11 w-full items-center gap-2 rounded-md border border-border px-2.5 text-13 text-subtle-foreground hover:bg-surface-2 hover:text-foreground"
+        >
+          <SearchIcon size={14} />
+          <span className="flex-1 text-left">Search or jump to…</span>
+        </button>
+      )}
+      <nav aria-label="Main" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+        {groups.map((g, gi) => (
           <div key={g.label}>
-            <p className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            <p id={`nav-g-${gi}`} className="label-caps px-2 pb-1 pt-2.5">
               {g.label}
             </p>
-            <ul className="space-y-px">
+            <ul aria-labelledby={`nav-g-${gi}`} className="space-y-0.5">
               {g.items.map((item) => {
-                const active = pathname === item.href;
+                const active = isNavActive(pathname, item.href);
+                const isSoon = soon(item.feature);
+                const soonId = `nav-soon-${item.href.replace(/\W+/g, '-')}${onClose ? '-m' : ''}`;
                 return (
                   <li key={item.href}>
                     <Link
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={active ? 'page' : undefined}
+                      aria-describedby={isSoon ? soonId : undefined}
                       className={cn(
-                        'group relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors',
+                        'flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-md px-2 text-sm transition-colors duration-150 ease-out max-lg:h-11',
                         active
-                          ? 'bg-primary-soft text-primary'
-                          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                          ? 'bg-surface-2 font-medium text-foreground'
+                          : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
                       )}
                     >
-                      {active && (
-                        <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-primary" />
-                      )}
-                      <span className={active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}>
+                      <span className={active ? 'text-primary' : undefined}>
                         <NavIcon name={item.icon} />
                       </span>
                       {item.label}
+                      {isSoon && (
+                        <>
+                          <span aria-hidden className="ml-auto rounded-full border border-border px-1.5 text-2xs leading-4 text-subtle-foreground">
+                            Soon
+                          </span>
+                          <span id={soonId} className="sr-only">
+                            Coming soon
+                          </span>
+                        </>
+                      )}
                     </Link>
                   </li>
                 );
@@ -189,193 +241,305 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ))}
       </nav>
-      <div className="border-t border-border p-2">
-        <div className="flex items-center gap-2 px-1.5 py-1">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
-            {user.email.slice(0, 2).toUpperCase()}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{user.email}</span>
-        </div>
-        {signOutError && (
-          <p role="alert" className="mt-1.5 px-1.5 text-xs text-destructive">
-            {signOutError}
-          </p>
-        )}
-        <Button variant="outline" size="sm" className="mt-1.5 w-full" loading={signingOut} onClick={signOut}>
-          Sign out
-        </Button>
+      <MonitoringStatus />
+      <div className="border-t border-border pt-2">
+        <AccountMenu placement="top" />
       </div>
     </div>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/**
+ * Sidebar footer: is weekly monitoring on, and when is the next automatic scan.
+ * Reads GET /monitoring once per mount; renders nothing if it fails (unverified
+ * users get a 403 there) — chrome must never show an error for a nice-to-have.
+ */
+function MonitoringStatus() {
+  const [rule, setRule] = useState<MonitoringRule | null>(null);
+  useEffect(() => {
+    let alive = true;
+    monitoringApi
+      .rule()
+      .then((r) => alive && setRule(r))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!rule) return null;
+  const next = rule.nextRunAt ? new Date(rule.nextRunAt) : null;
+  const cadence = rule.frequency === 'daily' ? 'Daily' : rule.frequency === 'monthly' ? 'Monthly' : 'Weekly';
+  return (
+    <Link
+      href="/app/alerts"
+      className="block rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground transition-colors duration-150 ease-out hover:border-control"
+    >
+      <span className="flex items-center gap-1.5 text-13 font-medium text-foreground">
+        <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', rule.enabled ? 'bg-resolved' : 'bg-subtle-foreground')} />
+        {cadence} monitoring is {rule.enabled ? 'on' : 'off'}
+      </span>
+      {rule.enabled && next && !Number.isNaN(next.getTime()) ? (
+        <span className="mt-0.5 block">
+          Next automatic scan{' '}
+          <time dateTime={rule.nextRunAt!} className="font-mono text-foreground">
+            {shortDate.format(next)}
+          </time>
+        </span>
+      ) : (
+        <span className="mt-0.5 block">{rule.enabled ? 'The next scan is being scheduled.' : 'Turn it on to hear when something new appears.'}</span>
+      )}
+    </Link>
+  );
+}
+
+const DEMO_DISMISS_KEY = 'twinid.demoBanner.dismissed';
+
+/**
+ * Demo mode: GET /features says results come from example data providers (dev/demo
+ * deployments only — production refuses to start on them). Dismissible per session.
+ */
+function DemoBanner() {
+  const { features, ready } = useFeatures();
+  const [dismissed, setDismissed] = useState(true);
+  useEffect(() => {
+    try {
+      setDismissed(window.sessionStorage.getItem(DEMO_DISMISS_KEY) === '1');
+    } catch {
+      setDismissed(false);
+    }
+  }, []);
+  if (!ready || !features.demoData || dismissed) return null;
+  return (
+    <div role="note" className="mb-5 flex items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-1.5 text-13 text-muted-foreground">
+      <p className="min-w-0">
+        <span className="font-medium text-foreground">Demo mode:</span> results are examples, not real searches.
+      </p>
+      <button
+        type="button"
+        aria-label="Dismiss demo mode notice"
+        onClick={() => {
+          setDismissed(true);
+          try {
+            window.sessionStorage.setItem(DEMO_DISMISS_KEY, '1');
+          } catch {
+            /* storage blocked: hidden for this page view only */
+          }
+        }}
+        className="hit-44 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground hover:bg-surface-3 hover:text-foreground"
+      >
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
+/** Unverified-email banner with a real resend action and honest feedback. */
+function VerifyEmailBanner() {
+  const { user, refresh } = useAuth();
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function resend() {
+    setState('sending');
+    setMessage(null);
+    try {
+      await authApi.resendVerification();
+      setState('sent');
+    } catch (e) {
+      setState('failed');
+      setMessage(
+        e instanceof ApiError && e.code !== 'not_found' && e.code !== 'request_failed'
+          ? e.message
+          : 'We could not send the email just now. Try again in a minute.',
+      );
+    }
+  }
+
+  return (
+    <Alert
+      tone="warning"
+      label="Action needed"
+      title="Confirm your email to start scanning"
+      className="mb-5"
+      action={
+        <>
+          <Button variant="outline" size="sm" onClick={resend} loading={state === 'sending'}>
+            {state === 'sent' ? 'Send again' : 'Resend email'}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void refresh()}>
+            I have confirmed
+          </Button>
+        </>
+      }
+    >
+      We sent a link to <span className="font-medium text-foreground">{user.email}</span>. You can fill in your
+      profile now; scans start once the address is confirmed.
+      <span aria-live="polite" className="block">
+        {state === 'sent' && 'Sent. It can take a minute to arrive; check spam too.'}
+        {state === 'failed' && message}
+      </span>
+    </Alert>
   );
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  const { preference } = useTheme();
+  const { signOut } = useSignOut();
+  const { features, ready: featuresReady } = useFeatures();
   const [drawer, setDrawer] = useState(false);
-  const [query, setQuery] = useState('');
-  const [searchKeyHint, setSearchKeyHint] = useState('⌘K');
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const wasOpen = useRef(false);
+  const [palette, setPalette] = useState(false);
+  const [keyHint, setKeyHint] = useState('⌘K');
+  const closeDrawer = useCallback(() => setDrawer(false), []);
+  const drawerRef = useDialog<HTMLDivElement>(drawer, closeDrawer);
 
-  // Real ⌘K / Ctrl+K: focus the top-bar search (F53 — the hint used to be fake).
+  // ⌘K / Ctrl+K toggles the command palette from anywhere in the app.
   useEffect(() => {
-    if (!/Mac|iPhone|iPad/i.test(navigator.platform ?? '')) setSearchKeyHint('Ctrl K');
+    if (!/Mac|iPhone|iPad/i.test(navigator.platform ?? '')) setKeyHint('Ctrl K');
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        setDrawer(false);
+        setPalette((v) => !v);
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  function submitSearch(e: React.FormEvent) {
-    e.preventDefault();
-    const q = query.trim();
-    router.push(q ? `/app/findings?q=${encodeURIComponent(q)}` : '/app/findings');
-  }
-
-  // Mobile drawer keyboard + focus management (WCAG 2.1.2 / 2.4.3).
-  // On open: trap entry by moving focus into the drawer + close on Escape.
-  // On close: return focus to the trigger that opened it.
+  // Navigating closes the mobile drawer.
   useEffect(() => {
-    if (drawer) {
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setDrawer(false);
-      };
-      document.addEventListener('keydown', onKey);
-      drawerRef.current?.focus();
-      wasOpen.current = true;
-      return () => document.removeEventListener('keydown', onKey);
-    }
-    if (wasOpen.current) {
-      triggerRef.current?.focus();
-      wasOpen.current = false;
-    }
-  }, [drawer]);
+    setDrawer(false);
+  }, [pathname]);
 
-  // Real focus trap (WCAG 2.1.2): keep Tab / Shift+Tab cycling inside the open
-  // drawer instead of escaping to the page behind it.
-  function trapTab(e: React.KeyboardEvent) {
-    if (e.key !== 'Tab') return;
-    const root = drawerRef.current;
-    if (!root) return;
-    const focusables = Array.from(
-      root.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
-      ),
-    ).filter((el) => el.offsetParent !== null);
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (!first || !last) return;
-    const active = document.activeElement;
-    if (e.shiftKey && (active === first || active === root)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && (active === last || active === root)) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
+  const openPalette = useCallback(() => {
+    setDrawer(false);
+    setPalette(true);
+  }, []);
+
+  const commands = useMemo<Command[]>(() => {
+    const nav: Command[] = navGroupsFor(user.role).flatMap((g) =>
+      g.items.map((item) => ({
+        id: `nav:${item.href}`,
+        group: 'Go to',
+        label: item.label,
+        keywords: `${item.keywords ?? ''} ${g.label}`,
+        icon: <NavIcon name={item.icon} />,
+        hint: isNavActive(pathname, item.href)
+          ? 'You are here'
+          : item.feature && featuresReady && !features[item.feature]
+            ? 'Coming soon'
+            : undefined,
+        run: () => router.push(item.href),
+      })),
+    );
+    const themes = (['system', 'light', 'dark'] as const).map<Command>((t) => ({
+      id: `theme:${t}`,
+      group: 'Theme',
+      label: t === 'system' ? 'Use system theme' : t === 'light' ? 'Switch to light theme' : 'Switch to dark theme',
+      keywords: 'appearance mode colour color',
+      hint: preference === t ? 'Current' : undefined,
+      run: () => setThemePreference(t),
+    }));
+    return [
+      ...nav,
+      // The scan page owns starting, attaching to a running job and showing real progress.
+      { id: 'act:scan', group: 'Actions', label: 'Run a scan', keywords: 'start discover check sources rescan', icon: <NavIcon name="footprint" />, run: () => router.push('/app/scan') },
+      ...themes,
+      { id: 'act:signout', group: 'Account', label: 'Sign out', keywords: 'log out logout', run: () => void signOut() },
+    ];
+  }, [user.role, pathname, preference, router, signOut, features, featuresReady]);
+
+  const dynamicCommands = useCallback(
+    (q: string): Command[] => [
+      {
+        id: 'search:findings',
+        group: 'Search',
+        label: `Search findings for “${q}”`,
+        icon: <SearchIcon />,
+        run: () => router.push(`/app/findings?q=${encodeURIComponent(q)}`),
+      },
+    ],
+    [router],
+  );
 
   return (
-    <div className="lg:grid lg:grid-cols-[14rem_1fr]">
-      {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen border-r border-border bg-card lg:flex lg:flex-col">
-        <SidebarNav />
+    <div className="min-h-screen bg-surface-1 lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[80] focus:rounded-md focus:bg-surface-3 focus:px-3 focus:py-2 focus:text-sm focus:text-foreground"
+      >
+        Skip to content
+      </a>
+
+      {/* Desktop sidebar — one step dimmer than the content surface. */}
+      <aside className="sticky top-0 hidden h-screen border-r border-border bg-background lg:block">
+        <SidebarNav onOpenPalette={openPalette} keyHint={keyHint} />
       </aside>
 
-      <div className="flex min-h-screen flex-col">
-        {/* Top bar */}
-        <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/80 px-4 backdrop-blur lg:px-6">
+      <div className="flex min-h-screen min-w-0 flex-col">
+        {/* Mobile top bar */}
+        <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2 lg:hidden">
           <button
-            ref={triggerRef}
             type="button"
             aria-label="Open menu"
             aria-expanded={drawer}
             onClick={() => setDrawer(true)}
-            className="-ml-1 rounded-md p-1.5 text-foreground hover:bg-muted lg:hidden"
+            className="flex h-11 w-11 items-center justify-center rounded-md text-foreground hover:bg-surface-2"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-              <path d="M4 6h16M4 12h16M4 18h16" />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+              <path d="M4 7h16M4 12h16M4 17h16" />
             </svg>
           </button>
-          <div className="lg:hidden">
-            <Brand href="/app" />
-          </div>
-          <form onSubmit={submitSearch} role="search" className="relative hidden max-w-sm flex-1 sm:block">
-            <svg
-              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden
+          <Brand href="/app" />
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Search and commands"
+              onClick={openPalette}
+              className="flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground"
             >
-              <circle cx="11" cy="11" r="7" />
-              <path d="M21 21l-3.6-3.6" />
-            </svg>
-            <input
-              ref={searchRef}
-              type="search"
-              aria-label="Search findings"
-              placeholder="Search findings…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="h-8 w-full rounded-md border border-input bg-muted/60 pl-8 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:bg-card"
-            />
-            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground md:block">
-              {searchKeyHint}
-            </kbd>
-          </form>
-          <Link
-            href="/app/security"
-            aria-label="Account settings"
-            className="ml-auto flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground"
-          >
-            {user.email.slice(0, 2).toUpperCase()}
-          </Link>
+              <SearchIcon size={18} />
+            </button>
+            <div className="flex h-11 w-11 items-center justify-center">
+              <AccountMenu placement="bottom" />
+            </div>
+          </div>
         </header>
 
-        {/* Mobile drawer */}
+        {/* Mobile navigation drawer */}
         {drawer && (
-          <div
-            className="fixed inset-0 z-50 lg:hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-            onKeyDown={trapTab}
-          >
-            <div className="absolute inset-0 bg-foreground/40 backdrop-blur-sm" onClick={() => setDrawer(false)} />
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <div className="absolute inset-0 animate-fade-in bg-overlay/60" onClick={closeDrawer} aria-hidden />
             <div
               ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation"
               tabIndex={-1}
-              className="absolute left-0 top-0 h-full w-64 border-r border-border bg-card shadow-lg outline-none"
+              className="absolute inset-y-0 left-0 w-[min(288px,86vw)] animate-slide-in-left border-r border-border bg-background outline-none"
             >
-              <SidebarNav onNavigate={() => setDrawer(false)} />
+              <aside className="h-full">
+                <SidebarNav onNavigate={closeDrawer} onClose={closeDrawer} onOpenPalette={openPalette} keyHint={keyHint} />
+              </aside>
             </div>
           </div>
         )}
 
-        {/* Content */}
-        <main className="flex-1">
-          <div className="mx-auto w-full max-w-[96rem] px-4 py-6 lg:px-6">
-            {!user.emailVerified && (
-              <Alert tone="warning" title="Verify your email" className="mb-5">
-                Check your inbox for a verification link. You can build your profile and run scans once
-                your email is confirmed.
-              </Alert>
-            )}
+        <main id="main" tabIndex={-1} className="flex-1 outline-none">
+          <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 lg:py-6">
+            <DemoBanner />
+            {!user.emailVerified && <VerifyEmailBanner />}
             {children}
           </div>
         </main>
       </div>
+
+      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} dynamic={dynamicCommands} />
     </div>
   );
 }

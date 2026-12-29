@@ -58,6 +58,16 @@ export const BENCHMARK_CORPUS: BenchmarkCase[] = [
   { id: 'name-employer', signals: [s('name_full', 'Dana Rivera'), s('employer', 'Acme')], isMatch: true, note: 'name + employer' },
   { id: 'name-city', signals: [s('name_full', 'Dana Rivera'), s('location_city', 'Austin')], isMatch: true, note: 'name + city' },
 
+  // ── Property / business records (own address, own business) ─────────────────
+  { id: 'name-address', signals: [s('name_full', 'Dana Rivera'), s('address_exact', '412 Oak Hollow Dr')], isMatch: true, note: 'deed/owner record: name + own street address' },
+  { id: 'name-address-city', signals: [s('name_full', 'Dana Rivera'), s('address_exact', '412 Oak Hollow Dr'), s('location_city', 'Austin')], isMatch: true, note: 'owner record with city' },
+  { id: 'name-business', signals: [s('name_full', 'Dana Rivera'), s('business_name', 'Rivera Analytics LLC')], isMatch: true, note: 'officer listing: name + own business' },
+  { id: 'name-business-address', signals: [s('name_full', 'Dana Rivera'), s('business_name', 'Rivera Analytics LLC'), s('address_exact', '412 Oak Hollow Dr')], isMatch: true, note: 'business filing showing name + home address' },
+  { id: 'business-address', signals: [s('business_name', 'Rivera Analytics LLC'), s('address_exact', '412 Oak Hollow Dr')], isMatch: true, note: 'filing lists the user\'s own business at the user\'s own home address' },
+  { id: 'address-only', signals: [s('address_exact', '412 Oak Hollow Dr')], isMatch: false, ambiguous: true, note: 'address alone: could be a previous owner or tenant' },
+  { id: 'address-city', signals: [s('address_exact', '412 Oak Hollow Dr'), s('location_city', 'Austin')], isMatch: true, note: 'portal/county page for the user\'s own home (street + city both verified)' },
+  { id: 'business-only', signals: [s('business_name', 'Summit Consulting LLC')], isMatch: false, ambiguous: true, note: 'same business name can exist in another state' },
+
   // ── Common-name disambiguation subset → must stay ≤ Medium; mostly NOT the person
   { id: 'name-only-1', signals: [s('name_full', 'John Smith')], isMatch: false, ambiguous: true, note: 'common name alone, wrong person' },
   { id: 'name-only-2', signals: [s('name_full', 'Maria Garcia')], isMatch: false, ambiguous: true, note: 'common name alone, wrong person' },

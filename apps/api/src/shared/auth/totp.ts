@@ -81,31 +81,46 @@ function hotp(secretBase32: string, counter: number, digits: number): string {
 }
 
 /**
- * Verify a user-supplied code with a ±`window` step tolerance for clock drift.
- * Constant-time compare per candidate to avoid timing leaks.
+ * Verify a user-supplied code with a ±`window` step tolerance for clock drift and
+ * return the TIME-STEP COUNTER it matched (or null). Constant-time compare per
+ * candidate, and every candidate is always evaluated, to avoid timing leaks.
+ *
+ * Callers that authenticate with the code MUST persist the returned step and reject
+ * any later code whose step is ≤ the stored one (RFC 6238 §5.2: a code is
+ * single-use) — see auth.repo `verifyAndConsumeTotp`. This function alone is
+ * stateless and therefore replayable within the window.
  */
+export function matchTotpStep(
+  secretBase32: string,
+  token: string,
+  opts: TotpOptions & { window?: number } = {},
+): number | null {
+  const digits = opts.digits ?? 6;
+  const step = opts.stepSeconds ?? 30;
+  const window = opts.window ?? 1;
+  const cleaned = token.replace(/\s/g, '');
+  if (cleaned.length !== digits) return null;
+  const current = Math.floor((opts.timestampMs ?? Date.now()) / 1000 / step);
+  const supplied = Buffer.from(cleaned);
+  let matched: number | null = null;
+  for (let w = -window; w <= window; w++) {
+    const counter = current + w;
+    if (counter < 0) continue;
+    const candidate = Buffer.from(hotp(secretBase32, counter, digits));
+    if (candidate.length === supplied.length && timingSafeEqual(candidate, supplied) && matched === null) {
+      matched = counter;
+    }
+  }
+  return matched;
+}
+
+/** Stateless check (tests / tooling). Authentication paths use `matchTotpStep` + a stored step. */
 export function verifyTotp(
   secretBase32: string,
   token: string,
   opts: TotpOptions & { window?: number } = {},
 ): boolean {
-  const digits = opts.digits ?? 6;
-  const step = opts.stepSeconds ?? 30;
-  const window = opts.window ?? 1;
-  const cleaned = token.replace(/\s/g, '');
-  if (cleaned.length !== digits) return false;
-  const now = opts.timestampMs ?? Date.now();
-  for (let w = -window; w <= window; w++) {
-    const candidate = generateTotp(secretBase32, {
-      digits,
-      stepSeconds: step,
-      timestampMs: now + w * step * 1000,
-    });
-    const a = Buffer.from(candidate);
-    const b = Buffer.from(cleaned);
-    if (a.length === b.length && timingSafeEqual(a, b)) return true;
-  }
-  return false;
+  return matchTotpStep(secretBase32, token, opts) !== null;
 }
 
 /** otpauth:// URI for QR provisioning in authenticator apps. */

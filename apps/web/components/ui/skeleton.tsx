@@ -1,16 +1,16 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 
-/** A single shimmer placeholder block. Decorative — hidden from assistive tech. */
+/** A single static placeholder block (no shimmer — nothing loops). Decorative. */
 export function Skeleton({ className }: { className?: string }) {
-  return <div aria-hidden className={cn('animate-pulse rounded-md bg-muted', className)} />;
+  return <div aria-hidden className={cn('rounded-md bg-surface-2', className)} />;
 }
 
 type Variant = 'list' | 'cards' | 'stats' | 'table';
 
 function CardBlock() {
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-card p-6 shadow-md">
+    <div className="space-y-3 rounded-lg border border-border bg-surface-1 p-4">
       <div className="flex items-center justify-between gap-4">
         <Skeleton className="h-4 w-1/3" />
         <Skeleton className="h-6 w-20 rounded-full" />
@@ -35,7 +35,7 @@ function bodyFor(variant: Variant, rows: number) {
       return (
         <div className="grid gap-3 sm:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="space-y-2 rounded-xl border border-border bg-card p-6 shadow-md">
+            <div key={i} className="space-y-2 rounded-lg border border-border bg-surface-1 p-4">
               <Skeleton className="h-3 w-20" />
               <Skeleton className="h-7 w-16" />
               <Skeleton className="h-3 w-24" />

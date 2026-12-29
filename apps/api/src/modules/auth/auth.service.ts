@@ -12,7 +12,7 @@ import {
   revokeSession,
   type CreatedSession,
 } from '../../shared/auth/session-service.js';
-import { buildOtpAuthUri, generateTotpSecret, verifyTotp } from '../../shared/auth/totp.js';
+import { buildOtpAuthUri, generateTotpSecret } from '../../shared/auth/totp.js';
 import * as repo from './auth.repo.js';
 import { passwordResetEmail, verificationEmail } from './auth.emails.js';
 import type { LoginInput, RegisterInput } from './auth.schemas.js';
@@ -58,11 +58,21 @@ export async function register(
   const existing = await repo.findUserByEmail(input.email);
   if (existing) throw conflict('An account with that email already exists.');
 
+  // Defence in depth: the route schema already requires ageConfirmed === true, but
+  // any other caller of register() must not be able to skip the 18+ attestation.
+  if ((input as { ageConfirmed?: unknown }).ageConfirmed !== true) {
+    throw badRequest('Validation failed', [
+      { field: 'ageConfirmed', message: 'Confirm that you are 18 or older to create an account.' },
+    ]);
+  }
+  const ageConfirmedAt = new Date();
+
   const passwordHash = await argon2.hash(input.password, ARGON2_OPTS);
   const user = await repo.createUser({
     email: input.email,
     passwordHash,
     displayName: input.displayName ?? null,
+    ageConfirmedAt,
   });
 
   // Email verification link (consumed by verifyEmail).
@@ -70,6 +80,12 @@ export async function register(
   const expiresAt = new Date(Date.now() + config.tokenTtl.emailVerificationSeconds * 1000);
   await repo.createEmailVerificationToken(user.id, rawToken, expiresAt);
   await getEmailProvider().send(verificationEmail(user.email, rawToken));
+
+  // Local test stacks have no real mail delivery, so nobody could click the link.
+  // Never honoured in production: there the flag is ignored.
+  if (!config.isProd && process.env.LOCAL_AUTO_VERIFY_EMAIL === 'true') {
+    await repo.markEmailVerified(user.id);
+  }
 
   const session = await createSession(user.id, ctx);
 
@@ -82,9 +98,41 @@ export async function register(
     ipAddress: ctx.ipAddress,
     userAgent: ctx.userAgent,
   });
+  // The 18+ attestation gets its own entry (no date of birth, no age — just the fact).
+  await writeAudit({
+    userId: user.id,
+    actor: 'user',
+    action: 'auth.age_attested',
+    targetType: 'user',
+    targetId: user.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
   await emitEvent('account_registered', { userId: user.id, sessionId: ctx.sessionId });
 
   return { user: toPublicUser(user), session };
+}
+
+/** Sends a fresh verification link to a signed-in user who has not verified yet. */
+export async function resendVerification(userId: string, ctx: ReqCtx): Promise<{ sent: boolean }> {
+  const user = await repo.findUserById(userId);
+  if (!user) throw badRequest('Sign in again to request a new link.');
+  // Already verified: nothing to send, and not an error from the user's point of view.
+  if (user.emailVerifiedAt !== null) return { sent: false };
+  const rawToken = generateToken();
+  const expiresAt = new Date(Date.now() + config.tokenTtl.emailVerificationSeconds * 1000);
+  await repo.createEmailVerificationToken(user.id, rawToken, expiresAt);
+  await getEmailProvider().send(verificationEmail(user.email, rawToken));
+  await writeAudit({
+    userId: user.id,
+    actor: 'user',
+    action: 'auth.email_verification_resent',
+    targetType: 'user',
+    targetId: user.id,
+    ipAddress: ctx.ipAddress,
+    userAgent: ctx.userAgent,
+  });
+  return { sent: true };
 }
 
 export async function verifyEmail(token: string, ctx: ReqCtx): Promise<PublicUser> {
@@ -113,18 +161,37 @@ export async function login(
   const user = await repo.findUserByEmail(input.email);
   // Uniform failure to avoid account enumeration.
   if (!user || !user.passwordHash) throw unauthorized('Invalid email or password.');
-  if (user.accountStatus !== 'active') throw unauthorized('This account is not active.');
 
   const valid = await argon2.verify(user.passwordHash, input.password);
   if (!valid) throw unauthorized('Invalid email or password.');
+
+  // Account state is only revealed to someone who knows the password.
+  if (user.accountStatus !== 'active') {
+    // Deletion scheduled and the grace period still running: no session, but tell the
+    // owner so they can cancel (POST /account/delete/cancel re-checks the password and
+    // the one-time code itself, so none is consumed here).
+    if (
+      user.accountStatus === 'deleted' &&
+      user.deletionScheduledAt &&
+      user.deletionScheduledAt.getTime() > Date.now()
+    ) {
+      throw new AppError(
+        403,
+        'deletion_scheduled',
+        'This account is scheduled for deletion. Cancel the deletion to keep it and sign in.',
+        { purgeAt: user.deletionScheduledAt.toISOString(), mfaRequired: user.mfaEnabled },
+      );
+    }
+    throw unauthorized('This account is not active.');
+  }
 
   if (user.mfaEnabled) {
     if (!input.totp) {
       // Signal to the client that a second factor is needed.
       throw new AppError(401, 'mfa_required', 'A one-time code is required.');
     }
-    const secret = await repo.getMfaSecret(user.id);
-    if (!secret || !verifyTotp(secret, input.totp)) {
+    // Single-use: a code (or any older one) is rejected once accepted (replay guard).
+    if (!(await repo.verifyAndConsumeTotp(user.id, input.totp))) {
       throw unauthorized('That one-time code is invalid.');
     }
   }
@@ -219,7 +286,10 @@ export async function startMfaSetup(
 export async function confirmMfa(userId: string, code: string, ctx: ReqCtx): Promise<void> {
   const secret = await repo.getMfaSecret(userId);
   if (!secret) throw badRequest('Start MFA setup before verifying.');
-  if (!verifyTotp(secret, code)) throw badRequest('That one-time code is invalid.');
+  // Consumes the enrolment code too, so it cannot be replayed as a login code.
+  if (!(await repo.verifyAndConsumeTotp(userId, code))) {
+    throw badRequest('That one-time code is invalid.');
+  }
   await repo.enableMfa(userId);
   await writeAudit({
     userId,

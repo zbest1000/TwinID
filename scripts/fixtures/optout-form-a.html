@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Stand-in opt-out form A (labels, split name, state select)</title>
+<script>
+  window.__submitted = false;
+  window.__clicked = false;
+  addEventListener('click', () => (window.__clicked = true), true);
+</script>
+<form onsubmit="window.__submitted = true; return false">
+  <input type="search" placeholder="Search by name" data-check="search" />
+  <label>Profile URL <input name="profileUrl" data-check="url" /></label>
+  <label for="fn">First Name</label><input id="fn" data-check="first" />
+  <label for="ln">Last Name</label><input id="ln" data-check="last" />
+  <label>Email address <input type="email" data-check="email" /></label>
+  <label>City <input name="city" data-check="city" /></label>
+  <label>State
+    <select name="state" data-check="state">
+      <option value="">Choose</option><option value="CA">California</option><option value="TX">Texas</option>
+    </select>
+  </label>
+  <label>Password <input type="password" data-check="password" /></label>
+  <textarea name="g-recaptcha-response" data-check="captcha"></textarea>
+  <label><input type="checkbox" data-check="agree" /> I agree to the terms</label>
+  <input name="reference" value="keep me" data-check="prefilled" />
+  <input type="hidden" name="email_hidden" />
+  <button type="submit">Submit</button>
+</form>

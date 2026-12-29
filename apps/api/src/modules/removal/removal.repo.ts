@@ -75,6 +75,17 @@ export async function insertMessage(input: {
   return rows[0]!;
 }
 
+/**
+ * Stamp an outbound message with the provider's message id once the provider has
+ * ACCEPTED it. A non-null external id on an outbound row is the proof-of-send.
+ */
+export async function markMessageSent(messageId: string, externalId: string): Promise<void> {
+  await db
+    .update(schema.removalMessages)
+    .set({ externalId, updatedAt: new Date() })
+    .where(eq(schema.removalMessages.id, messageId));
+}
+
 export async function listMessages(actionId: string) {
   return db
     .select()

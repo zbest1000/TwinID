@@ -28,5 +28,10 @@
     "playwright-core": "^1.60.0",
     "prettier": "^3.3.0",
     "typescript": "^5.5.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "next>postcss": "^8.5.23"
+    }
   }
 }

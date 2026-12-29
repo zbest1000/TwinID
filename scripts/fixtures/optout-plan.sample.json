@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "rules": [
+    { "key": "email", "pattern": "e-?mail", "types": ["email"] },
+    { "key": "listingUrl", "pattern": "\\b(url|link|web ?address)\\b|profile|record|listing", "types": ["url"] },
+    { "key": "firstName", "pattern": "first[ _-]?name|given[ _-]?name|\\bfname\\b" },
+    { "key": "lastName", "pattern": "last[ _-]?name|surname|family[ _-]?name|\\blname\\b" },
+    { "key": "fullName", "pattern": "full[ _-]?name|your name|^\\s*name\\s*\\*?\\s*$|\\bname\\b" },
+    { "key": "city", "pattern": "\\bcity\\b|\\btown\\b" },
+    { "key": "state", "pattern": "\\bstate\\b|province" }
+  ],
+  "skip": {
+    "types": ["hidden", "password", "checkbox", "radio", "file", "submit", "button", "image", "reset", "search"],
+    "text": "password|captcha|card|cvv|ssn|social security|search|coupon|promo"
+  },
+  "notice": "TwinID fills in the fields it recognises and then stops. You solve any CAPTCHA, check the form and press Submit yourself. Nothing is sent without you.",
+  "entries": [
+    {
+      "actionId": "00000000-0000-0000-0000-000000000001",
+      "broker": "PeopleFinder (sample)",
+      "optOutUrl": "https://peoplefinder.example/optout",
+      "listingUrls": ["https://peoplefinder.example/p/dana-rivera"],
+      "requirements": [],
+      "values": {
+        "firstName": "Dana",
+        "lastName": "Rivera",
+        "fullName": "Dana Rivera",
+        "email": "dana@example.com",
+        "city": "Austin",
+        "state": "TX",
+        "listingUrl": "https://peoplefinder.example/p/dana-rivera"
+      }
+    }
+  ],
+  "skipped": []
+}

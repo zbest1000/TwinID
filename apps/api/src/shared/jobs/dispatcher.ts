@@ -1,4 +1,5 @@
 import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import { QUEUE, retryPolicyFor, type QueueName } from '@twinid/jobs';
 import { config } from '../../config.js';
 
 /**
@@ -14,13 +15,17 @@ import { config } from '../../config.js';
  * execution boundary (in-request vs queued) changes.
  */
 
-export const QUEUE = {
-  discovery: 'discovery',
-  monitoring: 'monitoring',
-  purge: 'purge',
-  health: 'health',
-} as const;
-export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
+// Queue names + retry policy live in @twinid/jobs (the job contract); re-exported so
+// domain code keeps importing them from the dispatcher.
+export { QUEUE, type QueueName };
+
+export interface DispatchOptions {
+  /**
+   * Dedup key (redis only): BullMQ ignores an add() whose jobId already exists, so a
+   * sweep that re-enqueues the same unit of work doesn't double-run it. No ':' allowed.
+   */
+  jobId?: string;
+}
 
 export type Processor<P = unknown, R = unknown> = (payload: P) => Promise<R>;
 
@@ -66,22 +71,31 @@ export class JobDispatcher {
    * redis returns { enqueued: true } — callers that need the result synchronously
    * (the smoke, manual triggers) run in inline mode.
    */
-  async dispatch<R = unknown>(name: QueueName, payload: unknown): Promise<R | { enqueued: true }> {
+  async dispatch<R = unknown>(
+    name: QueueName,
+    payload: unknown,
+    options: DispatchOptions = {},
+  ): Promise<R | { enqueued: true }> {
     if (this.mode === 'inline') {
       const proc = this.processors.get(name);
       if (!proc) throw new Error(`No processor registered for queue "${name}"`);
       return (await proc(payload)) as R;
     }
     await this.queue(name).add(name, payload, {
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 2000 },
+      // Per-queue policy: queues that run a whole paid scan get ONE attempt (a BullMQ
+      // retry would re-run every provider call); everything else retries with backoff.
+      ...retryPolicyFor(name),
+      ...(options.jobId ? { jobId: options.jobId } : {}),
       removeOnComplete: 200,
       removeOnFail: 1000, // failed jobs linger as a dead-letter record
     });
     return { enqueued: true };
   }
 
-  /** Register a repeatable scheduled job (redis only). No-op inline. */
+  /**
+   * Register a repeatable scheduled job (redis only). No-op inline — there the API's
+   * in-process scheduler (inline-scheduler.ts) ticks the same sweeps.
+   */
   async schedule(name: QueueName, payload: unknown, everyMs: number): Promise<void> {
     if (this.mode !== 'redis') return;
     await this.queue(name).add(name, payload, {
@@ -95,7 +109,12 @@ export class JobDispatcher {
   startWorkers(logger: { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void }): void {
     if (this.mode !== 'redis') return;
     for (const [name, proc] of this.processors) {
-      const w = new Worker(name, async (job: Job) => proc(job.data), { connection: this.connection });
+      const w = new Worker(name, async (job: Job) => proc(job.data), {
+        connection: this.connection,
+        // BullMQ re-runs a job whose worker stalled. For single-attempt (paid-scan)
+        // queues that would be a second full scan, so fail the stalled job instead.
+        maxStalledCount: retryPolicyFor(name as QueueName).attempts === 1 ? 0 : 1,
+      });
       w.on('failed', (job, err) => logger.error({ queue: name, jobId: job?.id, err }, 'job failed'));
       w.on('completed', (job) => logger.info({ queue: name, jobId: job.id }, 'job completed'));
       this.workers.push(w);

@@ -108,8 +108,19 @@ export class DuckDuckGoSearchProvider implements SearchProvider {
     if (res.status === 429) throw new Error('Search rate limited; slow down.');
     if (!res.ok && res.status !== 202) throw new Error(`Search returned HTTP ${res.status}.`);
     const html = await res.text();
+    // A bot challenge comes back as a normal-looking page with no results. Treating it
+    // as "nothing found" would report a blocked scan as a clean one, so fail loudly.
+    if (isDuckDuckGoChallenge(html)) {
+      throw new Error('Search provider blocked the request (bot challenge); no results were checked.');
+    }
     return parseDuckDuckGoHtml(html, sourceType, limit);
   }
+}
+
+/** True when DuckDuckGo served its anti-bot challenge instead of results. */
+export function isDuckDuckGoChallenge(html: string): boolean {
+  if (/class="[^"]*result__a/.test(html)) return false;
+  return /anomaly-modal|anomaly\.js|challenge-form|bots use DuckDuckGo/i.test(html);
 }
 
 export class SerpApiSearchProvider implements SearchProvider {

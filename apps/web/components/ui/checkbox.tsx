@@ -1,9 +1,8 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 
-/** Native checkbox tinted with the brand accent (`accent-primary`) so it renders
- * teal instead of the OS default blue — the cheapest fix for the most visible
- * brand break. Pair with a <label> so the whole label is the click target. */
+/** Native checkbox tinted with the accent (accent-color follows the theme).
+ * Pair with a <label> so the whole label is the click target (≥44px tall on touch). */
 export const Checkbox = React.forwardRef<
   HTMLInputElement,
   Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>
@@ -11,7 +10,7 @@ export const Checkbox = React.forwardRef<
   <input
     ref={ref}
     type="checkbox"
-    className={cn('h-4 w-4 shrink-0 rounded border-input accent-primary', className)}
+    className={cn('h-4 w-4 shrink-0 cursor-pointer rounded-sm accent-primary disabled:cursor-not-allowed', className)}
     {...props}
   />
 ));

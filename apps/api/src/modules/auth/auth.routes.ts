@@ -71,6 +71,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return ok(user, req.id);
   });
 
+  // Throttled like the other email-sending routes so it cannot be used to mail-bomb.
+  app.post('/auth/email/verify/resend', authThrottle, async (req) => {
+    const user = requireUser(req);
+    const result = await authService.resendVerification(user.id, requestContext(req));
+    return ok({ ok: true, ...result }, req.id);
+  });
+
   app.post('/auth/password/reset/request', authThrottle, async (req) => {
     const { email } = parse(requestPasswordResetSchema, req.body);
     await authService.requestPasswordReset(email, requestContext(req));

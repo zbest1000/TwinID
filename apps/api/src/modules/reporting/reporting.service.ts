@@ -1,11 +1,15 @@
+import { config } from '../../config.js';
 import { notFound } from '../../shared/http/errors.js';
 import { writeAudit } from '../../shared/audit/audit-service.js';
 import { emitEvent } from '../../shared/events/analytics.js';
 import { assertNoRemovalGuarantee } from '../../shared/guardrails.js';
+import { maskOwnAddresses } from '../discovery/normalize.js';
 import { getEmailProvider } from '../../shared/providers/factory.js';
 import type { EmailMessage } from '../../shared/providers/interfaces.js';
 import type { ReqCtx } from '../auth/auth.service.js';
 import * as identityRepo from '../identity/identity.repo.js';
+import { safeCopy } from '../monitoring/alert-email.js';
+import { describeError, digestDueCutoff, digestRetryStamp } from '../monitoring/schedule.js';
 import * as repo from './reporting.repo.js';
 
 /**
@@ -86,7 +90,20 @@ function describeExposure(exposure: ExposureTrend): string {
 }
 
 export async function renderDigestEmail(userId: string): Promise<EmailMessage> {
-  const report = await weeklyReport(userId);
+  const raw = await weeklyReport(userId);
+  // Property-record titles quote the user's own street address; email is a weaker
+  // channel than the app, so the house number is hidden there.
+  const identity = await identityRepo.getByUserId(userId);
+  const ownAddresses = identity ? (await identityRepo.listProperties(identity.id)).map((p) => p.addressLine1) : [];
+  // Finding titles are third-party page text: one that happens to contain a
+  // prohibited phrase must not block the whole digest — drop that title instead.
+  const report = {
+    ...raw,
+    topRisks: raw.topRisks.map((r) => ({
+      ...r,
+      title: maskOwnAddresses(safeCopy(r.title ?? 'Untitled finding', 'Untitled finding'), ownAddresses),
+    })),
+  };
   const to = await repo.userEmail(userId);
   if (!to) throw notFound('No account email on file.');
 
@@ -141,7 +158,12 @@ export async function renderDigestEmail(userId: string): Promise<EmailMessage> {
   return { to, subject, text, html };
 }
 
-export async function sendWeeklyDigest(userId: string, ctx: ReqCtx): Promise<{ sent: true }> {
+/** `trigger` 'scheduler' = the weekly digest sweep (audited as actor 'system'). */
+export async function sendWeeklyDigest(
+  userId: string,
+  ctx: ReqCtx,
+  trigger: 'user' | 'scheduler' = 'user',
+): Promise<{ sent: true }> {
   const identity = await ownIdentity(userId);
   const message = await renderDigestEmail(userId);
   await getEmailProvider().send(message);
@@ -149,16 +171,46 @@ export async function sendWeeklyDigest(userId: string, ctx: ReqCtx): Promise<{ s
   await writeAudit({
     userId,
     identityId: identity.id,
-    actor: 'user',
+    actor: trigger === 'scheduler' ? 'system' : 'user',
     action: 'report.weekly_sent',
     targetType: 'report',
     targetId: 'weekly_digest',
     ipAddress: ctx.ipAddress,
     userAgent: ctx.userAgent,
   });
-  await emitEvent('weekly_digest_sent', { userId, sessionId: ctx.sessionId });
+  await emitEvent('weekly_digest_sent', { userId, sessionId: ctx.sessionId }, { trigger });
 
   return { sent: true };
+}
+
+export interface DigestSweepResult {
+  sent: number;
+  errors: string[];
+}
+
+const SCHEDULER_CTX: ReqCtx = { sessionId: undefined, ipAddress: null, userAgent: null };
+
+/**
+ * Scheduler entrypoint: send the weekly digest to every user who is due one. Safe to
+ * tick often (hourly by default) — a user is claimed by stamping
+ * monitoring_rules.last_digest_sent_at before the send, so each user gets at most one
+ * digest per 7 days no matter how many schedulers or ticks run. If a claimed send
+ * fails, the stamp is moved so that user is retried in 24h (not every tick).
+ */
+export async function sweepWeeklyDigests(now: Date = new Date()): Promise<DigestSweepResult> {
+  const limit = config.jobs.mode === 'redis' ? config.jobs.redisSweepBatch : config.jobs.inlineSweepBatch;
+  const claims = await repo.claimDueDigests(now, digestDueCutoff(now), limit);
+  const result: DigestSweepResult = { sent: 0, errors: [] };
+  for (const claim of claims) {
+    try {
+      await sendWeeklyDigest(claim.userId, SCHEDULER_CTX, 'scheduler');
+      result.sent++;
+    } catch (err) {
+      result.errors.push(`${claim.ruleId}: ${describeError(err)}`);
+      await repo.setDigestStamp(claim.ruleId, digestRetryStamp(now)).catch(() => undefined);
+    }
+  }
+  return result;
 }
 
 function escapeHtml(value: string): string {

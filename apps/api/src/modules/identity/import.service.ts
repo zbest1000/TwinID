@@ -50,6 +50,25 @@ export async function importSignals(userId: string, input: ImportIdentityInput, 
   for (const sch of input.schools ?? []) {
     await repo.addSchool(id, { schoolName: sch.schoolName, degree: sch.degree });
   }
+  // Own businesses / properties (e.g. re-importing a TwinID export). Skip exact repeats.
+  const existingBiz = new Set(
+    (await repo.listBusinesses(id)).map((b) => `${b.legalName.toLowerCase()}|${b.state ?? ''}`),
+  );
+  for (const biz of input.businesses ?? []) {
+    const key = `${biz.legalName.toLowerCase()}|${biz.state ?? ''}`;
+    if (existingBiz.has(key)) continue;
+    existingBiz.add(key);
+    await repo.addBusiness(id, biz);
+  }
+  const existingProps = new Set(
+    (await repo.listProperties(id)).map((p) => `${p.addressLine1.toLowerCase()}|${p.city.toLowerCase()}`),
+  );
+  for (const prop of input.properties ?? []) {
+    const key = `${prop.addressLine1.toLowerCase()}|${prop.city.toLowerCase()}`;
+    if (existingProps.has(key)) continue;
+    existingProps.add(key);
+    await repo.addProperty(id, prop);
+  }
 
   await writeAudit({
     userId,
