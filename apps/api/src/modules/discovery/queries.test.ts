@@ -147,3 +147,19 @@ describe('resultIsOnSite', () => {
     expect(resultIsOnSite('https://example.com/x', 'Spokeo')).toBe(true);
   });
 });
+
+describe('phoneExposureQueries', () => {
+  it('searches the other renderings and the reverse-phone sites, as phone-exact signals', async () => {
+    const { phoneExposureQueries, REVERSE_PHONE_SITES } = await import('./queries.js');
+    const qs = phoneExposureQueries('+15125550199');
+    expect(qs).toHaveLength(2);
+    expect(qs[0]!.text).toBe('"5125550199" OR "512.555.0199" OR "+1 512-555-0199" OR "1-512-555-0199"');
+    expect(qs[1]!.text).toContain('("512-555-0199" OR "(512) 555-0199")');
+    for (const site of REVERSE_PHONE_SITES) expect(qs[1]!.text).toContain(`site:${site}`);
+    expect(qs.every((q) => q.signals[0]!.type === 'phone_exact')).toBe(true);
+  });
+  it('plans nothing for a number it cannot render', async () => {
+    const { phoneExposureQueries } = await import('./queries.js');
+    expect(phoneExposureQueries('+442079460958')).toEqual([]);
+  });
+});

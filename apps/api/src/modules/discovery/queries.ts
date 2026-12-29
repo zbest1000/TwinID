@@ -122,7 +122,7 @@ export function generateQueries(p: SignalProfile): QuerySpec[] {
   }
 
   for (const phone of p.phones) {
-    queries.push(...phoneQueries(phone));
+    queries.push(...phoneQueries(phone), ...phoneExposureQueries(phone));
   }
 
   return dedupeByText(queries);
@@ -242,6 +242,40 @@ export function phoneQueries(e164: string): QuerySpec[] {
   return phoneVariants(e164)
     .slice(0, 2)
     .map((v) => ({ text: `"${v}"`, signals: [signal] }));
+}
+
+/**
+ * Reverse-phone sites that publish a page per number (who owns it, where they live).
+ * One query covers them all: each extra call costs money, each extra site: term does not.
+ */
+export const REVERSE_PHONE_SITES = [
+  'usphonebook.com',
+  'whitepages.com',
+  'spokeo.com',
+  'truepeoplesearch.com',
+  'fastpeoplesearch.com',
+  'thatsthem.com',
+  'spydialer.com',
+  'numlookup.com',
+] as const;
+
+/**
+ * Extra phone searches for a full scan, beyond the two common renderings:
+ *  - the remaining ways a number is written (digits only, dotted, +1 …), in one query;
+ *  - the number on reverse-phone lookup sites, in one query.
+ * Results still pass match verification, so a page only counts if the number is on it.
+ */
+export function phoneExposureQueries(e164: string): QuerySpec[] {
+  const signal: MatchedSignal = { type: 'phone_exact', value: e164 };
+  const [national, dashed] = phoneVariants(e164);
+  if (!national || !dashed) return [];
+  const digits = dashed.replace(/-/g, '');
+  const dotted = dashed.replace(/-/g, '.');
+  const sites = REVERSE_PHONE_SITES.map((h) => `site:${h}`).join(' OR ');
+  return [
+    { text: `"${digits}" OR "${dotted}" OR "+1 ${dashed}" OR "1-${dashed}"`, signals: [signal] },
+    { text: `("${dashed}" OR "${national}") (${sites})`, signals: [signal] },
+  ];
 }
 
 // ── Property & business records (consent: property_records / business_records) ──
