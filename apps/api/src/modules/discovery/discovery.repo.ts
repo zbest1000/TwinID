@@ -32,7 +32,8 @@ export async function listBrokers(opts: { all?: boolean } = {}) {
         ne(schema.sourceRegistry.healthStatus, 'down'),
       ),
     )
-    .orderBy(asc(schema.sourceRegistry.priorityTier), asc(schema.sourceRegistry.sourceName));
+    // Brokers switched on for scans come first, so a cap never drops them.
+    .orderBy(desc(schema.sourceRegistry.scanEnabled), asc(schema.sourceRegistry.priorityTier), asc(schema.sourceRegistry.sourceName));
 }
 
 /**

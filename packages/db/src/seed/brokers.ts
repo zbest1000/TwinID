@@ -1,3 +1,4 @@
+import { importCaRegistry } from './import-registry-brokers.js';
 import { db, directory, schema } from '../index.js';
 
 /**
@@ -308,6 +309,8 @@ async function main() {
       `${directory.ORIGIN_LABEL[set.origin]}: ${c.added} added, ${c.updated} updated, ${c.unchanged} unchanged, ${c.newSuggestions} new suggestions for review.`,
     );
   }
+  // The California data-broker registry (500+ registered companies, directory-only).
+  await importCaRegistry();
   process.exit(0);
 }
 

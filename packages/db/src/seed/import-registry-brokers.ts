@@ -76,7 +76,8 @@ function findColumn(header: string[], match: (h: string) => boolean): number {
   return header.findIndex((h) => match(clean(h).toLowerCase()));
 }
 
-async function main() {
+/** Reads the committed registry CSV and applies it through the import engine. */
+export async function importCaRegistry() {
   const rows = parseCsv(readFileSync(CSV_PATH, 'utf8'));
 
   // The CPPA export leads with an annotation row; the real header is the row whose
@@ -121,10 +122,15 @@ async function main() {
   console.log(
     `CA registry import: ${c.entries} companies → ${c.added} added, ${c.updated} updated, ${c.unchanged} unchanged, ${c.newSuggestions} new suggestions for review.`,
   );
-  process.exit(0);
+  return plan;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Run directly (`tsx src/seed/import-registry-brokers.ts`); `brokers.ts` also calls it.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  importCaRegistry()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}
