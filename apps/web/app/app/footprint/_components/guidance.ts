@@ -25,6 +25,15 @@ export const ATTR_HELP: Record<string, string> = {
   relative: 'A relative was linked to you on a public listing. Brokers connect family members to build a fuller profile.',
 };
 
+/** People that listings tie to you (map "person" nodes), by how they are tied. */
+export const PERSON_WORD: Record<string, string> = {
+  possible_relative: 'Possible relative',
+  listed_together: 'Listed alongside you',
+};
+export const PERSON_HELP =
+  'People-search sites tie this person to you: a page about them also names you, usually as a relative or as someone at the same address. Anyone who looks up one of you is led to the other. Request removal of your own listings first. Each person has to ask for their own listing, so consider sending them the opt-out links.';
+export const PERSON_PRIVACY = 'TwinID does not search for this person or keep a profile of them. The name comes from pages that already mention you.';
+
 export const SIGNAL_HELP: Record<string, string> = {
   email:
     'Your email links accounts and breaches together. Use a separate address for sign-ups and turn on two-step sign-in where it appears in a breach.',

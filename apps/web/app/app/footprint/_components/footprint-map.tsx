@@ -6,6 +6,7 @@ import { cn } from '../../../../lib/utils';
 import {
   R_SIGNAL,
   R_YOU,
+  isInner,
   pathFor,
   type Layout,
   type MapNode,
@@ -57,6 +58,7 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
   const [rovingId, setRovingId] = React.useState<string | null>(layout.order[0] ?? null);
   const refs = React.useRef(new Map<string, SVGGElement>());
   const descId = React.useId();
+  const arcId = React.useId();
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   // On narrow screens the map scrolls inside its own box: start centred on "You".
@@ -127,7 +129,7 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
         <svg
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           role="group"
-          aria-label={`Map of your footprint: you, ${model.inner.length} details, and ${layout.order.length - model.inner.length} places they show up`}
+          aria-label={`Map of your footprint: you, ${model.inner.length - model.people.length} details, ${model.people.length} people tied to you, and ${layout.order.length - model.inner.length} places they show up`}
           aria-describedby={descId}
           className={cn('fp-map mx-auto block h-auto w-full min-w-[600px] select-none', animate && 'fp-draw')}
           style={{ maxWidth: vb.w * 1.25, maxHeight: '78vh' }}
@@ -143,6 +145,19 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
           <g fill="none" strokeLinecap="round">
             {layout.edges.map((e) => {
               const on = lit?.edges.has(e.id);
+              if (e.tie) {
+                // You → a person: a dashed tie in the accent colour, so family links read at a glance.
+                return (
+                  <path
+                    key={e.id}
+                    d={e.d}
+                    className="fp-tie stroke-primary transition-[stroke-opacity] duration-150"
+                    strokeWidth={on ? 2 : 1.4}
+                    strokeDasharray="1 5"
+                    strokeOpacity={lit ? (on ? 1 : 0.15) : 0.75}
+                  />
+                );
+              }
               return (
                 <path
                   key={e.id}
@@ -156,11 +171,32 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
             })}
           </g>
 
+          {layout.peopleArc && (
+            <g className="fp-node" aria-hidden>
+              <path d={layout.peopleArc.d} className="fill-none stroke-primary" strokeWidth={1.2} strokeOpacity={0.55} strokeLinecap="round" />
+              {layout.peopleArc.text && (
+                <>
+                  <path id={arcId} d={layout.peopleArc.caption} fill="none" />
+                  <text
+                    className="fill-primary stroke-surface-1"
+                    strokeWidth={3}
+                    dominantBaseline="central"
+                    style={{ font: '600 8.5px var(--font-sans)', letterSpacing: '0.09em', paintOrder: 'stroke', textTransform: 'uppercase' }}
+                  >
+                    <textPath href={`#${arcId}`} startOffset="50%" textAnchor="middle">
+                      {layout.peopleArc.text}
+                    </textPath>
+                  </text>
+                </>
+              )}
+            </g>
+          )}
+
           {layout.order.map((id) => {
             const node = nodeOf(id);
             const p = layout.placed.get(id);
             if (!node || !p) return null;
-            const inner = node.kind === 'signal' || node.kind === 'attribute';
+            const inner = isInner(node.kind);
             const label = layout.labels.get(id);
             const isSel = selectedId === id;
             const dim = lit ? !lit.nodes.has(id) : false;
@@ -201,6 +237,18 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
 
                   {node.kind === 'signal' && (
                     <circle r={size} className="fill-surface-3 stroke-control" strokeWidth={1.2} />
+                  )}
+                  {node.kind === 'person' && (
+                    <>
+                      {/* double ring = another person, not a detail of yours */}
+                      <circle r={size + 3.5} className="fill-none stroke-primary" strokeWidth={1} strokeOpacity={0.4} />
+                      <circle r={size} className="fill-primary-soft stroke-primary" strokeWidth={1.6} />
+                      <g transform={`translate(${-size * 0.72} ${-size * 0.72})`}>
+                        <circle r={7.5} className="fill-primary" />
+                        <circle cy={-1.9} r={2.1} className="fill-primary-foreground" />
+                        <path d="M-3.6 4.1a3.6 3.3 0 0 1 7.2 0z" className="fill-primary-foreground" />
+                      </g>
+                    </>
                   )}
                   {node.kind === 'attribute' && (
                     <rect x={-size} y={-size} width={size * 2} height={size * 2} rx={11} className="fill-surface-3 stroke-control" strokeWidth={1.2} />
@@ -272,6 +320,8 @@ export function FootprintMap({ model, layout, selectedId, onSelect, animate }: F
         {status ?? (
           <>
             Hover, tap or tab to a node to trace its path. Arrow keys move between nodes, Enter opens details, Escape clears.
+            {model.people.length > 0 &&
+              ` The ringed nodes are people that listings tie to you${model.hiddenPeople > 0 ? ` (the ${model.people.length} most linked of ${model.people.length + model.hiddenPeople})` : ''}.`}
             {layout.clusters.size > 0 && ' Large groups are folded into “+N more” so the map stays readable; the List view has all of them.'}
           </>
         )}
@@ -290,11 +340,11 @@ const round = (n: number) => Math.round(n * 10) / 10;
 // The reduced-motion block in globals.css collapses these to an instant, static map.
 const MAP_CSS = `
 .fp-draw .fp-edge { stroke-dasharray: 1; stroke-dashoffset: 1; animation: fp-edge 320ms cubic-bezier(0.23,1,0.32,1) forwards; }
-.fp-draw .fp-node { opacity: 0; animation: fp-node 300ms cubic-bezier(0.23,1,0.32,1) 220ms forwards; }
+.fp-draw .fp-node, .fp-draw .fp-tie { opacity: 0; animation: fp-node 300ms cubic-bezier(0.23,1,0.32,1) 220ms forwards; }
 @keyframes fp-edge { to { stroke-dashoffset: 0; } }
 @keyframes fp-node { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .fp-draw .fp-edge { animation: none; stroke-dasharray: none; stroke-dashoffset: 0; }
-  .fp-draw .fp-node { animation: none; opacity: 1; }
+  .fp-draw .fp-node, .fp-draw .fp-tie { animation: none; opacity: 1; }
 }
 `;

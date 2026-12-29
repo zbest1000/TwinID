@@ -32,8 +32,15 @@ export async function listBrokers(opts: { all?: boolean } = {}) {
         ne(schema.sourceRegistry.healthStatus, 'down'),
       ),
     )
-    // Brokers switched on for scans come first, so a cap never drops them.
-    .orderBy(desc(schema.sourceRegistry.scanEnabled), asc(schema.sourceRegistry.priorityTier), asc(schema.sourceRegistry.sourceName));
+    // Under a cap: brokers switched on for scans first, then the people-search sites from the
+    // curated list and the workbook, and last the companies known only from a state registry
+    // (mostly marketing-data firms with no public page per person).
+    .orderBy(
+      desc(schema.sourceRegistry.scanEnabled),
+      sql`(${schema.sourceRegistry.importKeys} ?| array['curated','workbook']) desc`,
+      asc(schema.sourceRegistry.priorityTier),
+      asc(schema.sourceRegistry.sourceName),
+    );
 }
 
 /**

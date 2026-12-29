@@ -1,4 +1,5 @@
 import { SEVERITY } from '../../../../lib/severity';
+import { PERSON_WORD } from './guidance';
 import { signalWord, sourceTypeLabel, type Layout, type MapNode, type Model } from './model';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -7,6 +8,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function exposesWords(model: Model, node: MapNode): string {
   const words = node.parents.map((id) => {
     const p = model.nodes.get(id)!;
+    if (p.kind === 'person') return `a link between you and ${p.label}`;
     return p.kind === 'signal' ? `your ${signalWord(p.raw?.signalType).toLowerCase()}` : p.label.toLowerCase();
   });
   const uniq = [...new Set(words)];
@@ -25,9 +27,17 @@ export function describeNode(model: Model, layout: Layout, id: string): string {
       return `Your ${signalWord(node.raw?.signalType).toLowerCase()} ${node.label}: shows up in ${plural(node.children.length, 'place')}. Worst is ${risk.toLowerCase()}.`;
     case 'attribute':
       return `Exposed: ${node.label}, ${risk.toLowerCase()}. Revealed by ${plural(node.children.length, 'source')}.`;
+    case 'person':
+      return `${node.label}, ${(PERSON_WORD[node.raw?.relation ?? ''] ?? 'Linked person').toLowerCase()}: ${plural(node.children.length, 'place')} tie this person to you. Worst is ${risk.toLowerCase()}.`;
     case 'cluster': {
       const group = node.group ? model.nodes.get(node.group) : undefined;
-      const what = group ? (group.kind === 'signal' ? `your ${signalWord(group.raw?.signalType).toLowerCase()}` : group.label.toLowerCase()) : 'you';
+      const what = group
+        ? group.kind === 'signal'
+          ? `your ${signalWord(group.raw?.signalType).toLowerCase()}`
+          : group.kind === 'person'
+            ? `a link between you and ${group.label}`
+            : group.label.toLowerCase()
+        : 'you';
       return `${node.label} places that show ${what}. Worst is ${risk.toLowerCase()}. Select to see them all.`;
     }
     case 'source': {

@@ -4,6 +4,7 @@ import * as React from 'react';
 import { SeverityBadge, SeverityGlyph } from '../../../../components/ui/severity-badge';
 import { SEVERITY, SEVERITY_ORDER, type SeverityLevel } from '../../../../lib/severity';
 import { cn } from '../../../../lib/utils';
+import { PERSON_WORD } from './guidance';
 import { signalWord, type Model } from './model';
 import { SourceRow } from './node-detail';
 
@@ -53,7 +54,7 @@ export function FootprintList({
                   className="inline-flex max-w-full items-baseline gap-2 text-left hover:underline max-sm:min-h-11 max-sm:items-center"
                 >
                   <span className="font-medium text-foreground">
-                    {n.kind === 'signal' ? signalWord(n.raw?.signalType) : 'Exposed data'}
+                    {n.kind === 'signal' ? signalWord(n.raw?.signalType) : n.kind === 'person' ? (PERSON_WORD[n.raw?.relation ?? ''] ?? 'Linked person') : 'Exposed data'}
                   </span>
                   <span className={cn('truncate text-muted-foreground', n.kind === 'signal' && 'font-mono text-13')}>{n.label}</span>
                 </button>
@@ -62,7 +63,7 @@ export function FootprintList({
                 <span className="font-mono tabular-nums">{sources.length}</span> {sources.length === 1 ? 'place' : 'places'}
               </span>
               <SeverityBadge level={n.severity}>
-                {n.kind === 'signal' ? `Worst: ${SEVERITY[n.severity].label}` : `${SEVERITY[n.severity].label} risk`}
+                {n.kind === 'attribute' ? `${SEVERITY[n.severity].label} risk` : `Worst: ${SEVERITY[n.severity].label}`}
               </SeverityBadge>
             </div>
             <ul id={`${headId}-items`} className="grid gap-0.5 p-2 sm:grid-cols-2">
@@ -146,6 +147,13 @@ export function FootprintLegend({ levels, className }: { levels: SeverityLevel[]
             <rect x="1" y="1" width="10" height="10" rx="3" className="fill-surface-3 stroke-control" />
           </svg>
           Exposed data
+        </li>
+        <li className="inline-flex items-center gap-1.5">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+            <circle cx="7" cy="7" r="6.4" className="fill-none stroke-primary" strokeOpacity="0.4" />
+            <circle cx="7" cy="7" r="4.4" className="fill-primary-soft stroke-primary" />
+          </svg>
+          Person tied to you
         </li>
         <li className="inline-flex items-center gap-1.5">
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>

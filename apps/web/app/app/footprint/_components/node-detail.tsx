@@ -6,7 +6,7 @@ import { SeverityBadge } from '../../../../components/ui/severity-badge';
 import { Button, buttonClasses } from '../../../../components/ui/button';
 import { SEVERITY, SEVERITY_ORDER, severityForFinding } from '../../../../lib/severity';
 import { cn, safeHref } from '../../../../lib/utils';
-import { ATTR_HELP, SIGNAL_HELP, planFor, sourceHelp } from './guidance';
+import { ATTR_HELP, PERSON_HELP, PERSON_PRIVACY, PERSON_WORD, SIGNAL_HELP, planFor, sourceHelp } from './guidance';
 import { signalWord, sourceTypeLabel, type Layout, type MapNode, type Model } from './model';
 import { exposesWords } from './describe';
 
@@ -25,11 +25,19 @@ export function nodeHeading(model: Model, node: MapNode): { title: string; kind:
       return { title: node.label, kind: `Your ${signalWord(node.raw?.signalType).toLowerCase()}` };
     case 'attribute':
       return { title: node.label, kind: 'Sensitive data exposed' };
+    case 'person':
+      return { title: node.label, kind: `${PERSON_WORD[node.raw?.relation ?? ''] ?? 'Linked person'} · tied to you by listings` };
     case 'cluster': {
       const g = node.group ? model.nodes.get(node.group) : undefined;
       return {
         title: `${node.label} places`,
-        kind: g ? (g.kind === 'signal' ? `Grouped · your ${signalWord(g.raw?.signalType).toLowerCase()}` : `Grouped · ${g.label}`) : 'Grouped',
+        kind: g
+          ? g.kind === 'signal'
+            ? `Grouped · your ${signalWord(g.raw?.signalType).toLowerCase()}`
+            : g.kind === 'person'
+              ? `Grouped · listings that tie you to ${g.label}`
+              : `Grouped · ${g.label}`
+          : 'Grouped',
       };
     }
     case 'source':
@@ -237,11 +245,17 @@ export function NodeDetail({
 
   // signal / attribute
   const places = sortedSources(node.children);
-  const help =
-    node.kind === 'attribute'
+  const isPerson = node.kind === 'person';
+  const help = isPerson
+    ? PERSON_HELP
+    : node.kind === 'attribute'
       ? (node.raw?.attrKind && ATTR_HELP[node.raw.attrKind]) || null
       : (node.raw?.signalType && SIGNAL_HELP[node.raw.signalType]) || null;
-  const plan = node.kind === 'attribute' ? planFor('attribute', node.raw?.attrKind) : planFor('signal', node.raw?.signalType);
+  const plan = isPerson
+    ? null
+    : node.kind === 'attribute'
+      ? planFor('attribute', node.raw?.attrKind)
+      : planFor('signal', node.raw?.signalType);
   const topFindings = places
     .flatMap((p) => p.findings.slice(0, 1))
     .slice(0, 3);
@@ -252,9 +266,20 @@ export function NodeDetail({
           {node.kind === 'attribute' ? `${SEVERITY[node.severity].label} risk` : `Worst place: ${SEVERITY[node.severity].label}`}
         </SeverityBadge>
         <span className="text-xs text-muted-foreground">
-          Shows up in <span className="font-mono tabular-nums">{places.length}</span> {places.length === 1 ? 'place' : 'places'}
+          {isPerson ? 'Tied to you by' : 'Shows up in'} <span className="font-mono tabular-nums">{places.length}</span>{' '}
+          {places.length === 1 ? 'place' : 'places'}
         </span>
       </div>
+
+      {isPerson && (
+        <Section title="How you are linked">
+          <p className="text-13 text-foreground">
+            {plural(places.length, 'listing')} about {node.label} also {places.length === 1 ? 'names' : 'name'} you
+            {node.raw?.relation === 'possible_relative' ? ', and you share a surname or are listed as related' : ''}.
+          </p>
+          <p className="text-xs text-muted-foreground">{PERSON_PRIVACY}</p>
+        </Section>
+      )}
 
       {(help || plan) && (
         <Section title="What you can do">
@@ -263,7 +288,7 @@ export function NodeDetail({
         </Section>
       )}
 
-      <Section title={`Where it shows up (${places.length})`}>
+      <Section title={isPerson ? `Listings that tie you together (${places.length})` : `Where it shows up (${places.length})`}>
         <ul className="-mx-2 space-y-0.5">
           {places.map((p) => (
             <li key={p.id}>

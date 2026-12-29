@@ -2,7 +2,8 @@
  * Footprint map — pure data model + deterministic radial layout (no simulation).
  *
  *   centre:      You
- *   inner ring:  your details (signals) and sensitive data exposed about you (attributes)
+ *   inner ring:  your details (signals), sensitive data exposed about you (attributes), and
+ *                the people that listings tie to you (relatives, housemates)
  *   outer ring:  the places each one shows up, grouped in the sector of the detail they
  *                hang off. Overflow per group collapses into a "+N more" cluster node.
  *
@@ -17,7 +18,10 @@ import {
   type SeverityLevel,
 } from '../../../../lib/severity';
 
-export type MapNodeKind = 'you' | 'signal' | 'attribute' | 'source' | 'cluster';
+export type MapNodeKind = 'you' | 'signal' | 'attribute' | 'person' | 'source' | 'cluster';
+
+/** Inner-ring kinds: what a place can show about you. */
+export const isInner = (k: MapNodeKind) => k === 'signal' || k === 'attribute' || k === 'person';
 
 export interface MapNode {
   id: string;
@@ -45,7 +49,13 @@ export interface Model {
   inner: string[];
   /** Group key (inner id, or 'you' for direct sources) → its sources, most important first. */
   groups: Array<{ key: string; sources: string[] }>;
+  /** People on the map (most-linked first) and how many more were left off it. */
+  people: string[];
+  hiddenPeople: number;
 }
+
+/** The map draws at most this many people; the rest stay in the count. */
+export const MAX_PEOPLE = 8;
 
 const YOU = 'you';
 
@@ -121,8 +131,10 @@ function hostOf(url: string): string | null {
 }
 
 /** Same key the API uses for source nodes (footprint.ts). */
-const sourceKeyFor = (f: Finding) =>
-  `src:${(f.sourceName ?? hostOf(f.sourceUrl) ?? 'Unknown source').toLowerCase()}`;
+const sourceKeyFor = (f: Finding) => {
+  const named = f.sourceName && !/\(provider\)$/i.test(f.sourceName) ? f.sourceName : null;
+  return `src:${(named ?? hostOf(f.sourceUrl) ?? f.sourceName ?? 'Unknown source').toLowerCase()}`;
+};
 
 export function buildModel(graph: FootprintGraph, findings: Finding[] | null): Model {
   const nodes = new Map<string, MapNode>();
@@ -140,6 +152,19 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
       const fs = (byKey.get(n.id) ?? []).slice().sort((a, b) => b.riskScore - a.riskScore);
       const severity = fs.length ? worstSeverity(fs.map(severityForFinding)) : severityForRisk(n.risk ?? 0);
       nodes.set(n.id, { id: n.id, kind: 'source', label: n.label, short: n.label, severity, raw: n, parents: [], children: [], findings: fs });
+    } else if (n.type === 'person') {
+      const first = n.label.split(' ')[0] ?? n.label;
+      nodes.set(n.id, {
+        id: n.id,
+        kind: 'person',
+        label: n.label,
+        short: first.length > 8 ? `${first.slice(0, 7)}…` : first,
+        severity: 'low',
+        raw: n,
+        parents: [],
+        children: [],
+        findings: [],
+      });
     } else if (n.type === 'signal' || n.type === 'attribute') {
       nodes.set(n.id, {
         id: n.id,
@@ -159,7 +184,7 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
     const a = nodes.get(e.from);
     const b = nodes.get(e.to);
     if (!a || !b || b.kind !== 'source') continue;
-    if (a.kind === 'signal' || a.kind === 'attribute') {
+    if (isInner(a.kind)) {
       if (!a.children.includes(b.id)) a.children.push(b.id);
       if (!b.parents.includes(a.id)) b.parents.push(a.id);
     }
@@ -176,16 +201,34 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
   const attrs = [...nodes.values()]
     .filter((n) => n.kind === 'attribute')
     .sort((a, b) => rank(a.severity) - rank(b.severity) || a.label.localeCompare(b.label));
-  const inner = [...signals, ...attrs];
+  // People: the ones most places tie to you, possible relatives first on a tie. Only the
+  // first few are drawn; the others are dropped from the map (their places stay, under your name).
+  const allPeople = [...nodes.values()]
+    .filter((n) => n.kind === 'person')
+    .sort(
+      (a, b) =>
+        b.children.length - a.children.length ||
+        Number(b.raw?.relation === 'possible_relative') - Number(a.raw?.relation === 'possible_relative') ||
+        a.label.localeCompare(b.label),
+    );
+  const people = allPeople.slice(0, MAX_PEOPLE);
+  for (const gone of allPeople.slice(MAX_PEOPLE)) {
+    nodes.delete(gone.id);
+    for (const src of gone.children) {
+      const s = nodes.get(src);
+      if (s) s.parents = s.parents.filter((id) => id !== gone.id);
+    }
+  }
+  const inner = [...signals, ...attrs, ...people];
   const seen = new Map<string, number>();
-  for (const n of inner) {
+  for (const n of [...signals, ...attrs]) {
     const c = (seen.get(n.short) ?? 0) + 1;
     seen.set(n.short, c);
     if (c > 1) n.short = `${n.short} ${c}`;
   }
 
   // Inner severity = worst place it shows up.
-  for (const n of signals) n.severity = worstSeverity(n.children.map((id) => nodes.get(id)!.severity));
+  for (const n of [...signals, ...people]) n.severity = worstSeverity(n.children.map((id) => nodes.get(id)!.severity));
 
   // Each source sits in exactly one sector: its only parent, or (when several) the parent
   // with the fewest sources so far — keeps sectors balanced, deterministically.
@@ -204,7 +247,9 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
       s.group = YOU;
       continue;
     }
-    const pick = s.parents
+    // A listing about another person belongs in that person's sector: the tie is the story.
+    const viaPerson = s.parents.filter((id) => nodes.get(id)?.kind === 'person');
+    const pick = (viaPerson.length ? viaPerson : s.parents)
       .slice()
       .sort((a, b) => own.get(a)!.length - own.get(b)!.length || innerIdx.get(a)! - innerIdx.get(b)!)[0]!;
     own.get(pick)!.push(s.id);
@@ -218,7 +263,13 @@ export function buildModel(graph: FootprintGraph, findings: Finding[] | null): M
     }))
     .filter((g) => g.key !== YOU || g.sources.length > 0);
 
-  return { nodes, inner: inner.map((n) => n.id), groups };
+  return {
+    nodes,
+    inner: inner.map((n) => n.id),
+    groups,
+    people: people.map((n) => n.id),
+    hiddenPeople: allPeople.length - people.length,
+  };
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────────
@@ -258,6 +309,8 @@ export interface MapEdge {
   d: string;
   /** false = the place also shows this detail, but sits in another detail's sector. */
   primary: boolean;
+  /** true = the line from You to a person a listing ties to you. */
+  tie?: boolean;
 }
 
 export interface Layout {
@@ -273,6 +326,8 @@ export interface Layout {
   viewBox: { x: number; y: number; w: number; h: number };
   rInner: number;
   rOuter: number;
+  /** Arc that brackets the people on the inner ring, with a path for its caption. */
+  peopleArc: { d: string; caption: string; text: string } | null;
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -404,6 +459,7 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
   for (const id of model.inner) {
     const p = placed.get(id)!;
     add(YOU, id, `M0 0L${p.x} ${p.y}`);
+    if (model.nodes.get(id)?.kind === 'person') edges[edges.length - 1]!.tie = true;
   }
   for (const id of model.inner) {
     for (const src of model.nodes.get(id)!.children) {
@@ -525,7 +581,32 @@ export function computeLayout(model: Model, expanded: Set<string>): Layout {
   const M = 20;
   const viewBox = { x: Math.floor(minX - M), y: Math.floor(minY - M), w: Math.ceil(maxX - minX + 2 * M), h: Math.ceil(maxY - minY + 2 * M) };
 
-  return { placed, labels, edges, clusters, visibleOf, order, viewBox, rInner, rOuter };
+  // Bracket the people with an arc just outside their nodes. The caption follows the arc and
+  // always reads left to right, so on the lower half the path runs the other way.
+  let peopleArc: Layout['peopleArc'] = null;
+  if (model.people.length) {
+    const angles = model.people.map((id) => placed.get(id)!.angle);
+    const pad = (R_SIGNAL + 8) / rInner;
+    const a0 = Math.min(...angles) - pad;
+    const a1 = Math.max(...angles) + pad;
+    const r = rInner + R_SIGNAL + 9;
+    const s0 = pt(r, a0);
+    const s1 = pt(r, a1);
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const d = `M${s0.x} ${s0.y}A${r} ${r} 0 ${large} 1 ${s1.x} ${s1.y}`;
+    const rc = r + 7;
+    const c0 = pt(rc, a0);
+    const c1 = pt(rc, a1);
+    const lower = Math.sin((a0 + a1) / 2) > 0;
+    const caption = lower
+      ? `M${c1.x} ${c1.y}A${rc} ${rc} 0 ${large} 0 ${c0.x} ${c0.y}`
+      : `M${c0.x} ${c0.y}A${rc} ${rc} 0 ${large} 1 ${c1.x} ${c1.y}`;
+    const room = (a1 - a0) * rc;
+    const text = room > 190 ? 'People listings tie to you' : room > 80 ? 'Tied to you' : '';
+    peopleArc = { d, caption, text };
+  }
+
+  return { placed, labels, edges, clusters, visibleOf, order, viewBox, rInner, rOuter, peopleArc };
 }
 
 /** Ids lit (and edges lit) when `active` is hovered/focused/selected. */
@@ -535,7 +616,7 @@ export function pathFor(layout: Layout, model: Model, active: string | null) {
   const edges = new Set<string>();
   const node = model.nodes.get(active) ?? layout.clusters.get(active);
   if (!node) return null;
-  if (node.kind === 'signal' || node.kind === 'attribute') {
+  if (isInner(node.kind)) {
     edges.add(`${YOU}>${active}`);
     for (const e of layout.edges) {
       if (e.from === active) {

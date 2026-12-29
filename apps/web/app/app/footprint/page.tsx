@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '../../../lib/auth-context';
 import { api, ApiError, DATA_CHANGED_EVENT, footprintApi, type Finding, type FootprintGraph } from '../../../lib/api';
 import { SEVERITY_ORDER, type SeverityLevel } from '../../../lib/severity';
+import { cn } from '../../../lib/utils';
 import { Alert } from '../../../components/ui/alert';
 import { Button, buttonClasses } from '../../../components/ui/button';
 import { Drawer } from '../../../components/ui/drawer';
@@ -34,7 +35,7 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
-const DESCRIPTION = 'You in the centre, the details you gave us on the inner ring, and where each one shows up.';
+const DESCRIPTION = 'You in the centre; your details and the people listings tie to you on the inner ring; and where each one shows up.';
 
 export default function FootprintPage() {
   const { user } = useAuth();
@@ -207,8 +208,11 @@ export default function FootprintPage() {
     <div className="space-y-6">
       {header}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className={cn('grid grid-cols-2 gap-3', (stats.people ?? 0) > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')}>
         <Kpi label="Your details" value={stats.signals} hint="Emails, names, phones, usernames" />
+        {(stats.people ?? 0) > 0 && (
+          <Kpi label="People tied to you" value={stats.people ?? 0} hint="Relatives and others named on listings with you" />
+        )}
         <Kpi label="Places they show up" value={stats.sources} hint={typeSummary || undefined} />
         <Kpi label="Findings mapped" value={stats.findings} hint="Excludes ones you marked not you" href="/app/findings" />
         <Kpi
@@ -216,7 +220,7 @@ export default function FootprintPage() {
           value={stats.attributes}
           severity={stats.credentialLeaks > 0 ? 'high' : undefined}
           severityLabel={stats.credentialLeaks > 0 ? `${stats.credentialLeaks} password` : undefined}
-          hint={stats.attributes === 0 ? 'No passwords, addresses or IDs seen' : 'Passwords, addresses, relatives…'}
+          hint={stats.attributes === 0 ? 'No passwords, addresses or IDs seen' : 'Passwords, addresses, IDs…'}
         />
       </div>
 

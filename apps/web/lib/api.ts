@@ -236,8 +236,10 @@ export const emailAccountsApi = {
 
 export interface FootprintNode {
   id: string;
-  type: 'identity' | 'signal' | 'source' | 'attribute';
+  type: 'identity' | 'signal' | 'source' | 'attribute' | 'person';
   label: string;
+  /** person nodes: how a listing ties them to you. */
+  relation?: 'possible_relative' | 'listed_together';
   signalType?: string;
   sourceType?: string;
   attrKind?: string;
@@ -262,6 +264,8 @@ export interface FootprintGraph {
     sources: number;
     findings: number;
     attributes: number;
+    /** Other people that listings tie to you. Absent from an older API. */
+    people?: number;
     credentialLeaks: number;
     byType: Record<string, number>;
     topRiskSource: string | null;
