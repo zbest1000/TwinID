@@ -5,6 +5,7 @@ import {
   normalizeUrl,
   safeHttpUrl,
   usernameVariants,
+  hasIdentifyingSignal,
   verifyResultSignals,
 } from './normalize.js';
 import { buildProfile, generateQueries } from './queries.js';
@@ -161,5 +162,27 @@ describe('query generation (§7.1)', () => {
     expect(types.has('name_full')).toBe(true);
     expect(types.has('email_exact')).toBe(true);
     expect(types.has('username_unique')).toBe(true);
+  });
+});
+
+describe('hasIdentifyingSignal', () => {
+  it('rejects a page that only matched the city, employer or school', () => {
+    expect(hasIdentifyingSignal([{ type: 'location_city', value: 'Austin' }])).toBe(false);
+    expect(
+      hasIdentifyingSignal([
+        { type: 'employer', value: 'Acme' },
+        { type: 'school', value: 'UT' },
+      ]),
+    ).toBe(false);
+    expect(hasIdentifyingSignal([])).toBe(false);
+  });
+  it('accepts a page with a name, phone or other identifying detail', () => {
+    expect(
+      hasIdentifyingSignal([
+        { type: 'location_city', value: 'Austin' },
+        { type: 'name_full', value: 'Dana Rivera' },
+      ]),
+    ).toBe(true);
+    expect(hasIdentifyingSignal([{ type: 'phone_exact', value: '+15125550199' }])).toBe(true);
   });
 });

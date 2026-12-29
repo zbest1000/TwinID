@@ -28,6 +28,18 @@ export function verifyResultSignals(signals: MatchedSignal[], text: string): Mat
   });
 }
 
+/** Signals that only narrow down a match; on their own they say nothing about a person. */
+const CONTEXT_ONLY = new Set<MatchedSignal['type']>(['location_city', 'employer', 'school']);
+
+/**
+ * True when at least one verified signal identifies the person (name, email, phone,
+ * username, street address, their business). A page that only contains the user's city,
+ * employer or school is a page about that city or company, not about the user.
+ */
+export function hasIdentifyingSignal(signals: MatchedSignal[]): boolean {
+  return signals.some((s) => !CONTEXT_ONLY.has(s.type));
+}
+
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**

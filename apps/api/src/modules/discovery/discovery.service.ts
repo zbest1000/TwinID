@@ -39,7 +39,7 @@ import {
   resultIsOnSite,
   type RecordSearch,
 } from './queries.js';
-import { maskAddress, normalizePhoneE164, safeHttpUrl, verifyResultSignals } from './normalize.js';
+import { hasIdentifyingSignal, maskAddress, normalizePhoneE164, safeHttpUrl, verifyResultSignals } from './normalize.js';
 import { BUSINESS_RECORD, PROPERTY_RECORD, hostOf, matchRecordSource } from './public-records.js';
 import { DedupIndex, dedupKeys } from './dedup.js';
 import {
@@ -1300,6 +1300,8 @@ async function persistFinding(args: {
     ? args.signals
     : verifyResultSignals(args.signals, `${args.title ?? ''} ${args.snippet ?? ''}`);
   if (signals.length === 0) return false;
+  // Only the user's city, employer or school matched: the page is not about them.
+  if (!args.skipContentMatch && !hasIdentifyingSignal(signals)) return false;
 
   // §7.4 suppression: hide findings carrying a signal the user repeatedly rejected.
   if (signals.some((s) => args.suppressed.has(`${SIGNAL_TO_ENTITY[s.type]}:${s.value}`))) {
