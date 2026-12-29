@@ -161,7 +161,7 @@ export const config = {
     // 'mock' for CI/tests). No key + no override → mock (deterministic, offline).
     search:
       set('SEARCH_PROVIDER') ??
-      (process.env.SERPAPI_KEY ? 'serpapi' : process.env.BRAVE_API_KEY ? 'brave' : 'mock'),
+      (process.env.SERPAPI_KEY ? 'serpapi' : process.env.BRAVE_API_KEY || process.env.BRAVE_SEARCH_API_KEY ? 'brave' : 'mock'),
     // 'html-snapshot' stores the page's HTML via the SSRF-safe fetcher; 'none' captures
     // nothing (and says so); 'mock' invents a storage URL — dev/CI only.
     screenshot: set('SCREENSHOT_PROVIDER') ?? 'mock',

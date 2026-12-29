@@ -167,7 +167,10 @@ log(`database running on port ${PG_PORT}`);
 const env = { ...process.env, DATABASE_URL, PORT: String(API_PORT) };
 // A Brave key in apps/api/.env (or the environment) switches web search to Brave.
 const braveKey =
-  process.env.BRAVE_API_KEY ?? (readFileSync(envFile, 'utf8').match(/^BRAVE_API_KEY=[ \t]*(\S+)/m)?.[1] ?? '');
+  process.env.BRAVE_API_KEY ??
+  process.env.BRAVE_SEARCH_API_KEY ??
+  readFileSync(envFile, 'utf8').match(/^BRAVE(?:_SEARCH)?_API_KEY=[ \t]*(\S+)/m)?.[1] ??
+  '';
 if (braveKey && braveKey !== 'CHANGE_ME' && !process.env.SEARCH_PROVIDER) {
   env.SEARCH_PROVIDER = 'brave';
   log('web search: Brave (key found)');

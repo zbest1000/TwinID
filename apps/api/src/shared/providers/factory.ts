@@ -103,7 +103,8 @@ export function getSearchProvider(): SearchProvider {
           return withPacing('serpapi', new SerpApiSearchProvider(key));
         },
         brave: () => {
-          const key = process.env.BRAVE_API_KEY;
+          // Brave's own docs call the variable BRAVE_SEARCH_API_KEY; accept either name.
+          const key = process.env.BRAVE_API_KEY || process.env.BRAVE_SEARCH_API_KEY;
           if (!key || key === 'CHANGE_ME') throw new Error('SEARCH_PROVIDER=brave requires BRAVE_API_KEY.');
           return withPacing('brave', new BraveSearchProvider(key));
         },
