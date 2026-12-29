@@ -37,6 +37,7 @@ export type RiskIndicatorKey =
   | 'phone_unconfirmed'
   | 'email'
   | 'username'
+  | 'own_address'
   | 'address'
   | 'city'
   | 'dob'
@@ -96,6 +97,22 @@ const SOURCE_PRIOR: Record<string, { add: Weights; reason: string }> = {
 };
 const DEFAULT_PRIOR: Weights = { privacy: 15, reputation: 10 };
 
+/**
+ * A page about the property itself (a real-estate listing, an apartment building's site)
+ * that does not name the user. It says a building exists, not who lives in it, so it gets
+ * a small prior and none of the address/city weight.
+ */
+const UNNAMED_PROPERTY_PRIOR = {
+  add: { privacy: 8 } as Weights,
+  reason: 'a public page describes a property at an address you gave us; it does not name you',
+};
+const UNNAMED_PROPERTY_IGNORES = new Set<RiskIndicatorKey>(['address', 'city', 'phone_unconfirmed', 'age']);
+
+/** A property record whose verified signals do not include the user's name. */
+function isUnnamedPropertyPage(input: RiskInput): boolean {
+  return input.sourceType === 'property_record' && !input.signals.some((s) => s.type === 'name_full');
+}
+
 // ── Indicator catalogue (ordered most → least serious; this is the output order) ──
 
 const INDICATORS: Array<{ key: RiskIndicatorKey; add: Weights; reason: string }> = [
@@ -115,6 +132,11 @@ const INDICATORS: Array<{ key: RiskIndicatorKey; add: Weights; reason: string }>
     key: 'home_address_on_business_record',
     add: { privacy: 30, family: 10 },
     reason: 'your home address appears on a business record, which is public and widely copied by business directories',
+  },
+  {
+    key: 'own_address',
+    add: { privacy: 40, family: 15 },
+    reason: 'it shows a street address you told us is yours, next to other details about you, so it shows where to find you',
   },
   { key: 'address', add: { privacy: 30, family: 10 }, reason: 'it shows a street address' },
   {
@@ -296,7 +318,15 @@ export function detectIndicators(input: RiskInput): RiskIndicatorKey[] {
   }
 
   const addressInText = ADDRESS_RES.some((re) => re.test(text));
-  if (addressInText || has('address_exact')) found.add('address');
+  // One of the user's own street lines on a page that is not a record of that property:
+  // a people-search listing, a web page, a forum post. That is the user's address exposed
+  // next to their other details, which outranks "some street address is visible".
+  const ownAddress =
+    input.sourceType !== 'property_record' &&
+    input.sourceType !== 'business_record' &&
+    ownAddressIn(text, input.knownAddresses ?? []);
+  if (ownAddress) found.add('own_address');
+  else if (addressInText || has('address_exact')) found.add('address');
   if (GOV_ID_TEXT_RES.some((re) => re.test(text))) found.add('government_id');
 
   // Property / business records about the user's OWN property and business.
@@ -329,6 +359,8 @@ export function detectIndicators(input: RiskInput): RiskIndicatorKey[] {
   // NOTE: an email address visible in content that is not a verified signal is NOT
   // attributed to the user (it may be the site's own contact address), so it isn't scored.
 
+  if (isUnnamedPropertyPage(input)) for (const k of UNNAMED_PROPERTY_IGNORES) found.delete(k);
+
   return INDICATORS.map((i) => i.key).filter((k) => found.has(k));
 }
 
@@ -346,7 +378,7 @@ export function deriveRisk(input: RiskInput): RiskResult {
   };
   const reasons: string[] = [];
 
-  const prior = SOURCE_PRIOR[input.sourceType];
+  const prior = isUnnamedPropertyPage(input) ? UNNAMED_PROPERTY_PRIOR : SOURCE_PRIOR[input.sourceType];
   if (prior) {
     add(prior.add);
     reasons.push(prior.reason);

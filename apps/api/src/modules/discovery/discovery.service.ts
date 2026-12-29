@@ -504,6 +504,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               signals: q.signals,
               hasPhone,
               knownPhones,
+              knownAddresses,
               suppressed,
               known,
               summary,
@@ -562,6 +563,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               signals: [{ type: 'email_exact', value: email }],
               hasPhone,
               knownPhones,
+              knownAddresses,
               breachDataClasses: dataClasses,
               // HIBP is authoritative for the email→breach link; don't require the email
               // string to appear in our own generated snippet. Dedup on breach identity.
@@ -613,6 +615,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               signals: [{ type: 'email_exact', value: email }],
               hasPhone,
               knownPhones,
+              knownAddresses,
               // HIBP is authoritative for the email→paste link; nothing to content-match.
               skipContentMatch: true,
               hashSeed: `paste:${email}:${p.source}:${p.id}`,
@@ -669,6 +672,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
               signals,
               hasPhone,
               knownPhones,
+              knownAddresses,
               suppressed,
               known,
               summary,

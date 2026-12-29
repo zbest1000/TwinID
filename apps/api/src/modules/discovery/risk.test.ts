@@ -276,3 +276,42 @@ describe('property and business record indicators', () => {
     expect(r.explanation).toMatch(/owner, officer or registered agent/);
   });
 });
+
+describe('addresses: the user\'s own address vs a page about a building', () => {
+  const ADDR: MatchedSignal = { type: 'address_exact', value: '412 Oak Hollow Dr' };
+  const CITY: MatchedSignal = { type: 'location_city', value: 'Austin' };
+  const known = ['412 Oak Hollow Dr'];
+
+  it('flags a people-search listing that shows an address the user gave us', () => {
+    const text = 'Dana Rivera, age 41. Lives at 412 Oak Hollow Dr, Austin TX.';
+    const ind = detectIndicators({ sourceType: 'broker', signals: [NAME], knownAddresses: known, text });
+    expect(ind).toContain('own_address');
+    expect(ind).not.toContain('address');
+    const withAddress = deriveRisk({ sourceType: 'broker', signals: [NAME], knownAddresses: known, text });
+    const otherAddress = deriveRisk({ sourceType: 'broker', signals: [NAME], knownAddresses: known, text: 'Dana Rivera, age 41. Lives at 9 Elm St, Austin TX.' });
+    expect(withAddress.overall).toBeGreaterThan(otherAddress.overall);
+    expect(withAddress.explanation).toContain('yours');
+  });
+
+  it('keeps the plain address indicator for a street address that is not the user\'s', () => {
+    const ind = detectIndicators({ sourceType: 'broker', signals: [NAME], knownAddresses: known, text: 'Dana Rivera, 9 Elm St, Austin' });
+    expect(ind).toContain('address');
+    expect(ind).not.toContain('own_address');
+  });
+
+  it('scores a property page that does not name the user as low', () => {
+    const text = 'Oak Hollow Apartments, 412 Oak Hollow Dr, Austin, TX 78701. 1-3 beds. Call (512) 555-0100.';
+    const unnamed = deriveRisk({ sourceType: 'property_record', signals: [ADDR, CITY], knownAddresses: known, text });
+    expect(unnamed.indicators).toEqual([]);
+    expect(unnamed.overall).toBeLessThan(15);
+    expect(unnamed.explanation).toContain('does not name you');
+    const named = deriveRisk({
+      sourceType: 'property_record',
+      signals: [NAME, ADDR, CITY],
+      knownAddresses: known,
+      text: 'Deed record: Dana Rivera purchased 412 Oak Hollow Dr, Austin in 2019.',
+    });
+    expect(named.indicators).toEqual(expect.arrayContaining(['address', 'property_ownership']));
+    expect(named.overall).toBeGreaterThan(unnamed.overall + 20);
+  });
+});
