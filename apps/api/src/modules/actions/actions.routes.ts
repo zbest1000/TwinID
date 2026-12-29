@@ -35,6 +35,13 @@ export async function registerActionRoutes(app: FastifyInstance): Promise<void> 
     return ok(await actionsService.listActions(user.id), req.id);
   });
 
+  // Plan for the assisted opt-out helper. Holds the owner's own details; never cached.
+  app.get('/actions/assist-plan', async (req, reply) => {
+    const user = requireVerified(req);
+    reply.header('cache-control', 'no-store');
+    return ok(await actionsService.assistPlan(user.id), req.id);
+  });
+
   app.get('/actions/:id', async (req) => {
     const user = requireVerified(req);
     const { id } = req.params as { id: string };

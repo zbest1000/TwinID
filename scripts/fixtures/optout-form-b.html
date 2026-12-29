@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Stand-in opt-out form B (placeholders and aria-labels only, one name field)</title>
+<script>
+  window.__submitted = false;
+  window.__clicked = false;
+  addEventListener('click', () => (window.__clicked = true), true);
+</script>
+<form onsubmit="window.__submitted = true; return false">
+  <input placeholder="Your name" data-check="fullname" />
+  <input aria-label="Contact e-mail" data-check="contact" />
+  <input placeholder="Link to the listing you want removed" data-check="link" />
+  <textarea placeholder="Comments (optional)" data-check="comments"></textarea>
+  <input placeholder="Search" data-check="search" />
+  <div style="display: none"><input placeholder="Your name" id="honeypot" /></div>
+  <button type="submit">Send request</button>
+</form>

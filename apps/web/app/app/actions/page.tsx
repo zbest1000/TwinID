@@ -19,6 +19,7 @@ import { Tabs, TabPanel } from '../../../components/ui/tabs';
 import { StatusLegend } from './_components/status-legend';
 import { ActionRow } from './_components/action-row';
 import { AuthorizationPanel } from './_components/authorization-panel';
+import { AssistPanel } from './_components/assist-panel';
 import { ActionDrawer } from './_components/action-drawer';
 import { bucketOf, type Bucket } from './_components/model';
 import { useFeatures } from '../../../lib/features';
@@ -213,6 +214,12 @@ export default function RemovalsPage() {
               </TabPanel>
             ))}
           </div>
+
+          <AssistPanel
+            approvedCount={
+              actions.filter((a) => a.actionType === 'request_removal' && a.userApproved && a.displayStatus === 'not_submitted').length
+            }
+          />
 
           {auth && <AuthorizationPanel ref={authRef} auth={auth} onChange={load} comingSoon={!features.agentSubmission} />}
         </>

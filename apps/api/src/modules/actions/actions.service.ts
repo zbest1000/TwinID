@@ -20,6 +20,7 @@ import { contactForSource } from '../directory/directory.service.js';
 import { generateAction, removalSubject, type ActionType } from './templates.js';
 import * as repo from './actions.repo.js';
 import { loadRemovalStatus } from '../removal/removal-status.loader.js';
+import { buildAssistPlan, type AssistPlan, type AssistRequest } from '../removal/optout-assist.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -234,6 +235,52 @@ export async function listActions(userId: string) {
   const identity = await ownIdentity(userId);
   const rows = await repo.listForIdentity(identity.id);
   return Promise.all(rows.map((r) => detail(userId, r.action.id)));
+}
+
+/** "www.example.com" → "example.com", for naming a site TwinID has no directory entry for. */
+function siteOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The plan for the local assisted opt-out helper (scripts/optout-assist.mjs): one entry
+ * per broker web form, for removal requests the user has approved and not yet sent
+ * (displayStatus 'not_submitted', the same test the Actions page shows as "Not sent yet").
+ * It carries the user's name, email, city and listing links, so it is only ever returned
+ * to the signed-in owner and is not stored.
+ */
+export async function assistPlan(userId: string): Promise<AssistPlan> {
+  const identity = await ownIdentity(userId);
+  const rows = await repo.listForIdentity(identity.id);
+  const requests: AssistRequest[] = [];
+  for (const { action, finding } of rows) {
+    if (action.actionType !== 'request_removal' || !action.userApproved) continue;
+    const d = await detail(userId, action.id);
+    if (d.displayStatus !== 'not_submitted') continue;
+    requests.push({
+      actionId: action.id,
+      broker: d.contact?.name ?? siteOf(finding.sourceUrl),
+      listingUrl: finding.sourceUrl,
+      method: d.contact?.method ?? null,
+      optOutUrl: d.contact?.optOutUrl ?? null,
+      requirements: d.contact?.requirements.map((r) => r.label) ?? [],
+    });
+  }
+  const [emails, locations] = await Promise.all([identityRepo.listEmails(identity.id), identityRepo.listLocations(identity.id)]);
+  const email = (emails.find((e) => e.isPrimary) ?? emails[0])?.email ?? null;
+  const home = locations.find((l) => l.current) ?? locations[0];
+  // Oldest approved request first, so the order is stable between downloads.
+  return buildAssistPlan(requests.reverse(), {
+    firstName: identity.legalFirstName,
+    lastName: identity.legalLastName,
+    email,
+    city: home?.city ?? null,
+    state: home?.state ?? null,
+  });
 }
 
 export async function approve(userId: string, actionId: string, ctx: ReqCtx) {

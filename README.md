@@ -218,6 +218,22 @@ and removal requests, whose steps and email follow the broker's real method.
   rest are "opt-out info only". `DISCOVERY_MAX_BROKERS` caps it further, priority first.
 - **API**: `GET /brokers`, `GET /brokers/:id` (signed in); `/admin/brokers/**` (admin).
 
+## Assisted opt-out (web forms)
+
+Most people-search sites only take removal requests through a web form with a CAPTCHA and an
+emailed confirmation link. TwinID does not bypass either. For requests you have approved:
+
+1. In **Actions**, press **Download the plan** (`GET /actions/assist-plan`). The file holds your
+   name, email, city and listing links; it is built on request and not stored by the server.
+2. On your own computer run `node scripts/optout-assist.mjs twinid-optout-plan.json`.
+3. A browser window opens each broker's form and fills the fields it recognises from their labels.
+   You solve any CAPTCHA, check the form and press Submit. The helper never clicks anything.
+4. Mark the requests as sent in Actions so the listing gets re-checked, and delete the plan file.
+
+`node scripts/optout-assist.mjs --self-test` checks the form filler against two stand-in forms in
+`scripts/fixtures/`. It has not yet been run against every broker's live form; a form whose fields
+it does not recognise is simply left for you to fill in.
+
 ## Known limits (be honest about these)
 
 - Broker opt-out details start unverified. The workbook's own date is October 2024 and
