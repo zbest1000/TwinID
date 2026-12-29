@@ -56,7 +56,7 @@ import { deriveRisk } from './risk.js';
 import * as repo from './discovery.repo.js';
 import * as jobsRepo from './scan-jobs.repo.js';
 
-const RESULTS_PER_QUERY = 3;
+const RESULTS_PER_QUERY = config.discovery.resultsPerQuery;
 /** Minimum gap between progress writes; each write is also the cancel check. */
 const PROGRESS_WRITE_MS = 200;
 
@@ -64,6 +64,27 @@ const PROGRESS_WRITE_MS = 200;
 function capBrokers<T>(brokers: T[]): T[] {
   const cap = config.discovery.maxBrokersPerScan;
   return cap > 0 ? brokers.slice(0, cap) : brokers;
+}
+
+/** Looks up which directory broker (if any) a result URL belongs to, by domain. */
+function brokerHostIndex<T extends { baseUrl: string | null; optOutUrl: string | null }>(brokers: T[]) {
+  const byHost = new Map<string, T>();
+  for (const b of brokers) {
+    const host = directory.hostKey(b.baseUrl);
+    if (host && !byHost.has(host)) byHost.set(host, b);
+  }
+  return {
+    match(url: string): T | null {
+      let host = directory.hostKey(url);
+      // Walk up subdomains: "people.example.com" belongs to "example.com".
+      while (host && host.includes('.')) {
+        const hit = byHost.get(host);
+        if (hit) return hit;
+        host = host.slice(host.indexOf('.') + 1);
+      }
+      return null;
+    },
+  };
 }
 
 /** The host a broker's listings live on; its display name only when we know no host. */
@@ -360,7 +381,7 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
   // ── Plan: every provider call this scan will make, known before the first one. ──
   const webPlan = planWebSearches(generateQueries(profile), granted);
   const breachEmails = granted.has('breach') ? profile.emails : [];
-  const brokers = granted.has('data_brokers') && fullName ? capBrokers(await repo.listBrokers()) : [];
+  const brokers = granted.has('data_brokers') && fullName ? capBrokers(await repo.listBrokers({ all: config.discovery.brokerScope === 'all' })) : [];
   // Property / business records — each consent-gated inside the planners (default OFF).
   const ownProperties = properties.map((p) => ({ id: p.id, addressLine1: p.addressLine1, city: p.city, state: p.state }));
   const propertyPlan = planPropertySearches(ownProperties, fullName, granted);
@@ -448,6 +469,9 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
           forum: await repo.sourceIdByType('forum'),
           blog: await repo.sourceIdByType('blog'),
         };
+        // Recognise a broker's page when an ordinary search returns one: the whole
+        // directory is matched by domain, so brokers get covered without a search each.
+        const directoryBrokers = brokerHostIndex(await repo.listDirectoryBrokers());
         for (const q of webPlan) {
           await beginCall(q.label);
           // Per-QUERY isolation: one slow/timed-out search must not abort the rest. A
@@ -467,14 +491,15 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
             // A hinted query's result is only called a forum/blog page if its URL
             // really is one; otherwise it is what it is — a web search result.
             const sourceType = q.hint ? classifyWebResult(r.url) : 'search_engine';
+            const onBroker = directoryBrokers.match(r.url);
             const ok = await persistFinding({
               identity: identity.id,
               userId,
               queryId: dq.id,
-              sourceId: sourceIds[sourceType],
-              sourceType,
+              sourceId: onBroker ? onBroker.id : sourceIds[sourceType],
+              sourceType: onBroker ? 'broker' : sourceType,
               url: r.url,
-              title: r.title,
+              title: onBroker ? `${onBroker.sourceName} listing` : r.title,
               snippet: r.snippet,
               signals: q.signals,
               hasPhone,
@@ -612,7 +637,12 @@ async function executeScan(payload: DiscoveryJobPayload): Promise<ScanSummary> {
           const siteFilter = brokerSite(broker);
           let results: Awaited<ReturnType<typeof search.search>> = [];
           try {
-            results = await search.search(`"${fullName}" ${broker.sourceName}`, { siteFilter, limit: 1 });
+            // No broker name in the query: the site: filter already scopes it, and an
+            // extra word only shrinks the result set.
+            results = await search.search(`"${fullName}"`, {
+              siteFilter,
+              limit: config.discovery.resultsPerBroker,
+            });
           } catch (err) {
             summary.partial = true;
             summary.errors.push(

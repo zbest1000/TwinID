@@ -16,10 +16,10 @@ export async function sourceIdByType(sourceType: string): Promise<string | null>
   return rows[0]?.id ?? null;
 }
 
-export async function listBrokers() {
-  // Only brokers switched on for scans: each one costs a search call, and the directory
-  // lists far more brokers than scans query. Highest priority first, so a
-  // DISCOVERY_MAX_BROKERS cap keeps the ones that matter.
+export async function listBrokers(opts: { all?: boolean } = {}) {
+  // Each broker costs one search call. By default every directory broker is searched
+  // (`all`); with DISCOVERY_BROKER_SCOPE=enabled only the ones switched on for scans.
+  // Highest priority first, so a DISCOVERY_MAX_BROKERS cap keeps the ones that matter.
   // Skip brokers the health check has marked 'down' — §7.1 step 3 selects only
   // healthy sources (audit F38). Degraded sources still run (best-effort).
   return db
@@ -28,11 +28,19 @@ export async function listBrokers() {
     .where(
       and(
         eq(schema.sourceRegistry.sourceType, 'broker'),
-        eq(schema.sourceRegistry.scanEnabled, true),
+        ...(opts.all ? [] : [eq(schema.sourceRegistry.scanEnabled, true)]),
         ne(schema.sourceRegistry.healthStatus, 'down'),
       ),
     )
     .orderBy(asc(schema.sourceRegistry.priorityTier), asc(schema.sourceRegistry.sourceName));
+}
+
+/**
+ * EVERY broker in the directory, scanned or not. Used to recognise a broker's page when
+ * an ordinary web search returns one, which costs no extra search call.
+ */
+export async function listDirectoryBrokers() {
+  return db.select().from(schema.sourceRegistry).where(eq(schema.sourceRegistry.sourceType, 'broker'));
 }
 
 /**

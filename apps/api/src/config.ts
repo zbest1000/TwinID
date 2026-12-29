@@ -193,11 +193,15 @@ export const config = {
     holehePath: process.env.HOLEHE_PATH || 'holehe',
   },
 
-  // Discovery cost controls. A full scan makes one search call per broker with
-  // `scan_enabled` (the curated set + high-priority tier, ~36) — NOT per directory entry
-  // (~180+). DISCOVERY_MAX_BROKERS caps it further, highest priority first —
-  // DISCOVERY_MAX_BROKERS=0 means all (fine for the free mock provider).
+  // Discovery cost controls. A full scan makes one search call per broker.
+  // DISCOVERY_BROKER_SCOPE=all (default) searches every broker in the directory (~190);
+  // =enabled searches only those with `scan_enabled` (the curated + top-priority ~36).
+  // DISCOVERY_MAX_BROKERS caps the number, highest priority first (0 = no cap).
+  // Web results are also matched against the whole directory by domain at no extra cost.
   discovery: {
+    brokerScope: (set('DISCOVERY_BROKER_SCOPE') ?? 'all') === 'enabled' ? ('enabled' as const) : ('all' as const),
+    resultsPerQuery: num('DISCOVERY_RESULTS_PER_QUERY', 20),
+    resultsPerBroker: num('DISCOVERY_RESULTS_PER_BROKER', 5),
     maxBrokersPerScan: num('DISCOVERY_MAX_BROKERS', 0),
     // Full scans one identity may start per rolling 24h (user-triggered only; 0 = unlimited).
     maxScansPerDay: num('DISCOVERY_MAX_SCANS_PER_DAY', 20),
